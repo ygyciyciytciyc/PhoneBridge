@@ -1,12 +1,10 @@
 # PhoneBridge
 
-just ask AI twin
-
 Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call on Android, Companion connects the phone to the PC, and the custom Quickshell bar shows the incoming and in-call controls. Bluetooth hands-free carries the call audio. Call controls and contacts use authenticated Wi-Fi Direct. Nearby file transfers can continue over a direct internet connection when the devices move apart.
 
 ## What to install
 
-When a version is published, open [**Releases**](https://github.com/ygyciyciytciyc/PhoneBridge/releases), choose the version and expand **Assets**. Download the files you need into one folder. For the development-signed preview, see [Android signing](#android-signing) before installing.
+Open **Releases** on the GitHub repository, choose a version and expand **Assets**. Download the files you need into one folder. For the development-signed preview, see [Android signing](#android-signing) before installing.
 
 | File in Releases | Where it goes | What it does |
 | --- | --- | --- |
