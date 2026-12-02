@@ -37,4 +37,11 @@ class BluetoothPresenceTest {
         assertNull(BluetoothPresence.recognize(packet.copyOf(9), peers, 18))
         assertFalse(packet.contentEquals(BluetoothPresence.beacon(saved, "my receiver", 1, true, 19)))
     }
+
+    @Test fun desktopAuthorizationHasItsOwnKeyedTenSecondBeacon() {
+        val key=ByteArray(32){it.toByte()}
+        assertEquals("0200d3100cf0e3b442a7",BluetoothPresence.desktopReady(key,123456).hexShare())
+        assertFalse(BluetoothPresence.desktopReady(key,123455).contentEquals(BluetoothPresence.desktopReady(key,123456)))
+        assertNull(BluetoothPresence.recognize(BluetoothPresence.desktopReady(key,123456), mapOf("paired-phone" to key),123456))
+    }
 }

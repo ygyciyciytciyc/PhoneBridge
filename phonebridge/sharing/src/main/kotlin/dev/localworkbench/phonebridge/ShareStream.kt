@@ -13,11 +13,11 @@ object ShareStream {
     private const val RESUME=0x50424632
     private const val WEB=0x50424633
     private const val UPLOAD=0x50425533
-    private fun header(out:DataOutputStream,text:String) {
-        val data=text.toByteArray();require(data.size in 1..65536);out.writeInt(data.size);out.write(data);out.flush()
+    private fun header(out:DataOutputStream,text:String,max:Int=65536) {
+        val data=text.toByteArray();require(data.size in 1..max);out.writeInt(data.size);out.write(data);out.flush()
     }
-    private fun header(input:DataInputStream):String {
-        val n=input.readInt();require(n in 1..65536);return ByteArray(n).also(input::readFully).decodeToString()
+    private fun header(input:DataInputStream,max:Int=65536):String {
+        val n=input.readInt();require(n in 1..max);return ByteArray(n).also(input::readFully).decodeToString()
     }
     private suspend fun optional(work:suspend()->String):String=try{work()}catch(e:Exception){currentCoroutineContext().ensureActive();"local"}
     private suspend fun setup(sender:Boolean,h:FileHandoff?,i:DataInputStream,o:DataOutputStream) {
@@ -35,8 +35,12 @@ object ShareStream {
     }
     private suspend fun outgoing(i:DataInputStream,o:DataOutputStream,g:ShareGrant,sources:List<ShareSource>,resume:Boolean,web:Boolean,h:FileHandoff?,
                                 started:(List<FileMeta>)->Unit,progress:(Long)->Unit,reused:(List<FileCursor>)->Unit) {
-        val files=sources.map{it.meta};header(o,wire.encodeToString(files))
-        val plan=if(resume)validateCursors(files,wire.decodeFromString<List<FileCursor>>(header(i))) else files.map{FileCursor()}
+        val files=sources.map{it.meta};header(o,wire.encodeToString(files),MANIFEST_BYTES)
+        val plan=if(resume){
+            val reply=header(i,CURSOR_BYTES)
+            receiverFileLimit(reply)?.let { throw FileCountExceeded(files.size,it,true) }
+            validateCursors(files,wire.decodeFromString<List<FileCursor>>(reply))
+        } else files.map{FileCursor()}
         if(web)setup(true,h.takeIf { files.indices.any{j->plan[j].offset<files[j].size} },i,o)
         withContext(Dispatchers.Main.immediate){started(files);reused(plan)}
         var nBytes=0L;val buffer=ByteArray(128*1024)
@@ -48,17 +52,20 @@ object ShareStream {
     }
     private suspend fun incoming(ctx:Context,i:DataInputStream,o:DataOutputStream,g:ShareGrant,resume:Boolean,web:Boolean,h:FileHandoff?,manifest:(List<FileMeta>)->Unit,
                                 peer:String,started:(List<FileMeta>)->Unit,progress:(Long)->Unit,reused:(List<FileCursor>)->Unit,allowed:()->Boolean,committed:()->Boolean,markCommitted:()->Unit):List<FileMeta> {
-        val files=wire.decodeFromString<List<FileMeta>>(header(i));checkManifest(files);manifest(files)
+        val files=wire.decodeFromString<List<FileMeta>>(header(i,MANIFEST_BYTES))
+        val limit=(ctx.applicationContext as? SharingApplication)?.loadedPrefs()?.fileLimit ?: SHARE_DEFAULT_FILES
+        if(files.size>limit && resume)header(o,"limit/"+limit)
+        checkManifest(files,limit);manifest(files)
         if(committed()){
             check(resume && withContext(Dispatchers.Main.immediate){allowed()})
             val plan=files.map{FileCursor(it.size,true)}
-            header(o,wire.encodeToString(plan));if(web)setup(false,null,i,o)
+            header(o,wire.encodeToString(plan),CURSOR_BYTES);if(web)setup(false,null,i,o)
             withContext(Dispatchers.Main.immediate){started(files);reused(plan)}
             header(o,"saved/"+g.id);return files
         }
         ShareDownloads(ctx,files,peer).use{d->
             val plan=if(resume)d.prepare() else files.map{FileCursor()}
-            if(resume)header(o,wire.encodeToString(plan))
+            if(resume)header(o,wire.encodeToString(plan),CURSOR_BYTES)
             if(web)setup(false,h.takeIf { files.indices.any{j->plan[j].offset<files[j].size} },i,o)
             withContext(Dispatchers.Main.immediate){started(files);reused(plan)}
             var nBytes=0L;val buffer=ByteArray(128*1024)

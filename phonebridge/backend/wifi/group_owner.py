@@ -40,12 +40,41 @@ def radios():
         if iface and s.startswith("ssid "):items[iface]["ssid"]=s[5:]
     return items
 
+OWNER_ADDRESS="10.77.42.1/29"
+
+def dormant_owner(name,details,*,with_own_address=False):
+    # mt7921 can leave a virtual GO after the group is gone. Never remove the interface.
+    if not IFACE.fullmatch(name) or not name.startswith("p2p-") or details.get("ssid"):return False
+    try:
+        if (Path("/run/wpa_supplicant")/name).stat():return False
+    except FileNotFoundError:pass
+    except OSError:return False
+    try:
+        rows=json.loads(run("/usr/bin/ip","-j","addr","show","dev",name))
+        if len(rows)!=1:return False
+        row=rows[0]
+        if (row.get("ifname")!=name or row.get("operstate")!="DOWN" or "UP" in row["flags"]
+            or "LOWER_UP" in row["flags"]):return False
+        addresses=[(a["family"],a["local"],a["prefixlen"]) for a in row["addr_info"]]
+        if addresses!=([("inet","10.77.42.1",29)] if with_own_address else []):return False
+        return not run("/usr/bin/iw","dev",name,"station","dump")
+    except (OSError,ValueError,TypeError,KeyError,sp.SubprocessError):return False
+
+def release_stale_address(name,index):
+    # Explicit administrator recovery for an older helper. Refuse an interface
+    # that has been reused, is operational, or has anything else configured.
+    v=radios().get(name,{})
+    if (v.get("role")!="P2P-GO" or socket.if_nametoindex(name)!=index or
+        not dormant_owner(name,v,with_own_address=True) or socket.if_nametoindex(name)!=index):
+        raise ValueError("The interface no longer matches the inactive PhoneBridge group")
+    run("/usr/bin/ip","-4","address","del",OWNER_ADDRESS,"dev",name)
+
 def available(iface,adopt=None):
     devices=radios()
     if devices.get(iface,{}).get("role")!="managed":return False
     for name,v in devices.items():
         if v["phy"]!=devices[iface]["phy"] or name==adopt:continue
-        if v.get("role") in ("P2P-GO","AP"):return False
+        if v.get("role")=="AP" or (v.get("role")=="P2P-GO" and not dormant_owner(name,v)):return False
         if v.get("role")=="P2P-client":
             # mt7921 keeps an unassociated virtual client after an expired negotiation.
             # Leave it untouched. An associated or addressed client still reserves the radio.
@@ -81,6 +110,21 @@ def supplicant_ssid(name):
         return next((line[5:] for line in status.splitlines() if line.startswith("ssid=")),None)
     except (OSError,sp.SubprocessError):return None
 
+def stop_dhcp(child):
+    if child is None or child.poll() is not None:return
+    try:
+        child.terminate()
+        try:child.wait(timeout=2)
+        except sp.TimeoutExpired:child.kill();child.wait(timeout=2)
+    except (OSError,sp.TimeoutExpired):
+        # dnsmasq drops to nobody. The restricted service may lack CAP_KILL;
+        # systemd reaps its cgroup after we finish the address/group cleanup.
+        pass
+
+def group_up(name):
+    rows=json.loads(run("/usr/bin/ip","-j","link","show","dev",name))
+    return len(rows)==1 and rows[0].get("ifname")==name and "UP" in rows[0].get("flags",[])
+
 def serve(client,iface,tmp):
     # SO_PEERCRED is checked by main before reading anything.
     client.settimeout(3)
@@ -101,7 +145,7 @@ def serve(client,iface,tmp):
     path=base/("p2p-dev-"+iface)
     path=path if path.is_socket() else base/iface
     ctrl=Control(path,tmp)
-    net=None;index=None;dhcp=None;events=None;started=False
+    net=None;index=None;dhcp=None;events=None;started=False;address_added=False
     def still_ours():
         if not group or not index:return False
         try:
@@ -125,24 +169,26 @@ def serve(client,iface,tmp):
         if not group:raise RuntimeError("The driver did not identify the requested Wi-Fi Direct group")
         index=socket.if_nametoindex(group)
         if not still_ours():raise RuntimeError("Wi-Fi Direct changed during group formation")
-        run("/usr/bin/ip","-4","address","add","10.77.42.1/29","dev",group)
+        run("/usr/bin/ip","-4","address","add",OWNER_ADDRESS,"dev",group)
+        address_added=True
         dhcp=sp.Popen(["/usr/bin/dnsmasq","--keep-in-foreground","--conf-file=/dev/null","--port=0","--no-hosts",
                        "--no-resolv","--pid-file=","--interface="+group,"--bind-interfaces","--except-interface=lo","--leasefile-ro",
                        "--dhcp-range=10.77.42.2,10.77.42.6,255.255.255.248,1h","--dhcp-option=3","--dhcp-option=6"],
                       stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
         time.sleep(.3)
         if dhcp.poll() is not None:raise RuntimeError("DHCP could not start on the Wi-Fi Direct interface")
+        if not still_ours() or not group_up(group):raise RuntimeError("The Wi-Fi manager closed the private group")
         client.sendall(b"READY\n")
         deadline=time.monotonic()+70
-        while time.monotonic()<deadline and dhcp.poll() is None and still_ours():
+        while time.monotonic()<deadline and dhcp.poll() is None and still_ours() and group_up(group):
             if select.select([client],[],[],2)[0]:break
             if re.search(r"^Station ",run("/usr/bin/iw","dev",group,"station","dump"),re.M):
                 deadline=time.monotonic()+18
     finally:
-        if dhcp is not None and dhcp.poll() is None:
-            dhcp.terminate()
-            try:dhcp.wait(timeout=2)
-            except sp.TimeoutExpired:dhcp.kill();dhcp.wait()
+        stop_dhcp(dhcp)
+        with contextlib.suppress(Exception):
+            # The driver can keep the virtual interface when the group disappears.
+            if address_added and still_ours():run("/usr/bin/ip","-4","address","del",OWNER_ADDRESS,"dev",group)
         with contextlib.suppress(Exception):
             if still_ours():ctrl.ok("P2P_GROUP_REMOVE "+group)
             elif started and not index:
@@ -155,6 +201,11 @@ def serve(client,iface,tmp):
         ctrl.socket.close()
 
 def main():
+    if len(sys.argv)==4 and sys.argv[1]=="--release-stale-address" and os.geteuid()==0:
+        with open("/run/phonebridge-p2p/owner.lock","a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            release_stale_address(sys.argv[2],int(sys.argv[3]))
+        return
     uid=int(sys.argv[1])
     if not 0<uid<2**31 or os.geteuid()!=0 or os.getenv("LISTEN_PID")!=str(os.getpid()) or os.getenv("LISTEN_FDS")!="1":
         raise SystemExit("Use the configured per-user system socket")

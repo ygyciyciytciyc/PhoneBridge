@@ -15,6 +15,11 @@ async def run():
         await lab.start()
         try:
             assert not (await lab.local("status"))["connected"]
+            assert (await lab.local("files.status"))["maxFiles"]==256
+            for invalid in [0,-1,2049,2.1,True,"1500"]:
+                assert not (await lab.local("files.limit.set",{"maxFiles":invalid}))["ok"]
+            assert (await lab.local("files.limit.set",{"maxFiles":1500}))["ok"]
+            assert (await lab.local("files.status"))["maxFiles"]==1500
             assert await lab.local("files.network")==dict(enabled=True,mobile="ask")
             assert (await lab.local("files.network.set",{"enabled":False,"mobile":"block"}))["ok"]
             assert (await lab.local("files.status"))["network"]==dict(enabled=False,mobile="block")

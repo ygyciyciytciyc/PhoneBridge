@@ -10,7 +10,7 @@ from unittest.mock import patch
 import uuid
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"wifi"))
-from receive_share import frame, pull, receive, save_stream
+from receive_share import frame, pull, receive, save_stream, send_upload, read_header, CURSOR_BYTES, MANIFEST_BYTES, DEFAULT_FILES, MAX_FILES
 
 class Duplex:
     def __init__(self,body):
@@ -24,6 +24,38 @@ def metadata(name,data):
     return {"name":name,"size":len(data),"hash":hashlib.sha256(data).hexdigest(),"mime":"application/octet-stream"}
 
 class FileTests(unittest.TestCase):
+    def test_large_batch_verified_for_each_file_and_resumed_without_payload(self):
+        body=[f"data-{n}".encode() for n in range(1001)]
+        rows=[metadata(f"synthetic-{n}.bin",data) for n,data in enumerate(body)]
+        manifest=json.dumps(rows,ensure_ascii=False).encode()
+        self.assertGreater(len(manifest),65536)
+        grant=dict(token="fixture",id="batch",pin="fixture",version=2,localMaxFiles=1001)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest=Path(tmp)/"PhoneBridge"
+            for retry in (False,True):
+                stream=Duplex(frame(manifest)+(b"" if retry else b"".join(body)))
+                result=save_stream(stream,dest,grant)
+                self.assertEqual((result["saved"],result["skipped"]),(1001,1001 if retry else 0))
+                self.assertTrue(stream.output.getvalue().endswith(frame(b"saved/batch")))
+            self.assertTrue(all((dest.parent/r["name"]).read_bytes()==b for r,b in zip(rows,body)))
+            upload=dict(grant,localFiles=rows,localUpload=[str(dest.parent/r["name"]) for r in rows])
+            plan=[dict(offset=r["size"],skip=True) for r in rows]
+            stream=Duplex(frame(json.dumps(plan).encode())+frame(b"local")+frame(b"saved/batch"))
+            self.assertEqual(send_upload(stream,upload,None,None)["skipped"],1001)
+            stream.output.seek(4);self.assertEqual(read_header(stream.output),b"fixture")
+            self.assertEqual(json.loads(read_header(stream.output,MANIFEST_BYTES)),rows)
+
+    def test_local_count_and_header_limits_precede_file_creation(self):
+        for config,count in [({},DEFAULT_FILES+1),({"localMaxFiles":2},3),({"localMaxFiles":MAX_FILES+1},1)]:
+            with tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp)/"uncreated"
+                stream=Duplex(frame(json.dumps([metadata("file",b"")]*count).encode()))
+                with self.assertRaises(ValueError):save_stream(stream,root,dict(token="fixture",id="batch",version=2,**config))
+                self.assertFalse(root.exists())
+                if count>1:self.assertTrue(stream.output.getvalue().endswith(frame(f"limit/{config.get('localMaxFiles',DEFAULT_FILES)}".encode())))
+        import struct
+        for limit in (65536,CURSOR_BYTES,MANIFEST_BYTES):
+            with self.assertRaisesRegex(ValueError,"header size"):read_header(io.BytesIO(struct.pack("!I",limit+1)),limit)
     def send(self,dest,rows,body):
         stream=Duplex(frame(json.dumps(rows).encode())+body)
         result=save_stream(stream,dest,{"token":"test-only","id":"fixture"})

@@ -69,4 +69,25 @@ internal class SavedFileChannel private constructor(
     }
     fun text(s:String)=write(s.toByteArray())
     fun text(max:Int)=read(max).decodeToString(throwOnInvalidSequence=true)
+
+    // Small offers and plans retain the original one-record encoding. Large metadata is
+    // split into authenticated records so an L2CAP link never needs a multi-MiB packet.
+    fun writeMetadata(text:String,limit:Int) {
+        val data=text.toByteArray()
+        require(data.size in 1..limit && limit<=MANIFEST_BYTES)
+        if(data.size<=MAX){write(data);return}
+        text("metadata/"+data.size)
+        var off=0
+        while(off<data.size){val end=minOf(off+CHUNK,data.size);write(data.copyOfRange(off,end));off=end}
+    }
+    fun readMetadata(limit:Int):String {
+        require(limit in 1..MANIFEST_BYTES)
+        val first=text(minOf(MAX,limit))
+        if(!first.startsWith("metadata/"))return first
+        val size=first.removePrefix("metadata/").toInt()
+        require(size in (MAX+1)..limit)
+        val data=ByteArray(size);var off=0
+        while(off<size){val part=read(minOf(size-off,CHUNK));part.copyInto(data,off);off+=part.size}
+        return data.decodeToString(throwOnInvalidSequence=true)
+    }
 }

@@ -30,6 +30,7 @@ internal class ShareBluetooth(private val app: SharingApplication) {
     private var scanJob: Job? = null
     private var advertiseJob: Job? = null
     private var sender = false
+    private var readyDesktop: String? = null
     private var nextScan = 0L
     val permitted get() = permissions.all(app::hasPermission)
 
@@ -37,13 +38,14 @@ internal class ShareBluetooth(private val app: SharingApplication) {
         !it.match.looking && it.expires > SystemClock.elapsedRealtime() && peer in keys
     }?.match?.salt
 
-    fun configure(saved: Map<String, ByteArray>, advertise: Boolean, searching: Boolean = false) {
+    fun configure(saved: Map<String, ByteArray>, advertise: Boolean, searching: Boolean = false, desktop: String? = null) {
         if (keys !== saved) {
             keys = saved
             seen.keys.retainAll(saved.keys)
             publish()
         }
         sender = searching
+        readyDesktop = desktop
         if (saved.isEmpty() || !permitted) {
             scanJob?.cancel(); scanJob = null
             seen.clear(); publish()
@@ -119,6 +121,8 @@ internal class ShareBluetooth(private val app: SharingApplication) {
             val current = keys.entries.toList()
             check(current.isNotEmpty())
             val (peer,key) = current[index % current.size]
+            if (peer == readyDesktop && peer == app.link.wifi.authorizedDesktop && !app.sharing.fileRadioInUse)
+                return BluetoothPresence.desktopReady(key, System.currentTimeMillis() / BluetoothPresence.READY_SLOT_MS)
             val owner = if (peer.startsWith("pc/")) "paired-phone" else ShareKeys.publicKey
             return BluetoothPresence.beacon(key, owner, current.size, sender,
                 System.currentTimeMillis() / BluetoothPresence.SLOT_MS)

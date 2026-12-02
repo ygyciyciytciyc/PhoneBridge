@@ -30,10 +30,11 @@ data class Frame(val type: String, val payload: JsonObject = JsonObject(emptyMap
 object ProtocolManager {
     const val TTL = 30_000L
     const val BLOB_MAX = 12 * 1024 * 1024
-    fun decode(raw: String, now: Long = System.currentTimeMillis()): Frame {
-        require(raw.length <= 512_000)
+    fun decode(raw: String, now: Long = System.currentTimeMillis(), authenticated:Boolean=false): Frame {
+        require(raw.length <= if(authenticated) MANIFEST_BYTES+4096 else 512_000)
         // Defaults are for outbound construction. Every inbound message must carry its own identity.
         val header = wire.parseToJsonElement(raw).jsonObject
+        require(raw.length <= 512_000 || header.s("type")=="share.begin")
         require(listOf("v","id","ts","type","payload").all(header::containsKey))
         val f = wire.decodeFromJsonElement<Frame>(header)
         require(f.v == 1 && f.id.length == 36 && UUID.fromString(f.id).toString() == f.id)
@@ -48,7 +49,7 @@ object ProtocolManager {
 @Serializable data class DesktopStatus(val shareName:String="",val fileBands:Int=0, val clipboardAllowed:Boolean=false, val awake: Boolean = false, val unlocked: Boolean = false,
     val notifications: Boolean = false, val input: Boolean = false, val output: Boolean = false,
     val capabilities: List<String> = emptyList(), val hfp: Boolean = false,
-    val voiceActive: Boolean = false, val voiceEndpointName: String = "")
+    val voiceActive: Boolean = false, val voiceEndpointName: String = "", val maxFiles:Int=LEGACY_FILE_LIMIT)
 
 object PresenceManager {
     fun direct(authenticated: Boolean, heartbeatAge: Long?): Route =

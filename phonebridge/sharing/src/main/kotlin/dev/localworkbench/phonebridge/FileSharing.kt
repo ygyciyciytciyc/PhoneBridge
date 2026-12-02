@@ -46,7 +46,10 @@ class FileSharing(private val app: SharingApplication) {
     private var savedOfferPending=false
     private var personalRadio=false
     private var personalLooking=false
-    val fileRadioInUse get() = personalRadio || (!ui.value.connectingDesktop && (reserving || savedOfferPending || ui.value.busy || ui.value.preparing || sources.isNotEmpty()))
+    private var waitingForPhone=false
+    private var readingFileOffers=0
+    fun waitForPhone(value:Boolean) { if(waitingForPhone!=value){waitingForPhone=value;refresh()} }
+    val fileRadioInUse get() = personalRadio || (!ui.value.connectingDesktop && (waitingForPhone || readingFileOffers>0 || reserving || savedOfferPending || ui.value.busy || ui.value.preparing || sources.isNotEmpty()))
     fun lookForPersonal(value:Boolean) { if(personalLooking!=value) { personalLooking=value; refresh() } }
     fun personalAvailable() = !fileRadioInUse && nearby() && !app.personalCallInProgress
     suspend fun offerPersonal(peer:ShareContact,g:ShareGrant,mode:PersonalMode):Boolean {
@@ -122,6 +125,12 @@ class FileSharing(private val app: SharingApplication) {
     fun contacts() = app.prefs.value.shareContacts
     fun nearby()=app.hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES) && app.localNetworkAllowed
     fun readyToSend()=ui.value.files.isNotEmpty() && !ui.value.busy && !ui.value.preparing && !reserving
+    private fun canSendSelection():Boolean {
+        if(!readyToSend())return false
+        val limit=app.prefs.value.fileLimit
+        if(sources.size<=limit)return true
+        app.notice.value=FileCountExceeded(sources.size,limit).message.orEmpty();return false
+    }
     fun canTapReceive()=!personalRadio && foreground && accepting && (nearby() || (app.prefs.value.phoneFileTransport==PhoneFileTransport.ALWAYS && canTapBluetooth())) && app.prefs.value.shareName.isNotBlank() &&
         !ui.value.busy && !reserving && !ui.value.preparing && sources.isEmpty()
     fun setVisible(visible:Boolean,receive:Boolean) {
@@ -166,8 +175,9 @@ class FileSharing(private val app: SharingApplication) {
         val enabled = ready && p.bluetoothDiscovery != BluetoothDiscovery.OFF && app.ownsShareDiscovery &&
             (foreground || (background && backgroundRunning))
         val looking = foreground && (sources.isNotEmpty() || personalLooking) && !ui.value.preparing && !ui.value.connectingDesktop
+        val desktop = if(enabled && !fileRadioInUse && !app.personalCallInProgress)app.link.wifi.authorizedDesktop else null
         bluetooth.configure(if (enabled) discoveryKeys else emptyMap(),
-            enabled && (looking || (bluetoothReceiveWindow() && sources.isEmpty() && !ui.value.preparing)), looking)
+            enabled && (desktop!=null || looking || (bluetoothReceiveWindow() && sources.isEmpty() && !ui.value.preparing)), looking, desktop)
         val protectWifi=p.phoneFileTransport!=PhoneFileTransport.DIRECT && !personalLooking && !offeringOverWifi
         val legacy = foreground && !protectWifi && (!enabled || !bluetooth.permitted)
         val wifiOffer = enabled && (offeringOverWifi ||
@@ -193,11 +203,11 @@ class FileSharing(private val app: SharingApplication) {
         val tmp=File(dir,"selection.tmp");tmp.writeText(wire.encodeToString(list));check(tmp.renameTo(File(dir,"selection.json")))
     }
     fun retrySelection(wanted:List<FileMeta>):Boolean {
-        if(ui.value.busy || reserving || wanted.isEmpty())return false
+        if(ui.value.busy || reserving || wanted.size !in 1..app.prefs.value.fileLimit)return false
         if(sources.map{it.meta}==wanted)return true
         for(dir in folder.listFiles().orEmpty().filter{it.isDirectory}){
             val list=runCatching { wire.decodeFromString<List<Pair<String,FileMeta>>>(File(dir,"selection.json").readText()) }.getOrNull() ?:continue
-            if(list.map{it.second}!=wanted || list.any{!it.first.matches(Regex("[0-9]{1,2}")) || File(dir,it.first).length()!=it.second.size || !File(dir,it.first).isFile}) continue
+            if(list.map{it.second}!=wanted || list.any{!validStageIndex(it.first) || File(dir,it.first).length()!=it.second.size || !File(dir,it.first).isFile}) continue
             if(staged!=null && staged!=dir)return false
             staged=dir;sources=list.map{ShareSource(it.second,File(dir,it.first))};ui.update{it.copy(files=wanted,status="Choose a receiver to resume")};refresh();return true
         };return false
@@ -214,7 +224,8 @@ class FileSharing(private val app: SharingApplication) {
                 saveSelection()
                 ui.update { it.copy(preparing=false,files=sources.map(ShareSource::meta),status="Ready to share") };refresh()
             } catch(e:CancellationException){throw e}
-            catch(e:Exception){ui.update { it.copy(preparing=false,status="Could not read the selection. Choose the files again.") }}
+            catch(e:Exception){val message=(e as? FileCountExceeded)?.message ?: "Could not read the selection. Choose the files again."
+                ui.update { it.copy(preparing=false,status=message) };if(e is FileCountExceeded)app.notice.value=message}
         }
     }
     fun keepSelected(indices: Set<Int>) {
@@ -321,7 +332,7 @@ class FileSharing(private val app: SharingApplication) {
     }
     private fun count(n:Int)=if(n==1)"1 file" else "$n files"
     fun sendPhone(peer:ShareContact,g:ShareGrant,method:String) {
-        if(!readyToSend())return
+        if(!canSendSelection())return
         launchTransfer(peer,g,method,true)
     }
     internal fun canReceiveSaved(viaBluetooth: Boolean): Boolean {
@@ -373,7 +384,7 @@ class FileSharing(private val app: SharingApplication) {
         tapGrant(peer,g.id,key);return true
     }
     fun sendBluetoothTap(peer:ShareContact,g:ShareGrant,key:ByteArray) {
-        if(!readyToSend())return
+        if(!canSendSelection())return
         tapGrant(peer,g.id,key);sendModern(peer,g)
     }
     private fun verifiedPeer(peer:String,id:String)=contacts().any{it.key==peer} || tapPeer?.let{it.id==id && it.peer.key==peer}==true
@@ -389,8 +400,12 @@ class FileSharing(private val app: SharingApplication) {
     }
     private suspend fun incomingBluetooth(keyId:String,socket:android.bluetooth.BluetoothSocket,ch:SavedFileChannel) {
         if(reserving || ui.value.busy || personalRadio || ui.value.preparing || sources.isNotEmpty())return
-        val offer=wire.decodeFromString<SavedFileOffer>(fileBluetooth.timed(socket,6000){ch.text(SavedFileChannel.MAX)})
-        checkManifest(offer.files);require(offer.files.all { it.hash.matches(Regex("[a-f0-9]{64}")) })
+        readingFileOffers++
+        val offer=try { wire.decodeFromString<SavedFileOffer>(fileBluetooth.timed(socket,120_000){ch.readMetadata(MANIFEST_BYTES)}) }
+            finally { readingFileOffers-- }
+        val limit=app.loadedPrefs().fileLimit
+        if(offer.files.size>limit){fileBluetooth.timed(socket,6000){ch.text("limit/"+limit)};return}
+        checkManifest(offer.files,limit);require(offer.files.all { it.hash.matches(Regex("[a-f0-9]{64}")) })
         val tap=tapPeer?.takeIf{it.peer.key==keyId && it.id==offer.id}
         val peer=contacts().find{it.key==keyId} ?: tap?.peer ?: return
         val key=pairKeys[keyId] ?: tap?.key ?: return
@@ -451,8 +466,10 @@ class FileSharing(private val app: SharingApplication) {
                     interrupt=socket;began=true;beginModern(grant.id,peer.name,true,files.map{it.meta},"Connecting")
                     val policy=if(tapped!=null)PhoneFileTransport.ALWAYS else app.prefs.value.phoneFileTransport
                     val offer=SavedFileOffer(grant.id,grant.pin,policy,files.map{it.meta},version=3,bands=ShareRadio.capabilities(app))
-                    fileBluetooth.timed(socket,6000){ch.text(wire.encodeToString(offer))}
-                    val reply=fileBluetooth.timed(socket,80_000){ch.text(128)}.split('/')
+                    fileBluetooth.timed(socket,120_000){ch.writeMetadata(wire.encodeToString(offer),MANIFEST_BYTES)}
+                    val response=fileBluetooth.timed(socket,80_000){ch.text(128)}
+                    receiverFileLimit(response)?.let { throw FileCountExceeded(files.size,it,true) }
+                    val reply=response.split('/')
                     require((reply.size==3 || (reply.size==4 && (reply[3]=="2" || reply[3].matches(Regex("3-[0-3]"))))) && reply[2]==grant.id && reply[0] in setOf("bluetooth","direct") && reply[1] in setOf("background","foreground"))
                     val slow=reply[0]=="bluetooth";val bg=reply[1]=="background"
                     require(slow || (!policy.wantsBluetooth(bg) && nearby() && !app.personalCallInProgress))
@@ -470,7 +487,7 @@ class FileSharing(private val app: SharingApplication) {
                     }
                 }
             }catch(e:CancellationException){message="Transfer cancelled";throw e}
-            catch(e:Exception){android.util.Log.i("PhoneBridgeFiles","Outgoing Bluetooth transfer stopped: "+e.javaClass.simpleName);message="Transfer was declined or interrupted. No delivery was confirmed."}
+            catch(e:Exception){android.util.Log.i("PhoneBridgeFiles","Outgoing Bluetooth transfer stopped: "+e.javaClass.simpleName);message=(e as? FileCountExceeded)?.message ?: if(files.size>LEGACY_FILE_LIMIT)"The batch was not confirmed. Check the receiver’s file limit and that both phones are updated." else "Transfer was declined or interrupted. No delivery was confirmed."}
             finally {
                 if(!handed){
                     if(began)finishModern(ok,message,true)
@@ -481,7 +498,7 @@ class FileSharing(private val app: SharingApplication) {
     }
 
     fun sendSaved(peer:ShareContact) {
-        if(!readyToSend() || contacts().none { it.key==peer.key })return
+        if(!canSendSelection() || contacts().none { it.key==peer.key })return
         if(peer.key in fileBluetooth.nearby.value || app.prefs.value.phoneFileTransport!=PhoneFileTransport.DIRECT ||
             (fileBluetooth.hasCandidates.value && peer.key !in reachable.value)){sendModern(peer);return}
         if(fileBluetooth.permitted && peer.key in bluetooth.receivers.value){
@@ -521,7 +538,7 @@ class FileSharing(private val app: SharingApplication) {
             return
         }
         reserving=true
-        ui.update { it.copy(connectingDesktop=true, status="Connecting to " + peer.name + " over Wi-Fi Direct…") }
+        ui.update { it.copy(connectingDesktop=true, status="Connecting to " + peer.name + ". If Android shows a Wi-Fi Direct invitation from this PC, accept it.") }
         refresh()
         desktopWait=app.scope.launch {
             val connected = try {
@@ -556,7 +573,9 @@ class FileSharing(private val app: SharingApplication) {
     private fun isSavedDesktop(peer: Peer) = app.prefs.value.peers.any { it.id == peer.id && it.pin == peer.pin }
 
     fun sendDesktop() {
-        if(!readyToSend() || !app.link.authenticated)return
+        if(!canSendSelection() || !app.link.authenticated)return
+        val remote=(app.link.desktop?.maxFiles ?: LEGACY_FILE_LIMIT).coerceIn(1,SHARE_MAX_FILES)
+        if(sources.size>remote){app.notice.value=FileCountExceeded(sources.size,remote,true).message.orEmpty();return}
         reserving=true;ui.update { it.copy(status="Offering the files over Wi-Fi Direct…") }
         app.scope.launch {
             val sharedBands=ShareRadio.capabilities(app) and (app.link.desktop?.fileBands ?: 0)
@@ -566,7 +585,7 @@ class FileSharing(private val app: SharingApplication) {
             if(!allowed(true,name,g.id)){reserving=false;declined(true);return@launch}
             if(!app.link.authenticated || app.link.peerId!=id){reserving=false;ui.update {it.copy(status="Desktop disconnected")};return@launch}
             val prefs=app.prefs.value
-            val callLink=app.link.wifi.route?.takeIf { prefs.desktopMode && prefs.calls }
+            val callLink=app.link.wifi.route
             val operation=if (callLink != null) "share.connectedOffer" else "share.p2pOffer"
             val grant=JsonObject(wire.encodeToJsonElement(g).jsonObject + ("frequency" to JsonPrimitive(if(callLink==null && g.bands!=0)0 else app.link.wifi.frequency)))
             val ok=app.link.confirmed(Frame(operation,obj("grant" to grant,"name" to prefs.shareName)),5000)
@@ -592,9 +611,12 @@ class FileSharing(private val app: SharingApplication) {
         try {
             val id=p.s("id");require(UUID.fromString(id).toString()==id)
             if(type=="share.begin"){
+                desktopPlanReply="unavailable"
                 if(ui.value.busy || reserving || app.prefs.value.shareName.isBlank())return@withLock false
                 val files=wire.decodeFromJsonElement<List<FileMeta>>(p.getValue("files"))
-                checkManifest(files)
+                val limit=app.loadedPrefs().fileLimit
+                if(files.size>limit){desktopPlanReply="limit/"+limit;return@withLock false}
+                checkManifest(files,limit)
                 reserving=true;verifyingDesktop=true
                 try {
                     if(!allowed(false,app.link.ui.value.peer,id)){declined(false);return@withLock false}

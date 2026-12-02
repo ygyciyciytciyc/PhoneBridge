@@ -171,6 +171,24 @@ ColumnLayout {
             }
             Card {
                 visible:view.section==="Files"
+                Title { text:"Files per transfer" }
+                Caption { text:"This PC allows "+(view.transfer.maxFiles ?? 256)+" files per transfer. The receiver’s limit also applies. Maximum total size is 64 GiB." }
+                RowLayout { Layout.fillWidth:true
+                    PhoneField {
+                        id:limitField; objectName:"sharing-file-limit"; Layout.fillWidth:true; maximumLength:4
+                        Accessible.name:"Maximum files per transfer"; placeholderText:"1–"+(view.transfer.maxFileLimit ?? 2048)
+                        validator:IntValidator { bottom:1; top:view.transfer.maxFileLimit ?? 2048 }
+                        onAccepted:if(saveLimit.enabled)saveLimit.clicked()
+                    }
+                    CallButton {
+                        id:saveLimit; text:"Save limit"; objectName:"sharing-save-limit"
+                        enabled:view.serviceReady && view.transfer.maxFiles!==undefined && limitField.acceptableInput && Number(limitField.text)!==view.transfer.maxFiles
+                        onClicked:view.command("files.limit.set",{maxFiles:Number(limitField.text)})
+                    }
+                }
+            }
+            Card {
+                visible:view.section==="Files"
                 Title { text:"When devices move apart" }
                 RowLayout { Layout.fillWidth:true
                     Caption { text:"Continue over a direct internet connection" }

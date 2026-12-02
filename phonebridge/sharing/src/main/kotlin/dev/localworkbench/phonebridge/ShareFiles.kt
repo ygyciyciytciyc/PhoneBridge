@@ -40,16 +40,34 @@ data class ShareSource(val meta: FileMeta, val file: File)
     }
 }
 const val SHARE_MAX_BYTES = 64L * 1024 * 1024 * 1024
-const val SHARE_MAX_FILES = 32
+const val SHARE_DEFAULT_FILES = 256
+const val SHARE_MAX_FILES = 2048
+const val LEGACY_FILE_LIMIT = 32
+const val MANIFEST_BYTES = 4 * 1024 * 1024
+const val CURSOR_BYTES = SHARE_MAX_FILES * 48 + 64
+internal fun validStageIndex(name:String):Boolean {
+    val n=name.toIntOrNull() ?: return false
+    return n in 0 until SHARE_MAX_FILES && n.toString()==name
+}
+class FileCountExceeded(count:Int, limit:Int, receiver:Boolean=false) : IllegalArgumentException(
+    if(receiver) "The receiver allows $limit files per transfer. You selected $count. Raise its file limit or send fewer files."
+    else "You selected $count files. The limit is $limit. Change Files per transfer in Sharing settings or select fewer files.")
+fun checkFileCount(count:Int, limit:Int, receiver:Boolean=false) {
+    require(limit in 1..SHARE_MAX_FILES && count >= 0)
+    if(count > limit) throw FileCountExceeded(count,limit,receiver)
+}
+fun receiverFileLimit(reply:String):Int? = if(reply.startsWith("limit/"))
+    reply.removePrefix("limit/").toIntOrNull()?.takeIf { it in 1..SHARE_MAX_FILES } else null
 fun cleanShareName(name: String): String = name.substringAfterLast('/').substringAfterLast('\\')
     .replace(Regex("[\\p{Cntrl}\\p{Cf}<>:\"|?*]"), "_").trim().trim('.').take(100).ifBlank { "Shared file" }
 fun ByteArray.hexShare() = joinToString("") { "%02x".format(it) }
-fun checkManifest(files: List<FileMeta>) {
-    require(files.size in 1..SHARE_MAX_FILES && files.all { it.size in 0..SHARE_MAX_BYTES && it.name.isNotBlank() && it.name.length<=256 && it.mime.length<=128 })
+fun checkManifest(files: List<FileMeta>, limit:Int = SHARE_MAX_FILES) {
+    checkFileCount(files.size,limit)
+    require(files.isNotEmpty() && files.all { it.size in 0..SHARE_MAX_BYTES && it.name.isNotBlank() && it.name.length<=256 && it.mime.length<=128 })
     require(files.sumOf { it.size } <= SHARE_MAX_BYTES)
 }
 suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File): List<ShareSource> {
-    require(uris.size<=SHARE_MAX_FILES)
+    checkFileCount(uris.size,(ctx.applicationContext as? SharingApplication)?.loadedPrefs()?.fileLimit ?: SHARE_DEFAULT_FILES)
     require(dir.mkdirs())
     val resolver=ctx.contentResolver
     var total=0L

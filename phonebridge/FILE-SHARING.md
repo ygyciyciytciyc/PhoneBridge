@@ -14,11 +14,21 @@ Build both from the project root using `./gradlew :app:assembleDebug :share:asse
 
 On first launch, give each phone a sharing name. You can rename it later under **File sharing → Sharing profile**. An unfamiliar phone cannot discover your PhoneBridge name through a nearby-device search.
 
-- On Android, choose **Share → PhoneBridge** in a sending app or use **File sharing → Choose files**. A selection can contain 1–32 files with a combined size up to 64 GiB. A shared text selection is delivered as a text file.
+- On Android, choose **Share → PhoneBridge** in a sending app or use **File sharing → Choose files**. A shared text selection is delivered as a text file.
 - For a first phone-to-phone transfer, unlock both phones, leave the receiver on the PhoneBridge home or File sharing screen, and hold their NFC antennas together briefly. After the handoff the phones can be separated. By default, file data travels over the sending phone’s Wi-Fi Direct group. The optional Bluetooth mode also supports an NFC introduction.
 - To send to a saved phone without tapping, choose **Always** on both phones at their first NFC introduction. Next time, pick your files, open **Choose a receiver**, and select the phone marked **Nearby · Bluetooth**. NFC also works for later transfers.
 - To send from the PC, open the top-bar phone/battery widget and choose **Sharing → Files → Choose files…**. Files go to the authenticated phone shown in the panel. You can cancel an outgoing transfer before the files are committed. Both directions show bytes transferred and speed in bits per second. **Open folder** opens the PC’s received files.
-- To send to the PC, select its name on the phone. A nearby paired PC can also appear before Wi-Fi Direct is connected. Selecting it asks Companion to reconnect. With Desktop Mode and Cellular calls enabled, the paired PC pulls the selection from the phone’s file server on the existing call group. Both ends keep their call sockets open. When a desktop is paired exclusively for files, the phone offers a sender-hosted group.
+- To send to the PC, select its name on the phone. Selecting a saved desktop asks Companion to reconnect even if Bluetooth discovery has no result. Once connected, the PC pulls from the phone’s file server on its existing Wi-Fi Direct group. This also works with cellular calling disabled.
+
+## Large selections
+
+The default is **256 files per transfer**. On a phone, open **Share → Settings → Files per transfer**. On a PC, open the bar’s **Sharing → Files → Files per transfer**. Both settings accept a whole number from **1 through 2,048** and apply to sending and receiving. The lower of the two devices’ limits applies. For example, set both devices to 1,500 to send 1,001 photos in one selection. The combined size of a selection is limited to 64 GiB. The sender needs room to stage the selected files.
+
+If a saved Galaxy stays on **Connecting** before a batch starts, open **Settings → Connections → Wi-Fi → ⋮ → Wi-Fi Direct** on the phone and select the PC while the desktop is connecting to the saved phone. Samsung may display a hardware address. On the PC, `iw dev` shows the matching address next to `type P2P-device`. After the connection forms, return to Share. Pairing keys and saved networks can stay in place. The [hardware audit](../docs/sharing-batch-audit.md) records the verified roles and transfers.
+
+Update the sharing engine on both devices for selections over 32. On a phone with both apps, update Companion as well as Share. On the PC, update both the daemon and the panel. Earlier releases accept up to 32 files at once. Some Android apps also impose their own selection or share-intent size limits. Use **Send files** in PhoneBridge when another app cannot open a large selection.
+
+If the desktop shows a 70-second timeout that mentions `zenity --list`, the older desktop helper timed out while waiting for you to choose a phone. An updated chooser waits until you select a phone or cancel it. A PC already shown as connected in Share can receive files immediately. For a transfer between phones, open **Receive files** on the receiving phone to give that transfer priority over desktop reconnection.
 
 ## Receive while Share is closed
 

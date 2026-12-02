@@ -109,6 +109,8 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
     sendState();
   };
   clipboard.changed = [this]{refresh();sendState();};
+  const int savedLimit=store.get("maxShareFiles").toInt();
+  if(savedLimit>=1 && savedLimit<=FileShares::maximumFileLimit)files.maxFiles=savedLimit;
   files.changed = [this]{sendState();};
   link.message = [this](const QString &t, const Obj &p, Done done) {
     receive(t, p, std::move(done));
@@ -122,18 +124,24 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
     updateShareRadio();
     if (!link.phone.isEmpty()) {
       refresh(true);
-    } else if (!isolated && link.interfaceName.isEmpty() && elapsed() >= nextWifiAttempt &&
+    } else if (!isolated && link.interfaceName.isEmpty() &&
+               (elapsed() >= nextWifiAttempt || !requestedWifiProfile.isEmpty() || (!readyWifiProfiles.isEmpty() && elapsed()>=nextReadyWifiAttempt)) &&
                files.state()["phase"] != "Receiving" && files.state()["phase"] != "Sending" &&
-               calls.isEmpty() && wifiReconnect.state() == QProcess::NotRunning &&
+               calls.isEmpty() && wifiReconnect.state() == QProcess::NotRunning && wifiPicker.state()==QProcess::NotRunning &&
                store.get("connectionPaused") != "true" && QFileInfo::exists(stateRoot()+"/p2p-profile")) {
       nextWifiAttempt = elapsed()+30000;
       automaticWifiProfile = store.get("shareProfile/" + store.get("selectedPhone"));
       QStringList args{"-B", QCoreApplication::applicationDirPath()+"/wifi_p2p.py"};
       if (QUuid(automaticWifiProfile).isNull()) {
-        args << "resume";
         QFile saved(stateRoot()+"/p2p-profile");
         if (saved.open(QIODevice::ReadOnly)) automaticWifiProfile = QString::fromUtf8(saved.read(64)).trimmed();
-      } else args << "resume-selected" << automaticWifiProfile;
+      }
+      const bool requested=!automaticWifiProfile.isEmpty() && requestedWifiProfile==automaticWifiProfile;
+      const bool authorized=readyWifiProfiles.contains(automaticWifiProfile) && elapsed()>=nextReadyWifiAttempt;
+      requestedWifiProfile.clear();
+      if (!readyWifiProfiles.isEmpty() || requested)nextReadyWifiAttempt=elapsed()+30000;
+      if (QUuid(automaticWifiProfile).isNull())args<<"resume";
+      else args<<(requested || authorized ? "resume-requested":"resume-selected")<<automaticWifiProfile;
       wifiReconnect.start("/usr/bin/python3", args);
     }
   });
@@ -201,7 +209,9 @@ void Daemon::acceptClient() {
       c->deleteLater();
       continue;
     }
-    c->setReadBufferSize(131073);
+    // The local file picker may submit up to 2048 absolute paths. Only files.send may use the larger envelope.
+    constexpr int pathRequestBytes=16*1024*1024;
+    c->setReadBufferSize(pathRequestBytes+1);
     connect(c, &QLocalSocket::disconnected, this, [this, c] {
       subscribers.remove(c);
       bool presenter = presenters.remove(c);
@@ -212,14 +222,16 @@ void Daemon::acceptClient() {
     auto process = [this, c] {
       if (c->property("handled").toBool())
         return;
-      if (c->bytesAvailable() > 131072) {
+      if (c->bytesAvailable() > pathRequestBytes) {
         c->abort();
         return;
       }
       if (!c->canReadLine())
         return;
       c->setProperty("handled", true);
-      auto request = QJsonDocument::fromJson(c->readLine()).object();
+      const auto raw=c->readLine();
+      auto request = QJsonDocument::fromJson(raw).object();
+      if(raw.size()>131072 && request["op"]!="files.send"){c->abort();return;}
       QPointer<QLocalSocket> peer(c);
       Reply reply = [peer](Obj result) {
         if (peer && peer->state() == QLocalSocket::ConnectedState) {
@@ -320,11 +332,16 @@ void Daemon::rememberShareProfile(const QString &phone) {
 void Daemon::shareRadioState(const Obj &state) {
   const bool enabled = store.get("shareBluetooth") != "off";
   Arr nearby;
+  readyWifiProfiles.clear();
   if (enabled) {
     const auto heard = state["nearby"].toArray();
     for (const auto &peer : store.devices()) {
       const auto row = peer.toObject();
       if (heard.contains(row["id"])) nearby.append(Obj{{"id",row["id"]},{"name",row["label"]}});
+      if (heard.contains(row["id"]) && state["ready"].toArray().contains(row["id"])) {
+        const auto profile=store.get("shareProfile/"+store.resolveDevice(row["id"].toString()));
+        if(!QUuid(profile).isNull())readyWifiProfiles.insert(profile);
+      }
     }
   }
   const Obj next{{"enabled",enabled},{"advertising",enabled && state["advertising"].toBool()},
@@ -392,7 +409,7 @@ void Daemon::refresh(bool force) {
   voice = voiceInfo;
   audio.select(bound, settings["input"].toString(), settings["output"].toString());
   auto route = audio.routes();
-  Obj next = {{"fileBands",files.fileBands},{"shareName",store.get("sharingName").isEmpty() ? QString("CachyOS") : store.get("sharingName")},{"transport", "wifi-p2p"},
+  Obj next = {{"fileBands",files.fileBands},{"maxFiles",files.maxFiles},{"shareName",store.get("sharingName").isEmpty() ? QString("CachyOS") : store.get("sharingName")},{"transport", "wifi-p2p"},
               {"awake", platform.awake()},
               {"unlocked", platform.unlocked()},
               {"notifications", !presenters.empty()},
@@ -432,6 +449,7 @@ void Daemon::remoteGone() {
   notices.clear();
   status = {};
   caps = {};
+  files.peerMaxFiles=FileShares::legacyFileLimit;
   refresh();
   publish("device.disconnected", Obj{});
   sendState();
@@ -484,8 +502,11 @@ void Daemon::receive(const QString &t, const Obj &p, Done done) {
   if (t == "device.status" || t == "device.capabilities") {
     if (t == "device.status")
       status = p;
-    else
+    else {
       caps = p;
+      const int n=p["maxFiles"].toInt(-1);
+      files.peerMaxFiles=n>=1 && n<=FileShares::maximumFileLimit?n:FileShares::legacyFileLimit;
+    }
     refresh();
     sendState();
     done(true, {});
@@ -764,13 +785,18 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
       reply(outcome(false,"Another Wi-Fi Direct connection is in progress. Try again shortly.")); return;
     }
     store.set("selectedPhone",selected); store.set("connectionPaused","false");
-    if (!reconnecting)
-      wifiPicker.start("/usr/bin/python3",{"-B",QCoreApplication::applicationDirPath()+"/wifi_p2p.py","resume-selected",profile});
+    if (reconnecting)requestedWifiProfile=profile;
+    else wifiPicker.start("/usr/bin/python3",{"-B",QCoreApplication::applicationDirPath()+"/wifi_p2p.py","resume-requested",profile});
     reply(outcome(true)); return;
   }
   if(op=="files.name") {
     auto name=p["name"].toString().trimmed();if(name.isEmpty() || name.toUtf8().size()>48){reply(outcome(false,"Invalid sharing name"));return;}
     store.set("sharingName",name);refresh(true);reply(outcome(true));return;
+  }
+  if(op=="files.limit.set"){
+    const auto n=p["maxFiles"].toInt(-1);
+    if(n<1 || n>FileShares::maximumFileLimit){reply(outcome(false,QString("Enter a whole number from 1 to %1").arg(FileShares::maximumFileLimit)));return;}
+    store.set("maxShareFiles",QString::number(n));files.maxFiles=n;refresh(true);sendState();reply(outcome(true));return;
   }
   if(op=="files.network.set"){reply(files.setNetworkPolicy(p));return;}
   if(op=="files.network"){reply(files.networkPolicy());return;}

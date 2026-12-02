@@ -50,7 +50,13 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
     private var nextTry = 0L
     private var nextDiscovery = 0L
     private var negotiating = false
-    private var preferOwner = true
+    // Both endpoints can initiate a normal WPS negotiation. Some peers ignore an
+    // incoming GO request in the passive authorization state, so try both modes.
+    private var attempt = 0
+    private var authorizedUntil = 0L
+    private var inviteUntil = 0L
+    val authorizedDesktop get() = if (registered && !fileGroup && route==null && peerKey.isNotEmpty() &&
+        ((negotiating && SystemClock.elapsedRealtime()<authorizedUntil) || SystemClock.elapsedRealtime()<inviteUntil)) "pc/"+peerKey else null
     private var fileGroup = false
     private val choices = app.getSharedPreferences("desktop-p2p", Context.MODE_PRIVATE)
     val peers = MutableStateFlow<List<WifiP2pDevice>>(emptyList())
@@ -101,7 +107,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         registered = false
         channel?.close()
         channel = null
-        peerKey = ""; target = ""; nextTry = 0; nextDiscovery = 0; negotiating = false; preferOwner = true
+        peerKey = ""; target = ""; nextTry = 0; nextDiscovery = 0; negotiating = false; authorizedUntil=0; inviteUntil=0; attempt=0
         peers.value = emptyList()
         publish(null, 0)
     }
@@ -157,7 +163,27 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
     fun requestSavedDesktop(id: String) {
         start(id)
         if (target.isBlank() || fileGroup || app.sharing.fileRadioInUse) return
-        preferOwner = true
+        attempt = 0
+        val c=currentChannel()
+        if (c!=null && route==null && app.sharing.bluetoothPermitted && app.prefs.value.bluetoothDiscovery!=BluetoothDiscovery.OFF) {
+            // A user selected this desktop. Let NetworkManager initiate first while
+            // Samsung is listening, instead of crossing two simultaneous negotiations.
+            val until=SystemClock.elapsedRealtime()+40_000
+            inviteUntil=until;nextTry=until;authorizedUntil=0
+            fun listenForDesktop() {
+                if(channel!==c || route!=null || inviteUntil!=until)return
+                negotiating=false
+                manager.discoverPeers(c,listener("Waiting for the saved desktop’s Wi-Fi Direct invitation"){readPeers()})
+                app.sharing.refresh()
+            }
+            if(negotiating)manager.requestGroupInfo(c){g->
+                if(g==null && channel===c && inviteUntil==until)manager.cancelConnect(c,object:WifiP2pManager.ActionListener{
+                    override fun onSuccess()=listenForDesktop()
+                    override fun onFailure(reason:Int)=listenForDesktop()
+                })
+            } else listenForDesktop()
+            return
+        }
         if (!negotiating) nextTry = 0
         readPeers()
         schedule(100)
@@ -178,9 +204,12 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
             return
         }
         val saved = app.prefs.value.peers.firstOrNull { it.id == peerKey }
+        authorizedUntil=0
         val key = saved?.let { runCatching { ShareKeys.raw(it.discoveryKey) }.getOrNull() }?.takeIf { it.size == 32 }
-        val provisioned = key != null && preferOwner
-        preferOwner = !provisioned
+        val mode=attempt
+        attempt=(attempt+1)%3
+        val provisioned = key!=null && mode==2
+        val passive = mode==1 && Build.VERSION.SDK_INT>=36
         nextTry = now + if (provisioned) 22_000 else 45_000
         negotiating = true
         @Suppress("DEPRECATION")
@@ -190,9 +219,9 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
             WifiP2pConfig.Builder().setDeviceAddress(MacAddress.fromString(target))
                 .setNetworkName("DIRECT-"+slug.take(2)+"-PBPC"+slug.drop(2))
                 .setPassphrase(b64(ShareKeys.mac(secret,"desktop/group/psk"))).enablePersistentMode(false).build()
-        } else if (Build.VERSION.SDK_INT >= 36) WifiP2pConfig.Builder()
-            .setDeviceAddress(MacAddress.fromString(target)).setAuthorizeConnectionFromPeerEnabled(true).build()
-            else WifiP2pConfig()
+        } else if (passive && Build.VERSION.SDK_INT>=36) WifiP2pConfig.Builder()
+            .setDeviceAddress(MacAddress.fromString(target)).setAuthorizeConnectionFromPeerEnabled(true).enablePersistentMode(false).build()
+            else WifiP2pConfig.Builder().setDeviceAddress(MacAddress.fromString(target)).enablePersistentMode(false).build()
         val config = base.apply {
             deviceAddress = target
             groupOwnerIntent = 0
@@ -200,8 +229,12 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         }
         manager.connect(c, config, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
+                if (!provisioned && saved!=null && peerKey==saved.id && channel===c) {
+                    authorizedUntil=nextTry-5000
+                    app.sharing.refresh()
+                }
                 message.value = if (provisioned) "Joining the saved desktop’s Wi-Fi Direct group" else "Waiting for the desktop to accept the Wi-Fi Direct connection"
-                android.util.Log.i("PhoneBridgeP2p", if (provisioned) "Joining saved desktop owner" else "Paired desktop negotiation authorized")
+                android.util.Log.i("PhoneBridgeP2p", if (provisioned) "Joining saved desktop owner" else if(passive) "Paired desktop negotiation authorized" else "Requested paired desktop negotiation")
             }
             override fun onFailure(reason: Int) {
                 negotiating = false
@@ -253,6 +286,8 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
 
     fun filesFinished() {
         fileGroup = false
+        authorizedUntil=0;inviteUntil=0
+        attempt=0
         nextTry = 0
         nextDiscovery = 0
         if (registered) schedule(1000)
@@ -270,7 +305,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
                 publish(null, 0)
                 if (group == null && target.isNotEmpty() &&
                     SystemClock.elapsedRealtime() >= nextTry && !app.sharing.fileRadioInUse) {
-                    if (peers.value.any { it.deviceAddress.equals(target, true) }) negotiate()
+                    if (negotiating || peers.value.any { it.deviceAddress.equals(target, true) }) negotiate()
                     else if (app.sharing.nearbyDiscovery) readPeers()
                     else if (SystemClock.elapsedRealtime() >= nextDiscovery) {
                         nextDiscovery = SystemClock.elapsedRealtime() + 12000
@@ -297,7 +332,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         val switched = route != selected
         if (!switched && frequency == mhz) return
         route = selected; frequency = mhz
-        if (selected != null) { negotiating = false; message.value = "Connected over Wi-Fi Direct" }
+        if (selected != null) { negotiating = false; inviteUntil=0; message.value = "Connected over Wi-Fi Direct" }
         changed(switched)
     }
 

@@ -28,6 +28,13 @@ def packet(key, owner, flags, slot):
     label = f"PhoneBridge files v1\nble/near/{owner}/{flags}/{slot}".encode()
     return bytes((1, flags)) + hmac.digest(key, label, hashlib.sha256)[:8]
 
+def desktop_ready(key,slot):
+    return b"\x02\x00"+hmac.digest(key,f"PhoneBridge files v1\nble/desktop-ready/{slot}".encode(),hashlib.sha256)[:8]
+
+def ready_peer(data,keys,slot):
+    if len(data)!=10 or data[:2]!=b"\x02\x00":return None
+    return next((peer for peer,key in keys.items() if any(hmac.compare_digest(data,desktop_ready(key,s)) for s in (slot-1,slot,slot+1))),None)
+
 
 class Beacon(dbus.service.Object):
     def __init__(self, bus):
@@ -64,6 +71,7 @@ class Radio:
         self.next_adv = self.retry_scan = 0
         self.index = 0
         self.seen = {}
+        self.ready = {}
         self.last = None
         self.cache = {}
         self.slot = None
@@ -74,10 +82,10 @@ class Radio:
                                 dbus_interface="org.freedesktop.DBus", arg0=BLUEZ)
 
     def report(self):
-        state = (self.active, self.scanning, tuple(sorted(self.seen)))
+        state = (self.active, self.scanning, tuple(sorted(self.seen)), tuple(sorted(self.ready)))
         if self.last != state:
             self.last = state
-            print(json.dumps({"advertising": self.active, "scanning": self.scanning, "nearby": state[2]}), flush=True)
+            print(json.dumps({"advertising": self.active, "scanning": self.scanning, "nearby": state[2], "ready":state[3]}), flush=True)
 
     def bluez_changed(self, name, old, new):
         if old:
@@ -93,6 +101,13 @@ class Radio:
         if interface != DEVICE or not str(path).startswith(self.path + "/"):
             return
         data = bytes(properties.get("ServiceData", {}).get(SERVICE, ()))
+        if data[:2]==b"\x02\x00":
+            peer=ready_peer(data,self.keys,int(time.time())//10)
+            if peer:
+                self.ready[peer]=time.monotonic()+7
+                self.seen[peer]=time.monotonic()+24
+                self.report()
+            return
         if len(data) != 10 or data[0] != 1 or data[1] & 127 > 31:
             return
         slot = int(time.time()) // 180
@@ -105,6 +120,7 @@ class Radio:
                                            for window in (slot-1, slot, slot+1))), None)
         peer = self.cache[data]
         if peer is not None:
+            self.ready.pop(peer,None)
             self.seen[peer] = time.monotonic() + max(24, 2 * DWELL * (1 << (data[1] & 127)) + 6)
             self.report()
 
@@ -153,6 +169,7 @@ class Radio:
             if not self.active or data != self.beacon.data:
                 self.advertise(data)
         self.seen = {key: expiry for key, expiry in self.seen.items() if expiry > now}
+        self.ready = {key: expiry for key, expiry in self.ready.items() if expiry > now}
         self.report()
         return True
 

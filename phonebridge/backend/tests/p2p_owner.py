@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"wifi"))
 import wifi_p2p as wifi
 import group_owner as group
@@ -18,7 +18,7 @@ class OwnerTests(unittest.TestCase):
                 if "GENERAL.CON-UUID" in args:return "matched"
                 if "GENERAL.IP-IFACE" in args:return "p2p-test"
                 if args[0]=="iw":return "\ttype "+role
-                return json.dumps([{"addr_info":[{"local":local,"prefixlen":prefix}]}])
+                return json.dumps([{"flags":["UP"],"addr_info":[{"local":local,"prefixlen":prefix}]}])
             with self.subTest(role=role,prefix=prefix),patch.object(wifi,"command",side_effect=cmd):
                 self.assertEqual(expected,wifi.group_state("p2p-dev-test","matched"))
 
@@ -30,7 +30,7 @@ class OwnerTests(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):wifi.prepare("x","saved")
             command.assert_not_called()
-            with tempfile.TemporaryDirectory() as temp,patch.object(wifi,"STATE",Path(temp)),patch.object(wifi,"group_state",return_value="client"):
+            with tempfile.TemporaryDirectory() as temp,patch.object(wifi,"STATE",Path(temp)),patch.object(wifi.time,"sleep"),patch.object(wifi,"group_state",side_effect=["client","client","down","down","down","down","client"]):
                 self.assertFalse(wifi.prepare("p2p-dev-test","saved"))
                 with self.assertRaises(ValueError):wifi.prepare("p2p-dev-test","saved")
                 command.assert_called_once_with("nmcli","--wait","12","connection","down","uuid","saved")
@@ -44,6 +44,32 @@ class OwnerTests(unittest.TestCase):
         with patch("subprocess.run",side_effect=subprocess.TimeoutExpired(["private-device"],70)):
             with self.assertRaisesRegex(RuntimeError,"timed out") as e:wifi.command("nmcli")
             self.assertNotIn("private-device",str(e.exception))
+
+    def test_refused_saved_owner_does_not_open_an_unattended_phone_prompt(self):
+        import contextlib
+        mac="02:00:00:00:00:01"
+        with patch.object(wifi,"adapter_lock",return_value=contextlib.nullcontext()),patch.object(wifi,"prepare",return_value=False), \
+             patch.object(wifi,"command",return_value="no"),patch.object(wifi,"scan",return_value=[{"address":mac}]),patch.object(wifi,"owner_session",return_value=False),patch.object(wifi,"activate") as wps:
+            with self.assertRaisesRegex(ValueError,"chooser"):wifi.connect("p2p-test",mac,discover=True)
+            wps.assert_not_called()
+            wifi.connect("p2p-test",mac);wps.assert_called_once()
+
+    def test_networkmanager_owns_managed_groups_and_only_invites_when_requested(self):
+        import contextlib
+        mac="02:00:00:00:00:01"
+        with patch.object(wifi,"adapter_lock",return_value=contextlib.nullcontext()),patch.object(wifi,"prepare",return_value=False), \
+             patch.object(wifi,"command",return_value="yes"),patch.object(wifi,"scan",return_value=[{"address":mac}]),patch.object(wifi,"owner_session") as raw,patch.object(wifi,"activate") as nm:
+            wifi.connect("p2p-test",mac,discover=True);nm.assert_not_called()
+            wifi.connect("p2p-test",mac,requested=True);nm.assert_called_once();raw.assert_not_called()
+
+    def test_selected_phone_can_retry_once_after_owning_the_first_group(self):
+        import contextlib
+        mac="02:00:00:00:00:01"
+        with patch.object(wifi,"adapter_lock",return_value=contextlib.nullcontext()),patch.object(wifi,"prepare",return_value=False) as prepare, \
+             patch.object(wifi,"command",return_value="yes"),patch.object(wifi,"scan",return_value=[{"address":mac}]) as discover, \
+             patch.object(wifi,"activate",side_effect=[wifi.PhoneOwnsGroup("wrong role"),None]) as activate:
+            wifi.connect("p2p-test",mac,requested=True)
+            self.assertEqual(2,prepare.call_count);self.assertEqual(2,activate.call_count);discover.assert_called_once()
 
     def test_pair_credentials_and_helper_schema(self):
         key=bytes(range(32));a=wifi.owner_credentials(key);b=wifi.owner_credentials(key[::-1])
@@ -59,4 +85,33 @@ class OwnerTests(unittest.TestCase):
         with patch.object(group,"radios",return_value=station):
             for routes,ok in [([{"dst":"default"}],True),([{"dst":"10.77.42.0/24"}],False)]:
                 with patch.object(group,"run",return_value=json.dumps(routes)):self.assertEqual(group.available("wlan0"),ok)
+
+    def test_down_unaddressed_virtual_owner_is_left_alone(self):
+        name="p2p-fixture-7";row=dict(ifname=name,operstate="DOWN",flags=["BROADCAST"],addr_info=[])
+        for update,stations,ok in [({},"",True),({"flags":["UP"]},"",False),({"operstate":"UNKNOWN"},"",False),
+                                  ({"addr_info":[{"family":"inet6"}]},"",False),({},"Station associated",False)]:
+            with self.subTest(update=update,stations=stations),patch.object(group.Path,"stat",side_effect=FileNotFoundError),patch.object(group,"run",side_effect=[json.dumps([dict(row,**update)]),stations]):
+                self.assertEqual(group.dormant_owner(name,{}),ok)
+        with patch.object(group,"run") as run:
+            self.assertFalse(group.dormant_owner(name,{"ssid":"active"}))
+            self.assertFalse(group.dormant_owner("wlan0",{}));run.assert_not_called()
+        with patch.object(group.Path,"stat",return_value=True):
+            self.assertFalse(group.dormant_owner(name,{}))
+
+    def test_explicit_stale_address_recovery_is_scoped_to_the_original_interface(self):
+        name="p2p-fixture-7";row=dict(ifname=name,operstate="DOWN",flags=[],addr_info=[dict(family="inet",local="10.77.42.1",prefixlen=29)])
+        with patch.object(group,"radios",return_value={name:dict(role="P2P-GO")}),patch.object(group.Path,"stat",side_effect=FileNotFoundError):
+            for idx,update,ok in [(4,{},True),(5,{},False),(4,{"flags":["UP"]},False),(4,{"addr_info":[]},False),
+                                  (4,{"addr_info":row["addr_info"]+[dict(family="inet",local="10.77.42.3",prefixlen=29)]},False)]:
+                with self.subTest(idx=idx,update=update),patch.object(group.socket,"if_nametoindex",return_value=idx),patch.object(group,"run",side_effect=[json.dumps([dict(row,**update)]),"",""]) as cmd:
+                    if ok:
+                        group.release_stale_address(name,4)
+                        cmd.assert_called_with("/usr/bin/ip","-4","address","del","10.77.42.1/29","dev",name)
+                    else:
+                        with self.assertRaises(ValueError):group.release_stale_address(name,4)
+                        self.assertFalse(any("del" in c.args for c in cmd.call_args_list))
+
+    def test_dhcp_dropping_privileges_never_prevents_group_cleanup(self):
+        child=Mock();child.poll.return_value=None;child.terminate.side_effect=PermissionError
+        group.stop_dhcp(child);child.terminate.assert_called_once();child.kill.assert_not_called()
 if __name__=="__main__":unittest.main()

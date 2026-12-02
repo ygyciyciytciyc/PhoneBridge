@@ -2,6 +2,8 @@
 
 Open the phone popup in the bar and select **Sharing**, directly below **Settings**. The connection badge names the phone that will receive a file or clipboard text.
 
+Under **Files → Files per transfer**, choose how many files the PC will send or accept in one batch. The default is 256. Enter a whole number from 1 to 2,048 and choose **Save limit**. Set the phone’s **Share → Settings → Files per transfer** to a compatible value. Both devices retain the 64 GiB total size limit.
+
 | Tab | What it controls |
 | --- | --- |
 | **Files** | Choose files to send over Wi-Fi Direct. During a transfer this tab shows progress and the measured speed in bits per second. You can cancel an outgoing transfer until the phone starts confirming delivery. **Open folder** opens the PC’s received files even when the phone is offline. |

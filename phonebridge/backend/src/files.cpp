@@ -51,7 +51,7 @@ FileShares::FileShares(Link &l,bool test):link(l),isolated(test) {
       const auto row = QJsonDocument::fromJson(line.mid(12)).object();
       const auto done = row.value("bytes").toInteger(-1), total = row.value("total").toInteger(-1);
       const int count = row.value("count").toInt();
-      if (count < 1 || count > 32 || done < transferBytes+reused || done > total || total > 64LL*1024*1024*1024 ||
+      if (count < 1 || count > maximumFileLimit || done < transferBytes+reused || done > total || total > 64LL*1024*1024*1024 ||
           (totalBytes >= 0 && (total != totalBytes || count != fileCount))) continue;
       const bool first = totalBytes < 0;
       if(first)reused=done;
@@ -97,7 +97,7 @@ void FileShares::sampleProgress() {
   if (update && changed) changed();
 }
 Obj FileShares::state() const {
-  return {{"phase",phase},{"message",detail},{"bytes",verifiedBytes},{"route",route},{"method",method},{"network",networkPolicy()},
+  return {{"phase",phase},{"message",detail},{"bytes",verifiedBytes},{"route",route},{"method",method},{"network",networkPolicy()},{"maxFiles",maxFiles},{"maxFileLimit",maximumFileLimit},
           {"transferredBytes",transferBytes+reused},{"totalBytes",totalBytes},{"bitsPerSecond",speed},{"fileCount",fileCount},{"canCancel",phase=="Sending" && !committing}};
 }
 Obj FileShares::openFolder() {
@@ -132,7 +132,9 @@ Obj FileShares::pick() {
   return outcome(true);
 }
 Obj FileShares::send(const QStringList &selected) {
-  if(link.phone.isEmpty() || busy() || worker.state()!=QProcess::NotRunning || selected.isEmpty() || selected.size()>32)return outcome(false,"Select a connected phone and 1–32 files");
+  if(link.phone.isEmpty() || busy() || worker.state()!=QProcess::NotRunning || selected.isEmpty())return outcome(false,"Choose files and an available connected phone");
+  if(selected.size()>maxFiles)return outcome(false,QString("You selected %1 files. This PC allows %2 per transfer. Change Files per transfer in Sharing.").arg(selected.size()).arg(maxFiles));
+  if(selected.size()>peerMaxFiles)return outcome(false,QString("The phone allows %1 files per transfer. Update it or raise Files per transfer in its Sharing settings.").arg(peerMaxFiles));
   Arr rows; qint64 total=0;
   for(const QString &path:selected) {
     const QFileInfo f(path);
@@ -154,7 +156,8 @@ void FileShares::prepareFile(const QString &transfer) {
     index=0;
     link.ask("share.begin",{{"files",metadata},{"id",id},{"version",2},{"webStream",!isolated && networkPolicy()["enabled"].toBool() && rtcAvailable()}},[this,transfer](bool ok,QString reason){
       if(id!=transfer)return;
-      if(!ok){fail("Phone declined the transfer");return;}
+      if(!ok){auto n=reason.startsWith("limit/")?reason.mid(6).toInt():0;
+        fail(n>=1 && n<=maximumFileLimit?QString("The phone allows %1 files per transfer. Raise its file limit or select fewer files.").arg(n):"Phone declined the transfer");return;}
       if(reason.startsWith("upload3/")){
         auto grant=QJsonDocument::fromJson(reason.mid(8).toUtf8()).object();
         if(isolated || reason.size()>2056 || grant["id"].toString()!=id || grant["version"].toInt()!=3 || !validGrant(grant)
@@ -229,7 +232,8 @@ void FileShares::chunk() {
 void FileShares::startWorker(const Obj &request,bool sending){
   workerSending=sending;workerCancelled=false;
   worker.start("/usr/bin/python3",{"-B",QCoreApplication::applicationDirPath()+"/receive_share.py"});
-  worker.write(bytes(request));worker.closeWriteChannel();
+  auto local=request;local["localMaxFiles"]=maxFiles;
+  worker.write(bytes(local));worker.closeWriteChannel();
 }
 bool FileShares::validGrant(const Obj &grant){
   if(grant.size()>10 || bytes(grant).size()>2048)return false;

@@ -4,12 +4,14 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
 import dev.localworkbench.sharing.R
 
@@ -18,10 +20,15 @@ import dev.localworkbench.sharing.R
     val state by s.ui.collectAsState()
     val pending by app.transferApproval.pending.collectAsState()
     var edit by rememberSaveable { mutableStateOf(false) }
+    var editLimit by rememberSaveable { mutableStateOf(false) }
+    var limitText by rememberSaveable { mutableStateOf("") }
     var name by remember(prefs.shareName) { mutableStateOf(prefs.shareName) }
     val available=app.transferApproval.available()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
         Panel { ItemLine(R.drawable.share_phone,prefs.shareName,"Device name", {edit=true}) }
+        Panel { ItemLine(R.drawable.share_folder,"Files per transfer",prefs.fileLimit.toString()+" on this device", {
+            limitText=prefs.fileLimit.toString();editLimit=true
+        }) }
         ReceiveSettings(a,prefs)
         FileInternetPreferences(app,prefs)
         Text("Background receiving",fontSize=18.sp,fontWeight=FontWeight.SemiBold)
@@ -91,6 +98,16 @@ import dev.localworkbench.sharing.R
         if(!available)Text("An enrolled strong biometric is required to approve protected transfers.",color=ShareMuted)
         if(prefs.hideSavePrompt || prefs.neverSave.isNotEmpty())TextButton(onClick={app.set { it.copy(hideSavePrompt=false,neverSave=emptySet()) }}){Text("Reset device save prompts")}
         if(!s.nearby())ShareButton("Allow nearby Wi-Fi",R.drawable.share_devices,click=a::requestNearby)
+    }
+    if(editLimit) {
+        val limit=limitText.toIntOrNull()?.takeIf{it in 1..SHARE_MAX_FILES}
+        AlertDialog(onDismissRequest={editLimit=false},title={Text("Files per transfer")},text={Column {
+            Text("Applies to sending and receiving. Both devices must allow the selection. The combined size limit is 64 GiB.")
+            OutlinedTextField(limitText,{if(it.length<=5 && it.all(Char::isDigit))limitText=it},
+                label={Text("Maximum files (1–"+SHARE_MAX_FILES+")")},singleLine=true,isError=limit==null,
+                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+        }},confirmButton={TextButton(enabled=limit!=null && !state.busy,onClick={limit?.let { n->app.set{it.copy(maxFiles=n)} };editLimit=false}){Text("Save")}},
+            dismissButton={TextButton(onClick={editLimit=false}){Text("Cancel")}})
     }
     if(edit)AlertDialog(onDismissRequest={edit=false},title={Text("Device name")},
         text={OutlinedTextField(name,{name=it},singleLine=true,label={Text("Sharing name")})},

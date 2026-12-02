@@ -82,7 +82,7 @@ class Bridge:SharingApplication() {
         val native=localDialer.ready.value
         return obj("defaultPhoneIntegration" to native,"cellularSource" to if(local)"phone-app" else "android", "screening" to (p.calls && permissions.screening),"cellularEvents" to (p.calls && (if(local)native else permissions.has(READ_PHONE_STATE))),
             "dial" to (p.calls && (if(local)localDialer.canDial else permissions.has(CALL_PHONE))),"telecomControl" to (p.calls && (if(local)native else permissions.inCall)),
-            "phoneBridgeDialer" to (local && native),
+            "phoneBridgeDialer" to (local && native),"maxFiles" to p.fileLimit,
             "ringingCallFallback" to (p.calls && !local && controller.basicTelecom && permissions.screening),
             "transport" to "wifi-p2p","cellularAudioOverWifi" to false,"desktopHfp" to (link.authenticated && link.desktop?.hfp == true),"perCallSilence" to false,
             "desktopExclusive" to interruptions.exclusiveValidated,"contacts" to sync.allowed("contacts"),

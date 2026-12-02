@@ -17,6 +17,7 @@ class ShareExperienceActivity : ComponentActivity() {
     val app get() = application as SharingApplication
     val nfc by lazy { ShareNfc(this) }
     var resumed by mutableStateOf(false); private set
+    var started by mutableStateOf(false); private set
     var accessVersion by mutableIntStateOf(0); private set
     var invitation by mutableStateOf<Invitation?>(null)
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { result ->
@@ -65,7 +66,7 @@ class ShareExperienceActivity : ComponentActivity() {
                         else->app.sharing.select(it.uris,it.text)
                     }
                 }
-                .onFailure { app.notice.value = "The sending app must grant access to the selected files." }
+                .onFailure { app.notice.value = (it as? FileCountExceeded)?.message ?: "The sending app must grant access to the selected files." }
             Intent.ACTION_VIEW -> if(i.data?.host=="location") { LocationInvitation.from(i.dataString.orEmpty())?.let { app.personal.incomingLink.value=it;personalPage=PersonalMode.LOCATION } }
             else runCatching { Invitation.parse(i.dataString.orEmpty()) }.onSuccess { invitation = it }
                 .onFailure { app.notice.value = "This pairing invitation is invalid." }
@@ -81,6 +82,7 @@ class ShareExperienceActivity : ComponentActivity() {
         setContent { ShareExperience(this) }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); consume(intent) }
+    override fun onStart() { super.onStart();started=true }
     override fun onResume() {
         super.onResume(); resumed = true; app.transferApproval.resumed(this)
         if (!app.link.authenticated) app.recover()
@@ -92,5 +94,5 @@ class ShareExperienceActivity : ComponentActivity() {
         if (app.transferApproval.isResumed(this)) app.sharing.setVisible(false,false)
         app.transferApproval.paused(this); nfc.update(0); super.onPause()
     }
-    override fun onStop() { app.transferApproval.stopped(this); super.onStop() }
+    override fun onStop() { started=false;app.transferApproval.stopped(this); super.onStop() }
 }

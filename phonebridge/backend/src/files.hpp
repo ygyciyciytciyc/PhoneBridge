@@ -6,6 +6,8 @@ public:
   FileShares(Link &link, bool isolated);
   Obj state() const;
   int fileBands=0;
+  static constexpr int defaultFileLimit=256, maximumFileLimit=2048, legacyFileLimit=32;
+  int maxFiles=defaultFileLimit, peerMaxFiles=legacyFileLimit;
   Obj networkPolicy() const;
   Obj setNetworkPolicy(const Obj &value);
   Obj send(const QStringList &paths);

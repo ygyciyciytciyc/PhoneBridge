@@ -156,6 +156,7 @@ void Link::radioChanged(const QByteArray &report) {
     if (line.startsWith("Interface ")) wireless = QString::fromUtf8(line.mid(10));
     if (line != "type P2P-GO" || wireless.isEmpty()) continue;
     const auto iface = QNetworkInterface::interfaceFromName(wireless);
+    if (!iface.flags().testFlag(QNetworkInterface::IsUp)) continue;
     for (const auto &entry : iface.addressEntries()) {
       if (entry.ip() == QHostAddress(host) && entry.prefixLength() == 29) {
         candidate = wireless; index = iface.index();

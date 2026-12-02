@@ -57,7 +57,7 @@ class ShareDownloads(private val ctx:Context,val files:List<FileMeta>, private v
     private var plan=files.map{FileCursor()}
     var index=0;private set
     var offset=0L;private set
-    init {checkManifest(files)}
+    init {checkManifest(files,prefs.fileLimit)}
     private val hex=Regex("[0-9a-f]{64}")
     private fun doneKey(f:FileMeta,h:String)="received/$h/"+f.size
     private fun uri(key:String)=ledger.getString(key,null)?.let(Uri::parse)
@@ -83,21 +83,24 @@ class ShareDownloads(private val ctx:Context,val files:List<FileMeta>, private v
     /** Called only after peer authentication and transfer approval. Offsets survive process death and new grants. */
     fun prepare():List<FileCursor> {
         check(!planned && index==0);planned=true
-        val seen=mutableSetOf<String>()
+        val occurrences=mutableMapOf<String,Int>()
+        val peerDigest=digest(peer.toByteArray())
         plan=files.mapIndexed { i,f->
             require(peer.isNotEmpty() && hex.matches(f.hash))
             val d=doneKey(f,f.hash)
-            val repeated=!seen.add(d)
+            val occurrence=occurrences.getOrDefault(d,0)
+            occurrences[d]=occurrence+1
+            val repeated=occurrence!=0
             val existing=if(repeated && prefs.skipIdenticalFiles)null else done(f,f.hash)
             if(existing!=null || (prefs.skipIdenticalFiles && repeated)) {
                 targets[i]=existing;FileCursor(f.size,true)
             } else {
-                val k="partial/"+digest(peer.toByteArray())+"/"+f.hash+"/"+f.size+"/"+files.take(i).count{it.hash==f.hash}
+                val k="partial/"+peerDigest+"/"+f.hash+"/"+f.size+"/"+occurrence
                 partialKeys[i]=k
                 val u=uri(k)
                 val n=if(u!=null && pending(u))length(u) else -1L
                 if(u!=null && n in 0..f.size) {rows[i]=u;FileCursor(n)}
-                else {removePending(u);ledger.edit().remove(k).apply();FileCursor()}
+                else {if(u!=null){removePending(u);ledger.edit().remove(k).apply()};FileCursor()}
             }
         }
         offset=plan.first().offset;return plan

@@ -4,6 +4,10 @@
 
 Share can resume interrupted deliveries and skip files the receiver already has. Use **Devices → Pair a phone with QR** when an NFC tap is impractical. To choose where received files go, open **Settings → Receiving folders**.
 
+Set **Share → Settings → Files per transfer** on both devices for a large batch. Companion 1.7, Share 1.6 and the updated CachyOS daemon default to 256 files and accept a limit up to 2,048. The desktop setting is under **Sharing → Files**. [File counts, size limits and older peers](FILE-SHARING.md#large-selections)
+
+The [batch-transfer audit](../docs/sharing-batch-audit.md) records the hardware checks and the separate CachyOS reconnect findings.
+
 PhoneBridge connects the Galaxy S26 Ultra to the phone widget in the CachyOS Quickshell bar. NetworkManager on CachyOS and WifiP2pManager on Android negotiate a Wi-Fi Direct group. CachyOS owns the group. Companion binds its pinned TLS connection to the Galaxy’s group interface and checks the saved desktop identity. The Galaxy’s selected phone app and Android Telecom handle cellular calls and audio. [Direct Wi-Fi verification and rollback](DIRECT-WIFI.md)
 
 Phone-to-phone transfers use the sender’s Wi-Fi Direct group. Transfers to the connected call desktop reuse the PC-owned group. The sending Galaxy serves the selected file and applies its per-direction biometric settings. [File sharing, settings and rollback](FILE-SHARING.md)

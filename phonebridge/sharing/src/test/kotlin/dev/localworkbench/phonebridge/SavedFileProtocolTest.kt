@@ -35,6 +35,26 @@ class SavedFileProtocolTest {
             l.corrupt=true;a.write(chunk);assertThrows(javax.crypto.AEADBadTagException::class.java){b.read()}
         }}finally{exec.shutdownNow()}
     }
+    @Test fun largeOfferAndCursorRecordsStayBounded(){
+        val exec=Executors.newSingleThreadExecutor();val k=ShareKeys.randomBytes(32)
+        try{Link().use{l->
+            val server=exec.submit<Pair<String,SavedFileChannel>>{SavedFileChannel.accept(l.bi,l.bout,mapOf("alice" to k),"bob")}
+            val a=SavedFileChannel.connect(l.ai,l.aout,k,"alice","bob");val b=server.get(3,TimeUnit.SECONDS).second
+            val files=List(SHARE_MAX_FILES){FileMeta("capture-图-"+it+".jpg",4,"image/jpeg","a".repeat(64))}
+            val manifest=wire.encodeToString(files);assertTrue(manifest.toByteArray().size>SavedFileChannel.MAX)
+            val plan=wire.encodeToString(files.map{FileCursor(it.size,true)})
+            val worker=exec.submit{assertEquals(manifest,b.readMetadata(MANIFEST_BYTES));b.writeMetadata(plan,CURSOR_BYTES)}
+            a.writeMetadata(manifest,MANIFEST_BYTES);assertEquals(plan,a.readMetadata(CURSOR_BYTES));worker.get(5,TimeUnit.SECONDS)
+            a.text("metadata/"+(MANIFEST_BYTES+1));assertThrows(IllegalArgumentException::class.java){b.readMetadata(MANIFEST_BYTES)}
+        }}finally{exec.shutdownNow()}
+    }
+    @Test fun limitsMigratePersistAndValidateStagedIndices(){
+        assertEquals(SHARE_DEFAULT_FILES,wire.decodeFromString<Prefs>("{}").fileLimit)
+        assertEquals(1500,wire.decodeFromString<Prefs>(wire.encodeToString(Prefs(maxFiles=1500))).fileLimit)
+        assertEquals(SHARE_DEFAULT_FILES,Prefs(maxFiles=0).fileLimit)
+        assertTrue(listOf("0","99","100","1001","2047").all(::validStageIndex))
+        assertFalse(listOf("../0","00","2048","-1","12/1").any(::validStageIndex))
+    }
     @Test fun strangerCannotSendEvenAnOffer(){
         val exec=Executors.newSingleThreadExecutor()
         try{Link().use{l->

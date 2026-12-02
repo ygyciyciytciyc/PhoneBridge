@@ -15,7 +15,7 @@ internal object BluetoothFileData {
         finally {watchdog.cancel()}
     }
     suspend fun send(socket:BluetoothSocket,ch:SavedFileChannel,id:String,files:List<ShareSource>,progress:(Long)->Unit,resume:Boolean=false,reused:(List<FileCursor>)->Unit={})=active(socket) { beat->
-        val manifest=files.map{it.meta};val plan=if(resume)validateCursors(manifest,wire.decodeFromString<List<FileCursor>>(ch.text(8192))) else manifest.map{FileCursor()}
+        val manifest=files.map{it.meta};val plan=if(resume)validateCursors(manifest,wire.decodeFromString<List<FileCursor>>(ch.readMetadata(CURSOR_BYTES))) else manifest.map{FileCursor()}
         withContext(Dispatchers.Main.immediate){reused(plan)};beat()
         var count=0L;val buf=ByteArray(SavedFileChannel.CHUNK)
         for((i,file) in files.withIndex())file.file.inputStream().use { input->
@@ -30,7 +30,7 @@ internal object BluetoothFileData {
                         reused:(List<FileCursor>)->Unit={},stillAllowed:suspend ()->Boolean)=active(socket) { beat->
         ShareDownloads(app,offer.files,offer.pin).use { downloads->
             val plan=if(offer.version>=2)downloads.prepare() else offer.files.map{FileCursor()}
-            if(offer.version>=2)ch.text(wire.encodeToString(plan));beat();withContext(Dispatchers.Main.immediate){reused(plan)}
+            if(offer.version>=2)ch.writeMetadata(wire.encodeToString(plan),CURSOR_BYTES);beat();withContext(Dispatchers.Main.immediate){reused(plan)}
             var bytes=0L
             for((i,f) in offer.files.withIndex()) {
                 var left=f.size-plan[i].offset

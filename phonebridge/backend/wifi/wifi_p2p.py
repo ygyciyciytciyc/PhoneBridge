@@ -24,6 +24,8 @@ SUBNET = ipaddress.ip_network("10.77.42.0/29")
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home()/".local/state"))/"phonebridge"
 MAC = re.compile(r"(?:[\da-fA-F]{2}:){5}[\da-fA-F]{2}")
 
+class PhoneOwnsGroup(ValueError):pass
+
 def command(*args, check=True, timeout=70):
     try:
         result = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
@@ -111,7 +113,7 @@ def group_state(iface, ident):
     if role[1] != "P2P-GO": return "pending"
     addresses = json.loads(command("ip","-j","-4","addr","show","dev",group))
     if any(entry.get("local") == "10.77.42.1" and entry.get("prefixlen") == 29
-           for dev in addresses for entry in dev.get("addr_info",[])): return "ready"
+           for dev in addresses if "UP" in dev.get("flags",[]) for entry in dev.get("addr_info",[])): return "ready"
     return "pending"
 
 def reserve_repair(ident):
@@ -142,6 +144,16 @@ def prepare(iface, ident):
         if group_state(iface, ident) != "client":
             raise ValueError("The Wi-Fi Direct group changed. Try again shortly.")
         command("nmcli","--wait","12","connection","down","uuid",ident)
+        # NetworkManager can report disconnected before the old supplicant group
+        # finishes leaving. A new request in that window is immediately torn down.
+        until=time.monotonic()+7;stable=0
+        while time.monotonic()<until:
+            if group_state(iface,ident)=="down":
+                stable+=1
+                if stable>=4:break
+            else:stable=0
+            time.sleep(.5)
+        else:raise ValueError("The previous Wi-Fi Direct group has not finished disconnecting.")
     return False
 
 def owner_credentials(secret):
@@ -153,13 +165,14 @@ def owner_credentials(secret):
             "passphrase":base64.urlsafe_b64encode(derive("psk")).rstrip(b"=").decode()}
 
 def owner_session(ident):
+    """None means an older setup needs WPS. False means the paired owner helper refused."""
     endpoint=Path("/run/phonebridge-p2p-"+str(os.getuid())+".sock")
-    if not endpoint.is_socket():return False
+    if not endpoint.is_socket():return None
     try:
         # Only a successfully authenticated phone can own a profile mapping.
         with sqlite3.connect((STATE/"bridge.sqlite").as_uri()+"?mode=ro",uri=True) as db:
             rows=db.execute("SELECT secret FROM share_discovery d JOIN config c ON c.k='shareProfile/'||d.pub WHERE c.v=?",(ident,)).fetchall()
-        if len(rows)!=1:return False
+        if len(rows)!=1:return None
         credentials=owner_credentials(base64.urlsafe_b64decode(rows[0][0]+"="))
         with socket.socket(socket.AF_UNIX) as conn:
             conn.settimeout(16);conn.connect(str(endpoint))
@@ -171,7 +184,7 @@ def owner_session(ident):
         return True
     except (OSError,ValueError,sqlite3.Error):return False
 
-def connect(iface, address, *, discover=False):
+def connect(iface, address, *, discover=False, requested=False):
     if not MAC.fullmatch(address):
         raise ValueError("Choose a phone by its Wi-Fi Direct device address")
     ident = profile_id(iface, address)
@@ -179,8 +192,23 @@ def connect(iface, address, *, discover=False):
         if prepare(iface, ident): return
         if discover and not any(any(p["address"] == address.upper() for p in scan(iface,3,12)) for _ in range(3)):
             raise ValueError("The saved phone was not found. Open Companion on the phone and check Wi-Fi Direct.")
-        if not owner_session(ident):
-            activate(iface,address,ident)
+        if command("nmcli","-g","GENERAL.NM-MANAGED","device","show",iface,check=False)=="yes":
+            # NetworkManager tears down supplicant groups it did not initiate. Scan
+            # while idle; only invite on a user action or the saved phone's readiness signal.
+            if not discover or requested:
+                try:activate(iface,address,ident)
+                except PhoneOwnsGroup:
+                    if prepare(iface,ident):return
+                    if not any(p["address"]==address.upper() for p in scan(iface,3,12)):raise ValueError("The saved phone left Wi-Fi Direct discovery.")
+                    activate(iface,address,ident)
+            return
+        owner=owner_session(ident)
+        if owner is True:return
+        if owner is False and discover:
+            # A refused owner lease must not turn every unattended retry into a
+            # system invitation on the phone. The explicit chooser can still use WPS.
+            raise ValueError("The saved Wi-Fi Direct group is busy. Open the Wi-Fi Direct chooser to connect manually.")
+        activate(iface,address,ident)
 
 def activate(iface,address,ident):
     for route in json.loads(command("ip","-j","-4","route","show")):
@@ -196,19 +224,19 @@ def activate(iface,address,ident):
     command("nmcli","--wait","55","connection","up","uuid",ident,"ifname",iface)
     state = group_state(iface, ident)
     if state == "client":
-        raise ValueError("The phone became group owner. PhoneBridge will retry with the PC as owner.")
+        raise PhoneOwnsGroup("The phone became group owner. PhoneBridge will retry with the PC as owner.")
     if state != "ready": raise ValueError("The desktop Wi-Fi Direct address is not ready yet.")
     (STATE/"p2p-profile").write_text(ident+"\n")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=("scan","choose","connect","resume","resume-selected"))
+    parser.add_argument("action",choices=("scan","choose","connect","resume","resume-selected","resume-requested"))
     parser.add_argument("address",nargs="?")
     args = parser.parse_args()
     iface = p2p_device()
-    if args.action=="resume-selected":
+    if args.action in ("resume-selected","resume-requested"):
         _, peer = saved_peer(iface,args.address)
-        connect(iface,peer,discover=True)
+        connect(iface,peer,discover=args.action=="resume-selected",requested=args.action=="resume-requested")
         return
     if args.action=="resume":
         saved=STATE/"p2p-profile"

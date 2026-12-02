@@ -4,6 +4,8 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -45,7 +47,7 @@ private fun topIcon(page: Page) = when(page) {
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var detail by rememberSaveable { mutableStateOf("") }
     var seen by rememberSaveable { mutableStateOf(current?.takeIf { it.finishedAt != 0L }?.id.orEmpty()) }
-    var selectionSeen by rememberSaveable { mutableIntStateOf(-1) }
+    var selectionSeen by rememberSaveable { mutableIntStateOf(if(a.transfersRequested || a.settingsRequested)ui.sequence else -1) }
     val loaded by produceState(false) { app.settings.flow.first(); value=true }
     val armed by app.personal.armed.collectAsState()
     val personalBusy by app.personal.busy.collectAsState()
@@ -104,6 +106,12 @@ private fun topIcon(page: Page) = when(page) {
             share.canTapReceive() -> 1
             else -> 0
         })
+    }
+    // Keep an explicit receive window open across a transient system dialog. The
+    // paired desktop may keep its current link, but must not start a competing one.
+    DisposableEffect(page,a.started) {
+        if(page==Page.RECEIVE && a.started)share.waitForPhone(true)
+        onDispose { if(page==Page.RECEIVE)share.waitForPhone(false) }
     }
     DisposableEffect(page, a.resumed,armed) {
         val waitingForTap = a.resumed && (page in setOf(Page.NEARBY, Page.RECEIVE) || (mode!=null && armed!=null))
@@ -244,19 +252,19 @@ private fun topIcon(page: Page) = when(page) {
         Text("Selection",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold)
         TextButton(onClick={a.pick(mime)}){Text(if(ui.files.isEmpty())"Choose files" else "Change files")}
     }
-    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-        if(ui.preparing) { LinearProgressIndicator(Modifier.fillMaxWidth());Text("Preparing files…",Modifier.padding(vertical=10.dp),color=ShareMuted) }
-        val visible=ui.files.withIndex().filter { (_,f)->when(category) {
-            "Photos"->f.mime.startsWith("image/");"Videos"->f.mime.startsWith("video/");"Files"->!f.mime.startsWith("image/")&&!f.mime.startsWith("video/");else->true } }
-        if(visible.isEmpty() && !ui.preparing) Text(if(ui.files.isEmpty())"Choose files from your phone." else "No files in this category.",
-            Modifier.padding(vertical=12.dp),color=ShareMuted)
-        visible.forEach { (index,file) ->
+    val visible=remember(category,ui.files){ui.files.withIndex().filter { (_,f)->when(category) {
+        "Photos"->f.mime.startsWith("image/");"Videos"->f.mime.startsWith("video/");"Files"->!f.mime.startsWith("image/")&&!f.mime.startsWith("video/");else->true } }}
+    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        if(ui.preparing) item { Column { LinearProgressIndicator(Modifier.fillMaxWidth());Text("Preparing files…",Modifier.padding(vertical=10.dp),color=ShareMuted) } }
+        if(visible.isEmpty() && !ui.preparing) item { Text(if(ui.files.isEmpty())"Choose files from your phone." else "No files in this category.",
+            Modifier.padding(vertical=12.dp),color=ShareMuted) }
+        items(visible,key={it.index}) { (index,file) ->
             val toggle={selected=if(index in selected)selected-index else selected+index}
             ItemLine(mimeIcon(file.mime),file.name,Formatter.formatShortFileSize(a,file.size),toggle) {
                 Checkbox(checked=index in selected,onCheckedChange=null)
             }
         }
-        if(ui.status.startsWith("Could not"))Text(ui.status,color=ShareMuted)
+        if(ui.status.startsWith("Could not"))item { Text(ui.status,color=ShareMuted) }
     }
     val size=Formatter.formatShortFileSize(a,ui.files.filterIndexed { i,_->i in selected }.sumOf { it.size })
     ShareButton("Send ("+selected.size+")  ·  "+size,R.drawable.share_send,enabled=selected.isNotEmpty() && !ui.preparing) {

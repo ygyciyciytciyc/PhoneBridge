@@ -103,7 +103,7 @@ class ConnectionManager(private val app: SharingApplication) {
             override fun onMessage(ws: WebSocket, text: String) { app.scope.launchMain {
                 if (gen!=generation) return@launchMain
                 try {
-                    val f=ProtocolManager.decode(text)
+                    val f=ProtocolManager.decode(text,authenticated=authenticated)
                     if (!authenticated) {
                         when(f.type) {
                             "auth.challenge" -> {
@@ -134,7 +134,7 @@ class ConnectionManager(private val app: SharingApplication) {
                         "share.returnNetwork" -> Unit // Legacy AP return offers are ignored on P2P.
                         "share.begin","share.chunk","share.endFile","share.commit","share.abort" -> {
                             val accepted=app.sharing.desktopPacket(f.type,f.payload,p.id,gen)
-                            if(gen==generation)send(ProtocolManager.reply(f,accepted,if(accepted && f.type=="share.begin")app.sharing.desktopPlanReply else if(accepted)"accepted" else "unavailable"))
+                            if(gen==generation)send(ProtocolManager.reply(f,accepted,if(f.type=="share.begin" && (accepted || receiverFileLimit(app.sharing.desktopPlanReply)!=null))app.sharing.desktopPlanReply else if(accepted)"accepted" else "unavailable"))
                         }
                         "clipboard.receive","clipboard.ended" -> {
                             val ok=app.personal.clip.receive(f.type,f.payload,p.id)

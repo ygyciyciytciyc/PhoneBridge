@@ -3,6 +3,8 @@ package dev.localworkbench.phonebridge
 import android.text.format.Formatter
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -43,9 +45,9 @@ import kotlin.math.ceil
         if(finished) {
             if(r.stage==TransferStage.STOPPED)Text(r.message+" Choose the same files and receiver to resume.",Modifier.padding(bottom=15.dp),color=ShareMuted,textAlign=TextAlign.Center)
             if(r.files.isNotEmpty())Panel {
-                r.files.forEach { f->ItemLine(mimeIcon(f.mime),f.name,Formatter.formatShortFileSize(a,f.size)) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max=320.dp)) { items(r.files) { f->ItemLine(mimeIcon(f.mime),f.name,Formatter.formatShortFileSize(a,f.size)) {
                     if(complete)ShareIcon(R.drawable.share_check,"Verified",18,ShareGreen)
-                } }
+                } } }
             }
             if(r.bytes>0)Text("Average "+bitRateText(r.bitsPerSecond),Modifier.padding(top=14.dp),color=ShareMuted)
         } else {

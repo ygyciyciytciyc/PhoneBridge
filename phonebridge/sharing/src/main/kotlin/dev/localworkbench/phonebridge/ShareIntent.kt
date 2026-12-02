@@ -11,12 +11,13 @@ data class ShareSelection(val uris: List<Uri>, val text: String?) {
             require(intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE)
             val uris = linkedSetOf<Uri>()
             intent.clipData?.let { clip ->
-                require(clip.itemCount <= SHARE_MAX_FILES)
+                checkFileCount(clip.itemCount,SHARE_MAX_FILES)
                 for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(uris::add)
             }
             if (intent.action == Intent.ACTION_SEND) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)?.let(uris::add)
-            else intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)?.let { require(it.size <= SHARE_MAX_FILES); uris.addAll(it) }
-            require(uris.size <= SHARE_MAX_FILES && uris.all {
+            else intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)?.let { checkFileCount(it.size,SHARE_MAX_FILES); uris.addAll(it) }
+            checkFileCount(uris.size,SHARE_MAX_FILES)
+            require(uris.all {
                 it.scheme == "content" && intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 &&
                     context.checkUriPermission(it, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
             })
@@ -34,7 +35,8 @@ data class ShareSelection(val uris: List<Uri>, val text: String?) {
             }
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (uris.size == 1) intent.putExtra(Intent.EXTRA_STREAM, uris.first())
-            else intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            // Both PhoneBridge targets read ClipData. Do not parcel a large list twice across Binder.
+            else if (uris.size <= LEGACY_FILE_LIMIT) intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
         }
         if (text != null) intent.putExtra(Intent.EXTRA_TEXT, text)
     }

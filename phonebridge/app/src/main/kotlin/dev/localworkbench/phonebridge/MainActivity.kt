@@ -41,7 +41,7 @@ class MainActivity: ComponentActivity() {
                 ShareSelection.read(this, i).applyTo(target, i.type)
                 startActivity(target)
             }
-                .onFailure { app.notice.value="The sending app must grant read access to these files." }
+                .onFailure { app.notice.value=(it as? FileCountExceeded)?.message ?: "The sending app must grant read access to these files." }
             i.action=null
             return
         }

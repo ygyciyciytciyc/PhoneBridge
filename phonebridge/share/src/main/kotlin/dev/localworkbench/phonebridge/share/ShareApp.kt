@@ -42,10 +42,10 @@ class ShareApp : SharingApplication() {
     }
     override fun onAuthenticated() {
         link.send(Frame("device.connected", obj("name" to Build.MODEL, "protocol" to 1)))
-        link.send(Frame("device.capabilities", obj("files" to true)))
         refresh()
     }
     override fun refresh() {
+        if(link.authenticated)link.send(Frame("device.capabilities", obj("files" to true,"maxFiles" to prefs.value.fileLimit)))
         if (link.authenticated) link.send(Frame("device.status", obj("model" to Build.MODEL,
             "wifiStandard" to link.wifi.radio, "wifiFrequencyMHz" to link.wifi.frequency, "latencyMs" to link.ui.value.latency)))
     }
@@ -89,7 +89,7 @@ class ShareLauncher : Activity() {
         val target = Intent().setComponent(if (app.chooseEngine()) app.companionActivity else ComponentName(this, ShareExperienceActivity::class.java))
         when (intent.action) {
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> runCatching { ShareSelection.read(this, intent).applyTo(target, intent.type) }
-                .onFailure { android.widget.Toast.makeText(this, "These files could not be opened", android.widget.Toast.LENGTH_LONG).show() }
+                .onFailure { android.widget.Toast.makeText(this, (it as? FileCountExceeded)?.message ?: "These files could not be opened", android.widget.Toast.LENGTH_LONG).show() }
             Intent.ACTION_VIEW -> if (intent.data?.scheme == "phonebridge" && intent.data?.host in setOf("pair","location")) {
                 target.action = Intent.ACTION_VIEW; target.data = intent.data
             }

@@ -26,6 +26,13 @@ from file_web import Handoff, settings
 from file_rtc import library
 
 LIMIT=64*1024**3
+DEFAULT_FILES, MAX_FILES = 256, 2048
+MANIFEST_BYTES, CURSOR_BYTES = 4*1024**2, MAX_FILES*48+64
+
+def local_limit(g):
+    n=g.get("localMaxFiles",DEFAULT_FILES)
+    if type(n) is not int or not 1<=n<=MAX_FILES:raise ValueError("Invalid local file count limit")
+    return n
 
 class LinkLost(ValueError): pass
 
@@ -96,9 +103,9 @@ def frame(data):
     return struct.pack("!I",len(data))+data
 
 
-def read_header(stream):
+def read_header(stream,limit=65536):
     n=struct.unpack("!I",read_exact(stream,4))[0]
-    if not 1<=n<=65536:raise ValueError("Invalid manifest size")
+    if not 1<=n<=limit:raise ValueError("Invalid header size")
     return read_exact(stream,n)
 
 
@@ -112,8 +119,12 @@ def save_stream(stream,dest,g,progress=None,handoff=None):
     resume = g.get("version",1) >= 2
     web=handoff is not None and g.get("version",1)>=3
     stream.write(struct.pack("!I",0x50424633 if web else 0x50424632 if resume else 0x50424631)+frame(g["token"].encode()));stream.flush()
-    files=json.loads(read_header(stream))
-    if not isinstance(files,list) or not 1<=len(files)<=32:raise ValueError("Invalid file count")
+    files=json.loads(read_header(stream,MANIFEST_BYTES))
+    limit=local_limit(g)
+    if not isinstance(files,list) or not files:raise ValueError("Invalid file count")
+    if len(files)>limit:
+        if resume:put_header(stream,f"limit/{limit}".encode())
+        raise ValueError(f"This PC allows {limit} files per transfer. Raise Files per transfer or send fewer files.")
     for item in files:
         if type(item.get("size")) is not int or not 0<=item["size"]<=LIMIT or not re.fullmatch(r"[a-f0-9]{64}",item.get("hash","")):
             raise ValueError("Invalid file metadata")
@@ -126,7 +137,7 @@ def save_stream(stream,dest,g,progress=None,handoff=None):
         except LinkLost:
             if not web or not handoff.armed:raise
             def again(s):
-                if json.loads(read_header(s))!=files:raise ValueError("Transfer manifest changed")
+                if json.loads(read_header(s,MANIFEST_BYTES))!=files:raise ValueError("Transfer manifest changed")
                 return save_resumable(s,dest,g,files,total,progress)
             return handoff.resume(again)
     written=0
@@ -265,7 +276,7 @@ def save_resumable(stream,dest,g,files,total,progress,after_plan=None):
 
 def send_upload(stream,g,progress,handoff):
     paths=g["localUpload"];rows=g["localFiles"]
-    if not isinstance(paths,list) or not isinstance(rows,list) or not 1<=len(rows)==len(paths)<=32:raise ValueError("Invalid selected files")
+    if not isinstance(paths,list) or not isinstance(rows,list) or not 1<=len(rows)==len(paths)<=local_limit(g):raise ValueError("Invalid selected files")
     total=0
     for p,item in zip(paths,rows):
         f=Path(p)
@@ -273,8 +284,12 @@ def send_upload(stream,g,progress,handoff):
         total+=item["size"]
     if total>LIMIT:raise ValueError("Selection exceeds 64 GiB")
     def leg(s,local):
-        put_header(s,json.dumps(rows,separators=(",",":")).encode())
-        plan=json.loads(read_header(s))
+        meta=json.dumps(rows,separators=(",",":"),ensure_ascii=False).encode()
+        if len(meta)>MANIFEST_BYTES:raise ValueError("File metadata exceeds the transfer limit")
+        put_header(s,meta)
+        reply=read_header(s,CURSOR_BYTES)
+        if re.fullmatch(rb"limit/[0-9]{1,4}",reply):raise ValueError("The phone allows "+reply[6:].decode()+" files per transfer")
+        plan=json.loads(reply)
         if not isinstance(plan,list) or len(plan)!=len(rows):raise ValueError("Invalid resume request")
         for c,r in zip(plan,rows):
             if (not isinstance(c,dict) or type(c.get("offset")) is not int or type(c.get("skip")) is not bool or
@@ -424,8 +439,9 @@ if __name__=="__main__":
     try:
         def notify(written,total,count):
             print("PB_PROGRESS "+json.dumps({"bytes":written,"total":total,"count":count}),file=sys.stderr,flush=True)
-        request=sys.stdin.buffer.read(131073)
-        if len(request)>131072:raise ValueError("File selection too large")
+        request_limit=16*1024**2  # local absolute paths plus bounded manifest, supplied by the daemon
+        request=sys.stdin.buffer.read(request_limit+1)
+        if len(request)>request_limit:raise ValueError("File selection too large")
         result=receive(json.loads(request),progress=notify)
         print(json.dumps(result),flush=True)
     except Exception as error:

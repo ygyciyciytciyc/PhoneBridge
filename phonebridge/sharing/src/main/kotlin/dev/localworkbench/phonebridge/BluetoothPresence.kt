@@ -7,6 +7,10 @@ internal object BluetoothPresence {
     const val SLOT_MS = 180_000L
     const val DWELL_MS = 1800L
     const val VERSION: Byte = 1
+    const val READY_SLOT_MS = 10_000L
+
+    fun desktopReady(key: ByteArray, slot: Long): ByteArray =
+        byteArrayOf(2, 0) + ShareKeys.mac(key, "ble/desktop-ready/$slot").copyOf(8)
 
     private fun hint(key: ByteArray, owner: String, flags: Int, slot: Long) =
         ShareKeys.mac(key, "ble/near/$owner/$flags/$slot").copyOf(8)
