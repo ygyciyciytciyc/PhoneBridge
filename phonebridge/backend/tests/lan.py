@@ -76,7 +76,7 @@ class Lab:
     async def stop(self):
         if self.proc.returncode is None:
             self.proc.terminate()
-        await asyncio.wait_for(self.proc.wait(), 4)
+        assert await asyncio.wait_for(self.proc.wait(), 4) == 0, "Daemon did not exit cleanly"
 
     async def local(self, op, p=None, **extra):
         r, w = await asyncio.open_unix_connection(str(self.socket))
@@ -334,9 +334,11 @@ async def run():
                 flush=True,
             )
             await lab.ws.close()
+            # A running Quickshell bar keeps its subscription during a service restart.
+            assert (await lab.local("status"))["widget"]
+            await lab.stop()
             peer.close()
             await peer.wait_closed()
-            await lab.stop()
             await lab.start()
             await lab.attach()
             assert (await lab.local("settings.get"))["gain"] == 0.75 and (

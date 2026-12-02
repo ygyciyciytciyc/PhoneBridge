@@ -22,7 +22,7 @@ python3 packaging/prepare-release.py
 (cd dist/github-release/assets && sha256sum -c ../SHA256SUMS)
 ```
 
-Upload **only the four files in `dist/github-release/assets/`**. The checksum list sits one directory above them for pasting into the release notes. The preparation command works offline, ignores old builds and leaves the originals in place. Repeating it with identical files is safe.
+Upload **only the four files in `dist/github-release/assets/`**. The checksum list sits one directory above them for pasting into the release notes. The preparation command works offline, ignores old builds and leaves the originals in place. When the input folder has a `SHA256SUMS` file, all four builds must match it. Repeating the command with identical files is safe.
 
 For another version or a fresh clone, follow the [build instructions](README.md#build-from-source). Put the signed APKs and the Linux package in a local directory with the four names below. For example, run `python3 packaging/prepare-release.py build/installers dist/next-release` to prepare them in a separate directory.
 

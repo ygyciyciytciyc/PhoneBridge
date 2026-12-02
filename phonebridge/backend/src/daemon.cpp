@@ -166,6 +166,16 @@ void Daemon::shutdown() {
   if (shuttingDown)
     return;
   shuttingDown = true;
+  // The bar may stay subscribed until the service exits. Detach its socket
+  // callbacks while the subscriber sets and the rest of the daemon still exist.
+  QObject::disconnect(&ipc, nullptr, this, nullptr);
+  for (auto *client : ipc.findChildren<QLocalSocket *>()) {
+    QObject::disconnect(client, nullptr, this, nullptr);
+    client->abort();
+  }
+  ipc.close();
+  presenters.clear();
+  subscribers.clear();
   clipboard.reset();
   presence.stop();
   if (shareRadio.state() != QProcess::NotRunning) {
@@ -179,7 +189,6 @@ void Daemon::shutdown() {
     playback.terminate();
     playback.waitForFinished(450);
   }
-  ipc.close();
 }
 void Daemon::acceptClient() {
   while (ipc.hasPendingConnections()) {

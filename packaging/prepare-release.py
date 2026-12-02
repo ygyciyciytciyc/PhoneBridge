@@ -32,6 +32,22 @@ def checksums(folder):
 
 def prepare(builds, output):
     expected = checksums(builds)
+    manifest = builds / "SHA256SUMS"
+    if manifest.is_file():
+        recorded = {}
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            fields = line.split(maxsplit=1)
+            if len(fields) == 2:
+                name = fields[1].removeprefix("*").removeprefix("./")
+                if name in FILES:
+                    if name in recorded:
+                        raise ValueError(f"Duplicate checksum for {name} in {manifest}")
+                    recorded[name] = fields[0].lower()
+        for line in expected.splitlines():
+            digest, name = line.split("  ", 1)
+            if recorded.get(name) != digest:
+                raise ValueError(f"Missing or mismatched checksum for {name} in {manifest}")
+
     if output.exists() or output.is_symlink():
         assets = output / "assets"
         sums = output / "SHA256SUMS"

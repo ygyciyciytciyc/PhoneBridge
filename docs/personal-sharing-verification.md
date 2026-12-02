@@ -12,11 +12,13 @@
 | Independent biometric lock | With global verification off, the S26 required a fingerprint for the contact card. The user verified on the handset and the protected action succeeded. Separate cancellation tests checked that each of the three feature locks blocks the action. |
 | Clipboard privacy | The Android controller used a synthetic clipboard for a saved peer. Tests covered initial text, changes in both directions, echo suppression, unknown recipients and loss of focus. The phones’ personal clipboards were left untouched. |
 
+The fixture cards and map pins were cleared from both phones. Location, contact cards, clipboard and their independent locks were returned to their original off settings.
+
 The cross-network tests used the USB harness to forward encrypted invitations and replies. The position and pin travelled between the phones. In normal use, when already apart, you forward the invitation and reply through a messaging app. Network providers can still block a direct route.
 
 ## Desktop and release checks
 
-The desktop passed all eight native regression tests. The authenticated clipboard fixture covered default denial, a chosen peer, a two-way session, size limits and revocation. A private Wayland display verified real clipboard events, Unicode and trailing newlines without touching the workstation clipboard. The packaged Quickshell bar displayed a synthetic SIM call, acknowledged its presentation and dispatched Answer and Hang Up from its rendered buttons. No live call was needed.
+The desktop passed all eight native regression tests. An orderly shutdown test kept the widget connected until the daemon exited. The installed daemon also restarted successfully with the real Quickshell bar subscribed and the bar reconnected. The authenticated clipboard fixture covered default denial, a chosen peer, a two-way session, size limits and revocation. A private Wayland display verified real clipboard events, Unicode and trailing newlines without touching the workstation clipboard. The packaged Quickshell bar displayed a synthetic SIM call, acknowledged its presentation and dispatched Answer and Hang Up from its rendered buttons. No live call was needed.
 
 The S26 passed 22 instrumentation tests and the S24 FE passed four. The two-phone and fingerprint checks above ran separately. The Android unit suite, release builds and lint completed. The two updated release APKs match the certificate of the preceding releases. The source export was compared byte for byte with Git. Both Linux archives passed their internal checksums and a repeated installation into a temporary user profile.
 
