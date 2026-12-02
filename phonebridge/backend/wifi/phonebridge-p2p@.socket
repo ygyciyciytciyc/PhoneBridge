@@ -1,0 +1,11 @@
+[Unit]
+Description=PhoneBridge Wi-Fi Direct group request for user %i
+
+[Socket]
+ListenStream=/run/phonebridge-p2p-%i.sock
+SocketUser=%i
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -8,6 +8,7 @@ public:
   ~Platform() override;
   bool awake() const { return sessionActive && !sleeping; }
   bool unlocked() const { return !sessionLocked && hyprUnlocked; }
+  void refreshDesktopEnvironment();
   void monitorVoice(bool enabled);
   void connectVoice(const QString &address, bool connect, Done done);
   QMap<QString, Obj> voicePhones;

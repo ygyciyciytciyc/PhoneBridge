@@ -79,6 +79,8 @@ def no_active_calls():
         return
     if r.get("calls") or r.get("voicemail", {}).get("callId"):
         raise SystemExit("Deployment deferred while a call is active.")
+    if r.get("sharing", {}).get("phase") in ("Sending","Receiving"):
+        raise SystemExit("Deployment deferred while a file transfer is active.")
 
 
 def check_restore(folder):
@@ -223,10 +225,10 @@ def install():
             if not managed or sha(helper.read_bytes()) != managed[-1]["after"]:
                 raise SystemExit(f"Preserved locally edited widget file: {helper.name}")
         unit = (
-            "[Unit]\nDescription=CachyOS native Android desktop companion\nAfter=network.target pipewire.service wireplumber.service\nPartOf=graphical-session.target\n\n"
+            "[Unit]\nDescription=CachyOS native Android desktop companion\nAfter=network.target pipewire.service wireplumber.service\nStartLimitIntervalSec=0\n\n"
             '[Service]\nType=simple\nExecStart="'
             + str(release / "cachyos-companiond")
-            + '" --defer-calls\nRestart=on-failure\nRestartSec=10\nTimeoutStopSec=5\nNoNewPrivileges=true\nUMask=0077\n\n[Install]\nWantedBy=default.target\n'
+            + '" --defer-calls\nRestart=always\nRestartSec=10\nTimeoutStopSec=5\nNoNewPrivileges=true\nUMask=0077\n\n[Install]\nWantedBy=default.target\n'
         ).encode()
         entries = []
 

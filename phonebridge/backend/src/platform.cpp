@@ -150,6 +150,31 @@ Platform::~Platform() {
   if (session)
     g_object_unref(session);
 }
+void Platform::refreshDesktopEnvironment() {
+  // A lingering user service may have started before the compositor logged in.
+  QPointer<Platform> self(this);
+  invoke(session, "org.freedesktop.systemd1", "/org/freedesktop/systemd1", props, "Get",
+         g_variant_new("(ss)", "org.freedesktop.systemd1.Manager", "Environment"),
+         [this, self](GVariant *reply) {
+    if (!self || !reply) return;
+    const auto env = first(reply).toArray();
+    const QRegularExpression name("^[A-Za-z0-9_:.\\-]{1,192}$");
+    const QSet<QByteArray> allowed{"WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE",
+                                    "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"};
+    for (const auto &entry : env) {
+      auto value = entry.toString();
+      auto pos = value.indexOf('=');
+      if (pos <= 0) continue;
+      auto key = value.left(pos).toLatin1();
+      value = value.mid(pos+1);
+      if (allowed.contains(key) && name.match(value).hasMatch()) {
+        auto updated = value.toLatin1();
+        if (qgetenv(key.constData()) != updated) qputenv(key.constData(), updated);
+      }
+    }
+    checkLock();
+  });
+}
 void Platform::monitorVoice(bool enabled) {
   if (!system || !session || enabled == voicePoll.isActive())
     return;

@@ -124,7 +124,7 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
       refresh(true);
     } else if (!isolated && link.interfaceName.isEmpty() && elapsed() >= nextWifiAttempt &&
                files.state()["phase"] != "Receiving" && files.state()["phase"] != "Sending" &&
-               wifiPicker.state() == QProcess::NotRunning && wifiReconnect.state() == QProcess::NotRunning &&
+               calls.isEmpty() && wifiReconnect.state() == QProcess::NotRunning &&
                store.get("connectionPaused") != "true" && QFileInfo::exists(stateRoot()+"/p2p-profile")) {
       nextWifiAttempt = elapsed()+30000;
       automaticWifiProfile = store.get("shareProfile/" + store.get("selectedPhone"));
@@ -783,7 +783,8 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
     reply(files.send(paths));return;
   }
   if (op == "p2p.choose") {
-    if (isolated || !calls.isEmpty() || wifiPicker.state() != QProcess::NotRunning) {
+    const auto phase = files.state()["phase"].toString();
+    if (isolated || !calls.isEmpty() || phase == "Sending" || phase == "Receiving" || wifiPicker.state() != QProcess::NotRunning) {
       reply(outcome(false, "Wi-Fi Direct setup is unavailable")); return;
     }
     wifiPicker.start("/usr/bin/python3", {"-B", QCoreApplication::applicationDirPath()+"/wifi_p2p.py", "choose"});
@@ -791,8 +792,10 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
   }
   if (op == "subscribe") {
     subscribers.insert(client);
-    if (request["role"] == "widget")
+    if (request["role"] == "widget") {
+      if (presenters.isEmpty() && !isolated) platform.refreshDesktopEnvironment();
       presenters.insert(client);
+    }
     line(client, {{"event", "state"}, {"data", snapshot()}});
     refresh();
     return;

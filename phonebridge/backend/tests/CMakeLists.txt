@@ -8,6 +8,7 @@ set(COMPANION_TEST_PYTHON "${CMAKE_CURRENT_SOURCE_DIR}/../../desktop/.venv/bin/p
 if(NOT EXISTS "${COMPANION_TEST_PYTHON}")
   set(COMPANION_TEST_PYTHON "${Python3_EXECUTABLE}")
 endif()
+add_test(NAME p2p-owner-recovery COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/p2p_owner.py")
 add_test(NAME clipboard-event-filter COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/clipboard_worker.py")
 add_test(NAME file-internet-handoff COMMAND "/usr/bin/python3" -B "${CMAKE_CURRENT_SOURCE_DIR}/internet_files.py")
 set_tests_properties(file-internet-handoff PROPERTIES TIMEOUT 175)

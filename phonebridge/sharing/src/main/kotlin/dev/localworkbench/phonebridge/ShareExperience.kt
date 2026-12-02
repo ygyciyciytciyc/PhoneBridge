@@ -165,8 +165,8 @@ private fun topIcon(page: Page) = when(page) {
                                         if(link.authenticated)ItemLine(R.drawable.share_laptop, app.link.desktop?.shareName?.ifBlank { link.peer } ?: link.peer,
                                             if ("pc/" + app.link.peerId in bluetooth) "Nearby · Bluetooth · Wi-Fi Direct connected" else "Paired desktop",
                                             if(nearby) share::sendDesktop else null)
-                                        prefs.peers.filter { it.discoveryId in bluetooth && (!link.authenticated || app.link.peerId != it.id) }.forEach { pc ->
-                                            ItemLine(R.drawable.share_laptop,pc.name,"Nearby · Bluetooth",
+                                        prefs.peers.filter { !link.authenticated || app.link.peerId != it.id }.forEach { pc ->
+                                            ItemLine(R.drawable.share_laptop,pc.name,if (pc.discoveryId in bluetooth) "Nearby · Bluetooth" else "Saved desktop · Connect over Wi-Fi Direct",
                                                 if(nearby) ({share.sendToDesktop(pc)}) else null)
                                         }
                                         prefs.shareContacts.filter { it.key in online || bluetoothCandidates }.forEach { contact ->

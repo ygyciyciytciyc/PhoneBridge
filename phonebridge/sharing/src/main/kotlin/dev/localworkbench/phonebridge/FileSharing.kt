@@ -173,7 +173,7 @@ class FileSharing(private val app: SharingApplication) {
         val wifiOffer = enabled && (offeringOverWifi ||
             (bluetoothReceiveWindow() && bluetooth.looking.value.any { it in pairKeys }))
         // The Bluetooth scanner only reports presence. The existing Wi-Fi directory exchanges the signed offer.
-        directory.configure(if (ready && (legacy || (wifiOffer && (!protectWifi || personalLooking) && (foreground || offeringOverWifi)))) pairKeys else emptyMap(), legacy)
+        directory.configure(if (ready && !ui.value.connectingDesktop && (legacy || (wifiOffer && (!protectWifi || personalLooking) && (foreground || offeringOverWifi)))) pairKeys else emptyMap(), legacy)
     }
     fun name(value:String) { val n=value.trim();if(n.isNotBlank() && n.toByteArray().size<=48)app.set { it.copy(shareName=n) } }
     fun saveChoice(choice: ContactSaveChoice) {
@@ -515,7 +515,7 @@ class FileSharing(private val app: SharingApplication) {
     }
     fun sendToDesktop(peer: Peer) {
         if (app.link.authenticated && app.link.peerId == peer.id) { sendDesktop(); return }
-        if (!readyToSend() || peer.discoveryId !in bluetoothNearby.value || !isSavedDesktop(peer)) return
+        if (!readyToSend() || !isSavedDesktop(peer)) return
         if (app.link.authenticated) {
             ui.update { it.copy(status="Disconnect the current desktop to send to " + peer.name) }
             return
@@ -530,6 +530,7 @@ class FileSharing(private val app: SharingApplication) {
                 }
                 if (!isSavedDesktop(peer)) false else {
                     app.link.start(peer.id)
+                    app.link.wifi.requestSavedDesktop(peer.id)
                     app.recover()
                     // The radio can spend more than one negotiation cycle returning from a phone-hosted group.
                     withTimeoutOrNull(240_000) {

@@ -1,0 +1,22 @@
+[Unit]
+Description=PhoneBridge Wi-Fi Direct group owner for user %i
+After=NetworkManager.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /usr/local/lib/phonebridge-p2p/group_owner.py %i
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+UMask=0077
+RuntimeDirectory=phonebridge-p2p
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ReadOnlyPaths=/run
+ReadWritePaths=/run/phonebridge-p2p
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SETGID CAP_SETUID CAP_DAC_OVERRIDE CAP_CHOWN CAP_SETPCAP

@@ -1,6 +1,12 @@
 """Form a Wi-Fi Direct group with a selected phone using NetworkManager."""
 from contextlib import contextmanager
 import argparse
+import base64
+import hashlib
+import hmac
+import sqlite3
+import socket
+import fcntl
 import getpass
 import ipaddress
 import json
@@ -18,11 +24,16 @@ SUBNET = ipaddress.ip_network("10.77.42.0/29")
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home()/".local/state"))/"phonebridge"
 MAC = re.compile(r"(?:[\da-fA-F]{2}:){5}[\da-fA-F]{2}")
 
-def command(*args, check=True):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=70,
-                            env={**os.environ, "LC_ALL":"C"})
+def command(*args, check=True, timeout=70):
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
+                                env={**os.environ, "LC_ALL":"C"})
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("The Wi-Fi Direct connection timed out. Check that the saved phone has Wi-Fi on and try again.") from None
     if check and result.returncode:
-        raise RuntimeError(result.stderr.strip()[:300] or f"{args[0]} failed")
+        if any(s in result.stderr.lower() for s in ("not authorized","permission denied")):
+            raise RuntimeError("NetworkManager did not permit the Wi-Fi Direct connection for this user.")
+        raise RuntimeError(f"{args[0]} could not complete the Wi-Fi Direct request. Check that both devices have Wi-Fi on.")
     return result.stdout.strip()
 
 def p2p_device():
@@ -76,15 +87,105 @@ def migration():
             command("nmcli","--wait","20","connection","up","uuid",ident,"ifname",iface,check=False)
         if iface: command("nmcli","device","set",iface,"autoconnect",auto,check=False)
 
-def connect(iface, address):
+def profile_id(iface, address):
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, PROFILE+"/"+iface+"/"+address.upper()))
+
+def saved_peer(iface, ident):
+    ident = str(uuid.UUID(ident))
+    peer = command("nmcli","-g","wifi-p2p.peer","--escape","no","connection","show","uuid",ident).upper()
+    if not MAC.fullmatch(peer) or ident != profile_id(iface, peer):
+        raise ValueError("This profile is not a saved PhoneBridge Wi-Fi Direct peer")
+    return ident, peer
+
+def group_state(iface, ident):
+    """NetworkManager can activate the shared IP even when the kernel reports a client."""
+    selected = command("nmcli","-g","GENERAL.CON-UUID","device","show",iface)
+    if selected in ("", "--"): return "down"
+    if selected != ident: return "other"
+    group = command("nmcli","-g","GENERAL.IP-IFACE","device","show",iface)
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}", group) or group == "--": return "pending"
+    info = command("iw","dev",group,"info",check=False)
+    role = re.search(r"^\s*type (\S+)\s*$",info,re.M)
+    if not role: return "pending"
+    if role[1] == "P2P-client": return "client"
+    if role[1] != "P2P-GO": return "pending"
+    addresses = json.loads(command("ip","-j","-4","addr","show","dev",group))
+    if any(entry.get("local") == "10.77.42.1" and entry.get("prefixlen") == 29
+           for dev in addresses for entry in dev.get("addr_info",[])): return "ready"
+    return "pending"
+
+def reserve_repair(ident):
+    marker = STATE/("p2p-repair-" + ident)
+    now = time.time()
+    try: previous = float(marker.read_text())
+    except (OSError,ValueError): previous = 0
+    if 0 <= now-previous < 120: return False
+    marker.write_text(str(now))
+    return True
+
+@contextmanager
+def adapter_lock(iface):
+    STATE.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with (STATE/("p2p-connect-"+iface+".lock")).open("a") as lock:
+        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: raise ValueError("A Wi-Fi Direct connection is already in progress. Try again shortly.") from None
+        yield
+
+def prepare(iface, ident):
+    state = group_state(iface, ident)
+    if state == "ready": return True
+    if state == "other": raise ValueError("This adapter is busy with another Wi-Fi Direct connection.")
+    if state == "pending": raise ValueError("Wi-Fi Direct is still configuring the selected group.")
+    if state == "client":
+        if not reserve_repair(ident):
+            raise ValueError("The phone became group owner. Waiting before retrying the saved desktop connection.")
+        if group_state(iface, ident) != "client":
+            raise ValueError("The Wi-Fi Direct group changed. Try again shortly.")
+        command("nmcli","--wait","12","connection","down","uuid",ident)
+    return False
+
+def owner_credentials(secret):
+    if len(secret)!=32: raise ValueError("Invalid saved device key")
+    def derive(label):
+        return hmac.digest(secret,("PhoneBridge files v1\ndesktop/group/"+label).encode(),hashlib.sha256)
+    slug=derive("ssid").hex()[:14].upper()
+    return {"ssid":"DIRECT-"+slug[:2]+"-PBPC"+slug[2:],
+            "passphrase":base64.urlsafe_b64encode(derive("psk")).rstrip(b"=").decode()}
+
+def owner_session(ident):
+    endpoint=Path("/run/phonebridge-p2p-"+str(os.getuid())+".sock")
+    if not endpoint.is_socket():return False
+    try:
+        # Only a successfully authenticated phone can own a profile mapping.
+        with sqlite3.connect((STATE/"bridge.sqlite").as_uri()+"?mode=ro",uri=True) as db:
+            rows=db.execute("SELECT secret FROM share_discovery d JOIN config c ON c.k='shareProfile/'||d.pub WHERE c.v=?",(ident,)).fetchall()
+        if len(rows)!=1:return False
+        credentials=owner_credentials(base64.urlsafe_b64decode(rows[0][0]+"="))
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(16);conn.connect(str(endpoint))
+            conn.sendall(json.dumps(credentials).encode()+b"\n")
+            with conn.makefile("rb") as stream:
+                if stream.readline(32)!=b"READY\n":return False
+                conn.settimeout(None)
+                stream.read(1)   # keep the owner lease until the last station leaves
+        return True
+    except (OSError,ValueError,sqlite3.Error):return False
+
+def connect(iface, address, *, discover=False):
     if not MAC.fullmatch(address):
         raise ValueError("Choose a phone by its Wi-Fi Direct device address")
-    ident = str(uuid.uuid5(uuid.NAMESPACE_DNS,PROFILE+"/"+iface+"/"+address.upper()))
-    active = command("nmcli","-t","-f","UUID,DEVICE","connection","show","--active").splitlines()
+    ident = profile_id(iface, address)
+    with adapter_lock(iface):
+        if prepare(iface, ident): return
+        if discover and not any(any(p["address"] == address.upper() for p in scan(iface,3,12)) for _ in range(3)):
+            raise ValueError("The saved phone was not found. Open Companion on the phone and check Wi-Fi Direct.")
+        if not owner_session(ident):
+            activate(iface,address,ident)
+
+def activate(iface,address,ident):
     for route in json.loads(command("ip","-j","-4","route","show")):
         dest=route.get("dst","default")
         if dest=="default" or not ipaddress.ip_network(dest,strict=False).overlaps(SUBNET):continue
-        if any(row.startswith(ident+":") for row in active):return
         raise ValueError("Another network already uses the PhoneBridge group subnet")
     if ident not in command("nmcli","-g","UUID","connection","show").splitlines():
         command("nmcli","connection","add","type","wifi-p2p","ifname",iface,"con-name",PROFILE,
@@ -93,7 +194,10 @@ def connect(iface, address):
                 "ipv4.method","shared","ipv4.addresses","10.77.42.1/29","ipv4.never-default","yes",
                 "ipv4.shared-dhcp-range","10.77.42.2,10.77.42.6","ipv6.method","disabled")
     command("nmcli","--wait","55","connection","up","uuid",ident,"ifname",iface)
-    STATE.mkdir(mode=0o700,parents=True,exist_ok=True)
+    state = group_state(iface, ident)
+    if state == "client":
+        raise ValueError("The phone became group owner. PhoneBridge will retry with the PC as owner.")
+    if state != "ready": raise ValueError("The desktop Wi-Fi Direct address is not ready yet.")
     (STATE/"p2p-profile").write_text(ident+"\n")
 
 def main():
@@ -103,50 +207,37 @@ def main():
     args = parser.parse_args()
     iface = p2p_device()
     if args.action=="resume-selected":
-        ident = str(uuid.UUID(args.address))
-        peer = command("nmcli","-g","wifi-p2p.peer","--escape","no","connection","show","uuid",ident).upper()
-        if ident != str(uuid.uuid5(uuid.NAMESPACE_DNS,PROFILE+"/"+iface+"/"+peer)):
-            raise ValueError("This profile is not a saved PhoneBridge Wi-Fi Direct peer")
-        if ident in command("nmcli","-g","UUID","connection","show","--active").splitlines():
-            return
-        for attempt in range(3):
-            if any(item["address"]==peer for item in scan(iface,3,12)):
-                connect(iface,peer)
-                return
-        raise ValueError("The saved Wi-Fi Direct radio did not appear")
+        _, peer = saved_peer(iface,args.address)
+        connect(iface,peer,discover=True)
+        return
     if args.action=="resume":
         saved=STATE/"p2p-profile"
         if saved.is_file():
-            ident=str(uuid.UUID(saved.read_text().strip()))
-            if ident not in command("nmcli","-g","UUID","con","show","--active").splitlines():
-                peer=command("nmcli","-g","wifi-p2p.peer","--escape","no","connection","show","uuid",ident)
-                if any(item["address"]==peer.upper() for item in scan(iface,4,8)):
-                    connect(iface,peer)
+            _, peer = saved_peer(iface,saved.read_text().strip())
+            connect(iface,peer,discover=True)
         return
     if args.action=="scan":
         print(json.dumps(scan(iface)))
         return
-    with migration() as completed:
-        if choose_connection(iface,args.address if args.action=="connect" else None): completed.append(True)
+    address = args.address if args.action=="connect" else choose_peer(iface)
+    if address:
+        with migration() as completed:
+            connect(iface,address)
+            completed.append(True)
 
-def choose_connection(iface, address):
-    if address is not None:
-        connect(iface,address)
-        return True
+def choose_peer(iface):
     found=scan(iface)
     if not found: raise ValueError("Tap Find nearby desktops in Companion, then search again.")
     options=[field for peer in found for field in (peer["address"],peer["name"])]
     chosen=command("zenity","--list","--title=Connect a phone over Wi-Fi Direct","--column=Address","--column=Phone",
-                   "--hide-column=1","--print-column=1",*options,check=False)
-    if chosen in {peer["address"] for peer in found}:
-        connect(iface,chosen)
-        return True
-    return False
+                   "--hide-column=1","--print-column=1","--",*options,check=False,timeout=None)
+    return chosen if chosen in {peer["address"] for peer in found} else None
 
 if __name__=="__main__":
     try: main()
     except Exception as error:
+        message = str(error) if isinstance(error,(ValueError,RuntimeError)) else "Wi-Fi Direct is unavailable. Check the Wi-Fi adapter and try again."
         if sys.argv[1:2]==["choose"]:
-            subprocess.run(["zenity","--error","--title=Wi-Fi Direct","--text",str(error)],check=False)
-        print(str(error),file=sys.stderr)
+            subprocess.run(["zenity","--error","--no-markup","--title=Wi-Fi Direct","--text",message],check=False)
+        print(message,file=sys.stderr)
         sys.exit(1)
