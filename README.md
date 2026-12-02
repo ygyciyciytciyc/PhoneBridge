@@ -64,7 +64,7 @@ Open **PhoneBridge Share → Send files**, choose your files and select the rece
 
 Bluetooth finds nearby saved devices. By default file data travels over Wi-Fi Direct. The progress screen reports transfer speed in bits per second. Transfers to a connected PC reuse its existing group so the desktop call connection can stay up. Completed files appear in the receiver’s folder for that file type. [Sharing modes and approvals](phonebridge/FILE-SHARING.md)
 
-**Large selections.** The current source and local builds (Companion 1.7 and Share 1.6) allow **256 files per transfer** by default. On Android, open **Share → Settings → Files per transfer**. On CachyOS, open **Sharing → Files → Files per transfer**. Enter a number from **1 to 2,048** on each participating device. For 1,001 files, both ends must allow at least 1,001. The combined size limit remains **64 GiB**. The older preview APKs listed above accept up to 32 files.
+**Large selections.** The current source and local builds (Companion 1.8 and Share 1.7) allow **256 files per transfer** by default. On Android, open **Share → Settings → Files per transfer**. On CachyOS, open **Sharing → Files → Files per transfer**. Enter a number from **1 to 2,048** on each participating device. For 1,001 files, both ends must allow at least 1,001. The combined size limit is **1 TiB** for both phone-to-phone and desktop transfers. Both endpoints must be updated for that ceiling. The older preview APKs listed above accept up to 32 files.
 
 ### When a transfer moves out of range
 

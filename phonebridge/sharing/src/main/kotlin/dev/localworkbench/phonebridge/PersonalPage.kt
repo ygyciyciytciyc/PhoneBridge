@@ -20,19 +20,22 @@ import kotlinx.coroutines.launch
 
 internal fun PersonalMode.icon()=when(setting) { PersonalMode.LOCATION->R.drawable.share_pin;PersonalMode.CONTACT->R.drawable.share_card;else->R.drawable.share_clip }
 @Composable internal fun PersonalHome(open:(PersonalMode)->Unit) {
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         listOf(PersonalMode.LOCATION,PersonalMode.CONTACT,PersonalMode.CLIP).forEach { mode ->
-            Surface(onClick={open(mode)},modifier=Modifier.weight(1f),shape=androidx.compose.foundation.shape.RoundedCornerShape(15.dp),color=SharePanel) {
-                Column(Modifier.padding(vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                    ShareIcon(mode.icon(),size=21);Text(when(mode){PersonalMode.LOCATION->"Location";PersonalMode.CONTACT->"Contact card";else->"Clipboard"},fontSize=12.sp)
+            Surface(onClick={open(mode)},modifier=Modifier.weight(1f),shape=androidx.compose.foundation.shape.RoundedCornerShape(15.dp),color=SharePanel,border=BorderStroke(.7.dp,ShareEdge)) {
+                Column(Modifier.padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                    ShareIcon(mode.icon(),size=22);Spacer(Modifier.height(5.dp));Text(when(mode){PersonalMode.LOCATION->"Location";PersonalMode.CONTACT->"Contact card";else->"Clipboard"},fontSize=12.sp)
                 }
             }
         }
     }
 }
-@Composable private fun OptionRow(label:String,value:Boolean,change:(Boolean)->Unit) {
+@Composable private fun OptionRow(label:String,value:Boolean,icon:Int,subtitle:String="",change:(Boolean)->Unit) {
     Row(Modifier.fillMaxWidth().toggleable(value=value,role=Role.Switch,onValueChange=change).heightIn(min=48.dp).padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text(label,Modifier.weight(1f));Switch(value,onCheckedChange=null)
+        ShareIcon(icon,size=22);Spacer(Modifier.width(13.dp));Column(Modifier.weight(1f).padding(vertical=4.dp)) {
+            Text(label,style=MaterialTheme.typography.titleSmall)
+            if(subtitle.isNotBlank())Text(subtitle,color=ShareMuted,fontSize=12.sp,lineHeight=16.sp)
+        };ShareSwitch(value,onCheckedChange=null)
     }
 }
 @Composable internal fun PersonalPage(a:ShareExperienceActivity,mode:PersonalMode) {
@@ -50,8 +53,9 @@ internal fun PersonalMode.icon()=when(setting) { PersonalMode.LOCATION->R.drawab
         s.arm(type)
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Panel { OptionRow("Enable "+mode.title.lowercase(),prefs.enabled(mode)) { s.setting(mode,it,false) }
-            OptionRow("Require biometrics",prefs.locked(mode)) { s.setting(mode,it,true) } }
+        Panel { OptionRow("Enable "+mode.title.lowercase(),prefs.enabled(mode),mode.icon(),if(mode==PersonalMode.CLIP) "Sync text and links across your devices." else "") { s.setting(mode,it,false) }
+            HorizontalDivider(Modifier.padding(horizontal=14.dp),thickness=.5.dp,color=ShareEdge)
+            OptionRow("Require biometrics",prefs.locked(mode),R.drawable.share_finger) { s.setting(mode,it,true) } }
         if(!prefs.enabled(mode)) {
             Text(when(mode){PersonalMode.LOCATION->"Enable location sharing to send a map pin or share your position for a time you choose."
                 PersonalMode.CONTACT->"Choose what goes on your card. Both phones must open contact exchange before tapping."
@@ -112,7 +116,7 @@ internal fun PersonalMode.icon()=when(setting) { PersonalMode.LOCATION->R.drawab
                 } }
             }
             else -> {
-                Text("Choose a saved device. Auto-sync pauses when Share loses focus. Text marked sensitive is skipped during automatic sync.",color=ShareMuted)
+                Row(Modifier.padding(vertical=7.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) { ShareIcon(R.drawable.share_info,size=19,color=ShareMuted);Text("Choose a saved device. Auto-sync pauses when Share loses focus. Text marked sensitive is skipped during automatic sync.",color=ShareMuted,fontSize=14.sp,lineHeight=19.sp) }
                 ShareButton("Send latest clipboard",R.drawable.share_clip,enabled=!busy){outgoing(PersonalMode.CLIP)}
                 if(clipTarget.isEmpty())ShareButton("Start two-way auto-sync",R.drawable.share_link,false,enabled=!busy){outgoing(PersonalMode.SYNC)}
                 if(clipTarget.isNotEmpty() || prefs.clipboardPC.isNotEmpty()) {

@@ -8,6 +8,12 @@ import android.net.Network
 import android.net.NetworkCapabilities as NC
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -85,11 +91,18 @@ class FileCostAction:BroadcastReceiver(){override fun onReceive(context:Context,
 @Composable internal fun FileInternetPreferences(app:SharingApplication,p:Prefs) {
     Text("When devices move apart",style=MaterialTheme.typography.titleMedium)
     Panel{Column(Modifier.padding(12.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){Text("Continue files over the internet",Modifier.weight(1f));Switch(p.internetFileHandoff,{v->app.set{it.copy(internetFileHandoff=v)}})}
-        Text("The devices exchange direct connection details while nearby. Small connection checks can use mobile data. File contents stay between the devices.",color=ShareMuted)
+        Row(verticalAlignment=Alignment.CenterVertically){Text("Continue files over the internet",Modifier.weight(1f));ShareSwitch(p.internetFileHandoff,{v->app.set{it.copy(internetFileHandoff=v)}})}
+        Text("The devices exchange direct connection details while nearby. Small connection checks can use mobile data. File contents stay between the devices.",color=ShareMuted,fontSize=13.sp,lineHeight=18.sp)
         if(p.internetFileHandoff){
             Text("Mobile or metered data",Modifier.padding(top=10.dp))
-            MobileFiles.entries.forEach{v->TextButton(onClick={app.set{it.copy(mobileFiles=v)}}){Text((if(v==p.mobileFiles)"✓  " else "")+v.label)}}
+            Column(Modifier.selectableGroup()){MobileFiles.entries.forEach{ v->val selected=v==p.mobileFiles
+                Row(Modifier.fillMaxWidth().clip(tileShape).then(if(selected)Modifier.background(ShareSelected) else Modifier)
+                    .selectable(selected,role=Role.RadioButton){app.set{it.copy(mobileFiles=v)}}.heightIn(min=45.dp).padding(horizontal=12.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    ShareIcon(when(v){MobileFiles.ASK->R.drawable.share_info;MobileFiles.ALWAYS->R.drawable.share_link;MobileFiles.BLOCK->R.drawable.share_cross},size=17)
+                    Text(v.label,Modifier.weight(1f),fontSize=14.sp);if(selected)ShareIcon(R.drawable.share_check,size=18,color=ShareAccent)
+                }
+            }}
         }
     }}
 }

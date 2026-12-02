@@ -2,7 +2,7 @@
 
 The reported failures involved two different paths. The old desktop screenshot shows Zenity waiting for a phone selection for 70 seconds. At the time of this audit, the installed picker already allowed the user to take as long as needed. The checkout now includes that fix. Cancelling the picker leaves the radio unchanged.
 
-The previous Android and CachyOS implementations also enforced a fixed limit of 32 files in several places. A selection of 100 exceeded that limit. The current default is 256. Open **Share → Settings → Files per transfer** on Android or **Sharing → Files → Files per transfer** on the PC. Choose a value from 1 to 2,048 on each device. The smaller limit applies. The 64 GiB combined byte limit is unchanged. Earlier releases remain limited to 32. A third-party picker may have its own selection or Android IPC limit.
+The previous Android and CachyOS implementations also enforced a fixed limit of 32 files in several places. A selection of 100 exceeded that limit. The current default is 256. Open **Share → Settings → Files per transfer** on Android or **Sharing → Files → Files per transfer** on the PC. Choose a value from 1 to 2,048 on each device. The smaller limit applies. At this checkpoint the combined byte limit was 64 GiB. The [subsequent audit](sharing-return-and-size.md) covers the global 1 TiB limit. Earlier releases remain limited to 32. A third-party picker may have its own selection or Android IPC limit.
 
 ## What changed for large selections
 

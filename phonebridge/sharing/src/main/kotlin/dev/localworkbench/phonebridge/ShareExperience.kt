@@ -121,16 +121,16 @@ private fun topIcon(page: Page) = when(page) {
     MaterialTheme(colorScheme=ShareScheme) {
         Surface(color=ShareBg,modifier=Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal=20.dp)) {
-                    ShareHeader(page.title, if(page in roots) null else back,
-                        if(page==Page.HOME) ({ page=Page.SETTINGS }) else null)
+                Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
+                    SharePageFrame(page==Page.PICK || page==Page.NEARBY,if(page==Page.PICK) "Send files" else if(page==Page.NEARBY) "Nearby devices" else page.title,
+                        if(page in roots)null else back,if(page==Page.HOME) ({ page=Page.SETTINGS }) else null) {
                     when(page) {
                         Page.HOME -> {
                             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
                                 verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
-                                Radar(Modifier.fillMaxWidth(.65f).widthIn(max=232.dp))
+                                Radar(Modifier.widthIn(max=206.dp).fillMaxWidth(.88f))
                                 Spacer(Modifier.height(20.dp))
-                                Text("PhoneBridge Share",fontSize=30.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold,
+                                Text("PhoneBridge Share",fontSize=29.sp,lineHeight=35.sp,fontWeight=FontWeight.Bold,
                                     letterSpacing=(-.7).sp,textAlign=TextAlign.Center)
                                 Text("Send and receive files with\nnearby devices.",Modifier.padding(top=10.dp),
                                     fontSize=16.sp,lineHeight=23.sp,color=ShareMuted,textAlign=TextAlign.Center)
@@ -157,8 +157,7 @@ private fun topIcon(page: Page) = when(page) {
                         Page.RECEIVE, Page.NEARBY -> {
                             val sending=page==Page.NEARBY
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally) {
-                                Spacer(Modifier.height(18.dp))
-                                Radar(Modifier.width(184.dp))
+                                if(!sending){Spacer(Modifier.height(18.dp));Radar(Modifier.width(168.dp))}
                                 Text(if(sending) "Choose a receiver" else if(fileNearby) "Ready to receive" else "Allow nearby access",Modifier.padding(top=16.dp),
                                     fontSize=23.sp,fontWeight=FontWeight.SemiBold)
                                 Text(if(sending)"Choose a nearby saved device or tap phones with NFC."
@@ -197,29 +196,19 @@ private fun topIcon(page: Page) = when(page) {
                                 more={share.clear();detail="";page=Page.PICK;a.pick()},done={detail="";page=Page.HOME})
                             else Text("No transfer in progress.",color=ShareMuted)
                         }
-                        Page.HISTORY -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                            if(active!=null)Panel { ItemLine(R.drawable.share_transfers,"Current transfer",active.peer,{detail="";page=Page.TRANSFER}) }
-                            if(history.isEmpty() && active==null)Text("Completed transfers will appear here.",Modifier.padding(vertical=18.dp),color=ShareMuted)
-                            if(history.isNotEmpty())Panel {
-                                history.forEach { row ->
-                                    ItemLine(if(row.sending) R.drawable.share_send else R.drawable.share_receive,
-                                        row.files.firstOrNull()?.name ?: row.peer,
-                                        (if(row.sending)"To " else "From ")+row.peer+" · "+Formatter.formatShortFileSize(a,row.bytes),
-                                        {detail=row.id;page=Page.TRANSFER})
-                                }
-                            }
-                        }
+                        Page.HISTORY -> ShareHistory(a,active,history){ id->detail=id;page=Page.TRANSFER }
                         Page.DEVICES -> ShareDevices(a,prefs,link,online)
                         Page.SETTINGS -> SharePreferences(a,prefs)
+                    }
                     }
                 }
                 if(page in roots) {
                     HorizontalDivider(color=ShareEdge,thickness=.5.dp)
-                    NavigationBar(containerColor=ShareBg,windowInsets=WindowInsets(0,0,0,0)) {
+                    NavigationBar(containerColor=Color(0xff10171e),windowInsets=WindowInsets(0,0,0,0)) {
                         roots.forEach { target -> NavigationBarItem(selected=target==page,onClick={page=target},
                             icon={ShareIcon(topIcon(target),size=22)},label={Text(if(target==Page.HOME)"Home" else target.title)},
-                            colors=NavigationBarItemDefaults.colors(indicatorColor=Color(0xff393145),selectedIconColor=ShareLavender,
-                                selectedTextColor=ShareLavender,unselectedIconColor=ShareMuted,unselectedTextColor=ShareMuted)) }
+                            colors=NavigationBarItemDefaults.colors(indicatorColor=ShareSelected,selectedIconColor=ShareInk,
+                                selectedTextColor=ShareAccent,unselectedIconColor=ShareMuted,unselectedTextColor=ShareMuted)) }
                     }
                 }
             }
@@ -241,9 +230,9 @@ private fun topIcon(page: Page) = when(page) {
     val mime=when(category){"Photos"->"image/*";"Videos"->"video/*";else->"*/*"}
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
         categories.forEachIndexed { index,c ->
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if(c==category)ShareLavender else SharePanel)
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if(c==category)ShareBlue else SharePanel)
                 .clickable { category=c }.padding(vertical=9.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                val color=if(c==category)Color(0xff251a36) else ShareMuted
+                val color=if(c==category)ShareInk else ShareMuted
                 ShareIcon(icons[index],size=18,color=color); Text(c,fontSize=12.sp,color=color)
             }
         }

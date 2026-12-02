@@ -1,5 +1,7 @@
 # PhoneBridge
 
+The local Companion 1.8 and Share 1.7 builds share the same updated Android screens. A batch can total **1 TiB** across phones or between a phone and CachyOS. The configurable file-count limit is independent. See [file sharing](FILE-SHARING.md) and the [device audit](../docs/sharing-return-and-size.md).
+
 **PhoneBridge Share** is the standalone Android app for file transfers, location, contact cards and clipboard sharing. Both launchers use the same sharing engine when the matching Companion is present. The Share app also runs independently. [File sharing](FILE-SHARING.md)
 
 Share can resume interrupted deliveries and skip files the receiver already has. Use **Devices → Pair a phone with QR** when an NFC tap is impractical. To choose where received files go, open **Settings → Receiving folders**.

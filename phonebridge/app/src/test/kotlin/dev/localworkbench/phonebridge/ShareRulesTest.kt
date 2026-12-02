@@ -32,6 +32,11 @@ class ShareRulesTest {
     }
     @Test fun manifestsBoundCountSizeAndPermitEmptyFiles() {
         val zero=FileMeta("test.bin",0,"application/octet-stream")
+        val tib=1_099_511_627_776L
+        assertEquals(tib, SHARE_MAX_BYTES)
+        checkManifest(listOf(zero.copy(size=tib)))
+        checkManifest(listOf(zero.copy(size=tib-1),zero.copy(size=1)))
+        assertThrows(IllegalArgumentException::class.java){checkManifest(listOf(zero.copy(size=tib+1)))}
         checkManifest(listOf(zero))
         checkManifest(List(100){zero},Prefs().fileLimit)
         checkManifest(List(1001){zero},1001)

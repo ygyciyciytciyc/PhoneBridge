@@ -172,7 +172,7 @@ ColumnLayout {
             Card {
                 visible:view.section==="Files"
                 Title { text:"Files per transfer" }
-                Caption { text:"This PC allows "+(view.transfer.maxFiles ?? 256)+" files per transfer. The receiver’s limit also applies. Maximum total size is 64 GiB." }
+                Caption { text:"This PC allows "+(view.transfer.maxFiles ?? 256)+" files per transfer. The receiver’s limit also applies. Maximum total size is 1 TiB." }
                 RowLayout { Layout.fillWidth:true
                     PhoneField {
                         id:limitField; objectName:"sharing-file-limit"; Layout.fillWidth:true; maximumLength:4

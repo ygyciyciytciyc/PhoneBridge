@@ -25,7 +25,7 @@ from wifi_p2p import NM, PROFILE, STATE, command as cli, p2p_device
 from file_web import Handoff, settings
 from file_rtc import library
 
-LIMIT=64*1024**3
+LIMIT=1 << 40
 DEFAULT_FILES, MAX_FILES = 256, 2048
 MANIFEST_BYTES, CURSOR_BYTES = 4*1024**2, MAX_FILES*48+64
 
@@ -130,7 +130,7 @@ def save_stream(stream,dest,g,progress=None,handoff=None):
             raise ValueError("Invalid file metadata")
         safe_name(item["name"])
     total=sum(item["size"] for item in files)
-    if total>LIMIT:raise ValueError("Selection exceeds 64 GiB")
+    if total>LIMIT:raise ValueError("Selection exceeds 1 TiB")
     dest.mkdir(mode=0o700,parents=True,exist_ok=True)
     if resume:
         try:return save_resumable(stream,dest,g,files,total,progress,(lambda:negotiate(handoff,stream)) if web else None)
@@ -282,7 +282,7 @@ def send_upload(stream,g,progress,handoff):
         f=Path(p)
         if not f.is_absolute() or f.name!=item["name"] or not f.is_file() or f.stat().st_size!=item["size"] or not re.fullmatch(r"[a-f0-9]{64}",item["hash"]):raise ValueError("Selected file changed")
         total+=item["size"]
-    if total>LIMIT:raise ValueError("Selection exceeds 64 GiB")
+    if total>LIMIT:raise ValueError("Selection exceeds 1 TiB")
     def leg(s,local):
         meta=json.dumps(rows,separators=(",",":"),ensure_ascii=False).encode()
         if len(meta)>MANIFEST_BYTES:raise ValueError("File metadata exceeds the transfer limit")

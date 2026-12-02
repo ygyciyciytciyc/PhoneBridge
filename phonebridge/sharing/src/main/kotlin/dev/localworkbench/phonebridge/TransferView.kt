@@ -21,7 +21,7 @@ import kotlin.math.ceil
 @Composable internal fun ColumnScope.TransferView(a: ShareExperienceActivity, r: TransferDetails, cancel: () -> Unit, retry: () -> Unit, more: () -> Unit, done: () -> Unit) {
     val finished=r.finishedAt!=0L
     val complete=r.stage==TransferStage.COMPLETE
-    val color=if(complete) ShareGreen else ShareLavender
+    val color=if(complete) ShareGreen else ShareAccent
     val title=when(r.stage) {
         TransferStage.COMPLETE->"Transfer complete"
         TransferStage.STOPPED->"Transfer stopped"
@@ -59,7 +59,7 @@ import kotlin.math.ceil
                     color=color,trackColor=ShareEdge)
                 Text("${(fraction*100).toInt()}%   "+Formatter.formatShortFileSize(a,r.bytes)+" / "+total,
                     Modifier.padding(top=14.dp),fontWeight=FontWeight.Medium)
-                Text(bitRateText(r.bitsPerSecond),Modifier.padding(top=7.dp),color=ShareLavender,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                Text(bitRateText(r.bitsPerSecond),Modifier.padding(top=7.dp),color=ShareAccent,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
                 val seconds=if(r.bitsPerSecond>0) ceil((r.total-r.bytes).coerceAtLeast(0)*8.0/r.bitsPerSecond).toLong() else 0L
                 if(seconds>0)Text(if(seconds<60)"About $seconds s left" else "About ${(seconds+59)/60} min left",
                     Modifier.padding(top=5.dp),color=ShareMuted)

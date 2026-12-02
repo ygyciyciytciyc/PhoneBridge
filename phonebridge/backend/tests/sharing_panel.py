@@ -35,6 +35,17 @@ async def run():
             assert (await lab.local("files.discovery.set",{"enabled":True}))["ok"]
             invite=(await lab.local("invite"))["url"]
             await lab.attach(parse_qs(urlparse(invite).query)["key"][0])
+            tib=1 << 40
+            assert (await lab.local("files.status"))["maxTransferBytes"]==tib
+            large=Path(directory)/"size-boundary.bin"
+            with large.open("wb") as sparse:sparse.truncate(tib+1)
+            assert not (await lab.local("files.send",{"paths":[str(large)]}))["ok"]
+            with large.open("r+b") as sparse:sparse.truncate(tib)
+            extra=Path(directory)/"one-more-byte.bin";extra.write_bytes(b"X")
+            assert not (await lab.local("files.send",{"paths":[str(large),str(extra)]}))["ok"]
+            assert (await lab.local("files.send",{"paths":[str(large)]}))["ok"]
+            assert (await lab.local("files.status"))["totalBytes"]==tib
+            assert (await lab.local("files.cancelSend"))["ok"]
             assert (await lab.local("clipboard.allow",{"enabled":True}))["ok"]
             assert not (await lab.local("clipboard.push"))["ok"]
             assert (await lab.local("clipboard.allow",{"enabled":False}))["ok"]

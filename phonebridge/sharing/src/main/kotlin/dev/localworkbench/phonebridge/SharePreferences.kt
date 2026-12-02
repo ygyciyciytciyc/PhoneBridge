@@ -24,7 +24,7 @@ import dev.localworkbench.sharing.R
     var limitText by rememberSaveable { mutableStateOf("") }
     var name by remember(prefs.shareName) { mutableStateOf(prefs.shareName) }
     val available=app.transferApproval.available()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)) {
         Panel { ItemLine(R.drawable.share_phone,prefs.shareName,"Device name", {edit=true}) }
         Panel { ItemLine(R.drawable.share_folder,"Files per transfer",prefs.fileLimit.toString()+" on this device", {
             limitText=prefs.fileLimit.toString();editLimit=true
@@ -35,13 +35,13 @@ import dev.localworkbench.sharing.R
         Panel {
             Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text("Receive from saved phones",Modifier.weight(1f))
-                Switch(prefs.backgroundFiles,onCheckedChange={ wanted->
+                ShareSwitch(prefs.backgroundFiles,onCheckedChange={ wanted->
                     app.set { it.copy(backgroundFiles=wanted) }; if(wanted)a.requestFileAccess(true)
                 })
             }
             Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text("Verify each background transfer",Modifier.weight(1f))
-                Switch(prefs.verifyBackgroundFiles,onCheckedChange=s::setBackgroundVerification,
+                ShareSwitch(prefs.verifyBackgroundFiles,onCheckedChange=s::setBackgroundVerification,
                     enabled=prefs.backgroundFiles && available && pending==null && !state.busy)
             }
         }
@@ -90,7 +90,7 @@ import dev.localworkbench.sharing.R
             for(sending in listOf(true,false)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
                     Text(if(sending)"Verify before sending" else "Verify before receiving",Modifier.weight(1f))
-                    Switch(if(sending)prefs.verifySending else prefs.verifyReceiving,
+                    ShareSwitch(if(sending)prefs.verifySending else prefs.verifyReceiving,
                         onCheckedChange={s.setVerification(sending,it)},enabled=available && pending==null && !state.busy)
                 }
             }
@@ -102,7 +102,7 @@ import dev.localworkbench.sharing.R
     if(editLimit) {
         val limit=limitText.toIntOrNull()?.takeIf{it in 1..SHARE_MAX_FILES}
         AlertDialog(onDismissRequest={editLimit=false},title={Text("Files per transfer")},text={Column {
-            Text("Applies to sending and receiving. Both devices must allow the selection. The combined size limit is 64 GiB.")
+            Text("Applies to sending and receiving. Both devices must allow the selection. The combined size limit is 1 TiB.")
             OutlinedTextField(limitText,{if(it.length<=5 && it.all(Char::isDigit))limitText=it},
                 label={Text("Maximum files (1–"+SHARE_MAX_FILES+")")},singleLine=true,isError=limit==null,
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
@@ -126,7 +126,7 @@ import dev.localworkbench.sharing.R
     val radioDevices by app.link.wifi.peers.collectAsState()
     val radioStatus by app.link.wifi.message.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        ShareButton("Pair a phone with QR",R.drawable.share_plus,primary=false) { phoneQr=true }
+        Surface(onClick={phoneQr=true},shape=tileShape,color=ShareSelected,contentColor=ShareInk){Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){ShareIcon(R.drawable.share_qr);Text("Pair a phone with QR",Modifier.weight(1f).padding(start=16.dp),fontWeight=FontWeight.SemiBold);ShareIcon(R.drawable.share_chevron,size=17)}}
         if(link.authenticated || prefs.peers.isNotEmpty())Panel {
             prefs.peers.forEach { pc ->
                 ItemLine(R.drawable.share_laptop,pc.name,when {
@@ -144,15 +144,15 @@ import dev.localworkbench.sharing.R
         if (prefs.hasSharePeers && prefs.bluetoothDiscovery != BluetoothDiscovery.OFF && !app.sharing.bluetoothPermitted)
             ShareButton("Allow Bluetooth discovery",R.drawable.share_devices,primary=false) { a.requestDiscovery(prefs.bluetoothDiscovery) }
         if(!link.authenticated) {
-            ShareButton("Find nearby desktops",R.drawable.share_laptop,primary=false) {
+            Panel { ItemLine(R.drawable.share_laptop,"Find nearby desktops",action={
                 if(!app.sharing.nearby())a.requestNearby() else { scanning=true;app.link.wifi.discover() }
-            }
+            }) }
             if(scanning) {
                 if(radioStatus.isNotEmpty())Text(radioStatus,color=ShareMuted)
                 Panel { radioDevices.forEach { device->ItemLine(R.drawable.share_laptop, device.deviceName.ifBlank { "Wi-Fi Direct device" },
                     "Connect over Wi-Fi Direct", {app.link.wifi.connect(device)}) } }
             }
-            ShareButton("Use desktop invitation",R.drawable.share_plus,primary=false) { pairing=true }
+            Panel { ItemLine(R.drawable.share_plus,"Use desktop invitation",action={pairing=true}) }
         }
     }
     if(phoneQr)PhoneQrDialog(app){phoneQr=false}

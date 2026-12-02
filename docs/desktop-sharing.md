@@ -2,7 +2,7 @@
 
 Open the phone popup in the bar and select **Sharing**, directly below **Settings**. The connection badge names the phone that will receive a file or clipboard text.
 
-Under **Files → Files per transfer**, choose how many files the PC will send or accept in one batch. The default is 256. Enter a whole number from 1 to 2,048 and choose **Save limit**. Set the phone’s **Share → Settings → Files per transfer** to a compatible value. Both devices retain the 64 GiB total size limit.
+Under **Files → Files per transfer**, choose how many files the PC will send or accept in one batch. The default is 256. Enter a whole number from 1 to 2,048 and choose **Save limit**. Set the phone’s **Share → Settings → Files per transfer** to a compatible value. Both devices have a 1 TiB total size limit.
 
 | Tab | What it controls |
 | --- | --- |

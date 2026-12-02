@@ -7,6 +7,7 @@ public:
   Obj state() const;
   int fileBands=0;
   static constexpr int defaultFileLimit=256, maximumFileLimit=2048, legacyFileLimit=32;
+  static constexpr qint64 maximumTransferBytes=qint64{1} << 40;
   int maxFiles=defaultFileLimit, peerMaxFiles=legacyFileLimit;
   Obj networkPolicy() const;
   Obj setNetworkPolicy(const Obj &value);

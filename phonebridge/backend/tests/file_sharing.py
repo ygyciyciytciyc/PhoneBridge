@@ -146,10 +146,25 @@ class FileTests(unittest.TestCase):
                     self.send(dest,[metadata("first",b"1"),metadata("second",b"ok")],b"1"+invalid)
                 self.assertEqual(list(dest.iterdir()),[])
 
+    def test_one_tebibyte_manifest_boundaries_without_allocating_payload(self):
+        tib=1 << 40
+        base=metadata("size.bin",b"")
+        with tempfile.TemporaryDirectory() as tmp:
+            dest=Path(tmp)/"dest"
+            for sizes in ([tib],[tib-1,1],[tib,1],[tib+1]):
+                rows=[dict(base,size=n) for n in sizes]
+                stream=Duplex(frame(json.dumps(rows).encode()))
+                with self.subTest(sizes=sizes),patch("receive_share.save_resumable",return_value="accepted") as save:
+                    if sum(sizes)<=tib:
+                        self.assertEqual("accepted",save_stream(stream,dest,{"token":"test","version":2}));self.assertEqual(tib,save.call_args.args[4])
+                    else:
+                        with self.assertRaises(ValueError):save_stream(stream,dest,{"token":"test","version":2})
+                        save.assert_not_called()
+
     def test_invalid_claims_create_no_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest=Path(tmp)
-            for size in [-1,64*1024**3+1,True]:
+            for size in [-1,(1 << 40)+1,True]:
                 with self.assertRaises(ValueError):self.send(dest,[dict(metadata("test",b""),size=size)],b"")
             self.assertEqual(list(dest.iterdir()),[])
 

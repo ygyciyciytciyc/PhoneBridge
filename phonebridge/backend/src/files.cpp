@@ -51,7 +51,7 @@ FileShares::FileShares(Link &l,bool test):link(l),isolated(test) {
       const auto row = QJsonDocument::fromJson(line.mid(12)).object();
       const auto done = row.value("bytes").toInteger(-1), total = row.value("total").toInteger(-1);
       const int count = row.value("count").toInt();
-      if (count < 1 || count > maximumFileLimit || done < transferBytes+reused || done > total || total > 64LL*1024*1024*1024 ||
+      if (count < 1 || count > maximumFileLimit || done < transferBytes+reused || done > total || total > maximumTransferBytes ||
           (totalBytes >= 0 && (total != totalBytes || count != fileCount))) continue;
       const bool first = totalBytes < 0;
       if(first)reused=done;
@@ -97,7 +97,7 @@ void FileShares::sampleProgress() {
   if (update && changed) changed();
 }
 Obj FileShares::state() const {
-  return {{"phase",phase},{"message",detail},{"bytes",verifiedBytes},{"route",route},{"method",method},{"network",networkPolicy()},{"maxFiles",maxFiles},{"maxFileLimit",maximumFileLimit},
+  return {{"phase",phase},{"message",detail},{"bytes",verifiedBytes},{"route",route},{"method",method},{"network",networkPolicy()},{"maxFiles",maxFiles},{"maxFileLimit",maximumFileLimit},{"maxTransferBytes",maximumTransferBytes},
           {"transferredBytes",transferBytes+reused},{"totalBytes",totalBytes},{"bitsPerSecond",speed},{"fileCount",fileCount},{"canCancel",phase=="Sending" && !committing}};
 }
 Obj FileShares::openFolder() {
@@ -138,8 +138,8 @@ Obj FileShares::send(const QStringList &selected) {
   Arr rows; qint64 total=0;
   for(const QString &path:selected) {
     const QFileInfo f(path);
-    if(!f.isAbsolute() || !f.isFile() || !f.isReadable() || f.fileName().size()>255 || f.size()>64LL*1024*1024*1024-total)
-      return outcome(false,"Unreadable file or selection exceeds 64 GiB");
+    if(!f.isAbsolute() || !f.isFile() || !f.isReadable() || f.fileName().size()>255 || f.size()>maximumTransferBytes-total)
+      return outcome(false,"Unreadable file or selection exceeds 1 TiB");
     total+=f.size();
     rows.append(Obj{{"name",f.fileName()},{"size",f.size()},{"mime",QMimeDatabase().mimeTypeForFile(f,QMimeDatabase::MatchExtension).name()}});
   }

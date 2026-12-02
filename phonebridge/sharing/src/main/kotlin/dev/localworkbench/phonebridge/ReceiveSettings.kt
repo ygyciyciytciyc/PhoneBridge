@@ -22,10 +22,10 @@ import dev.localworkbench.sharing.R
         a.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         folder=uri.toString();error=""
     }.onFailure{error="Android did not grant access to this folder."}.let{}}
-    Panel { Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically){
-        Text("Skip identical files already received",Modifier.weight(1f));Switch(p.skipIdenticalFiles,onCheckedChange={v->a.app.set{it.copy(skipIdenticalFiles=v)}})
+    Panel { Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically){
+        Text("Skip identical files already received",Modifier.weight(1f));ShareSwitch(p.skipIdenticalFiles,onCheckedChange={v->a.app.set{it.copy(skipIdenticalFiles=v)}})
     } }
-    ShareButton("Receiving folders",R.drawable.share_receive,primary=false){open=true}
+    Panel { ItemLine(R.drawable.share_receive,"Receiving folders",action={open=true}) }
     if(open)AlertDialog(onDismissRequest={open=false},title={Text("Receiving folders")},text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("Photos go to DCIM, documents to Documents, videos to Movies and audio to Music. Other files go to Downloads. Unfinished files stay in Downloads/PhoneBridge until verified.")
         p.fileRoutes.toSortedMap().forEach{(key,value)->Row(verticalAlignment=Alignment.CenterVertically){Text("."+key+" → "+ReceiveFolders.label(value),Modifier.weight(1f));TextButton(onClick={a.app.set{it.copy(fileRoutes=it.fileRoutes-key)}}){Text("Reset")}}}

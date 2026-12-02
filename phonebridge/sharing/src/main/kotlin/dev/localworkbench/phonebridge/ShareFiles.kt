@@ -39,7 +39,7 @@ data class ShareSource(val meta: FileMeta, val file: File)
         require(psk.matches(Regex("[A-Za-z0-9_-]{20,63}")) && listOf(token,pin).all { it.matches(Regex("[A-Za-z0-9_-]{43}")) } && port==43891)
     }
 }
-const val SHARE_MAX_BYTES = 64L * 1024 * 1024 * 1024
+const val SHARE_MAX_BYTES = 1L shl 40
 const val SHARE_DEFAULT_FILES = 256
 const val SHARE_MAX_FILES = 2048
 const val LEGACY_FILE_LIMIT = 32
@@ -86,7 +86,7 @@ suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File)
             while(true) {
                 currentCoroutineContext().ensureActive()
                 val n=stream.read(buf); if(n<0)break
-                total+=n; require(total<=SHARE_MAX_BYTES) { "Selection exceeds 64 GiB" }
+                total+=n; require(total<=SHARE_MAX_BYTES) { "Selection exceeds 1 TiB" }
                 out.write(buf,0,n); hash.update(buf,0,n)
             }
         } }
