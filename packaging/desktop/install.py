@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Install one verified PhoneBridge desktop release for the current desktop user."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import tempfile
+from uuid import uuid4
+
+SOURCE = Path(__file__).resolve().parent
+
+
+def read_manifest():
+    manifest = (SOURCE / "FILES.sha256").read_bytes()
+    entries = {}
+    for line in manifest.decode().splitlines():
+        digest, name = line.split("  ", 1)
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts or path in entries:
+            raise SystemExit(f"Invalid manifest entry {name}")
+        entries[path] = digest
+    return hashlib.sha256(manifest).hexdigest()[:20], entries
+
+
+def verify(root, entries):
+    for name, digest in entries.items():
+        path = root / name
+        if not path.is_file() or path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise SystemExit(f"File verification failed for {path}")
+
+
+def switch_link(path, target, backups):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink() and os.readlink(path) == str(target):
+        return
+    if path.is_dir() and not path.is_symlink():
+        raise SystemExit(f"A directory already occupies {path}")
+    if path.is_symlink() or path.exists():
+        backups.mkdir(parents=True, exist_ok=True)
+        backup = backups / path.name
+        if path.is_symlink():
+            previous = os.readlink(path)
+            if not os.path.isabs(previous):
+                previous = os.path.abspath(path.parent / previous)
+            backup.symlink_to(previous)
+        else:
+            shutil.copy2(path, backup)
+    temp_link = path.with_name("." + path.name + "-" + uuid4().hex)
+    try:
+        temp_link.symlink_to(target)
+        os.replace(temp_link, path)
+    finally:
+        temp_link.unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--user-home", type=Path, help="Stage a test installation in this directory")
+    args = parser.parse_args()
+    home = (args.user_home or Path.home()).expanduser().resolve()
+    config = home / ".config" if args.user_home else Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    base = home / ".local/lib/phonebridge"
+    current = base / "current"
+    version, entries = read_manifest()
+    verify(SOURCE, entries)
+    releases = base / "releases"
+    releases.mkdir(parents=True, exist_ok=True)
+    release = releases / ("bundle-" + version)
+    if not release.exists():
+        with tempfile.TemporaryDirectory(dir=releases) as work:
+            prepared = Path(work) / "bundle"
+            for name in [*entries, Path("FILES.sha256")]:
+                target = prepared / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(SOURCE / name, target)
+            verify(prepared, entries)
+            try:
+                prepared.rename(release)
+            except OSError:
+                if not release.is_dir():
+                    raise
+    verify(release, entries)
+    backup = base / "install-backups" / uuid4().hex[:12]
+    links = {
+        home / ".local/bin/companionctl": current / "bin/companionctl",
+        home / ".local/bin/phonebridge-bar": current / "bin/phonebridge-bar",
+        config / "systemd/user/phonebridge.service": current / "systemd/phonebridge.service",
+        config / "systemd/user/phonebridge-bar.service": current / "systemd/phonebridge-bar.service",
+        current: Path("releases") / release.name,
+    }
+    # The native daemon also opens its audio workers at this Quickshell path.
+    widget = config / "quickshell/CallApp"
+    bundled = current / "quickshell/CallApp"
+    if not os.path.lexists(widget):
+        links[widget] = bundled
+    elif widget.is_dir():
+        assets = [Path(name) for name in ("ringtone_audio.py", "voicemail_media.py", "greeting_assets.py", "pear_ringtone.py")]
+        assets.extend(path.relative_to(release / "quickshell/CallApp") for path in (release / "quickshell/CallApp/sounds").glob("*.ogg"))
+        for asset in assets:
+            if not os.path.lexists(widget / asset):
+                links[widget / asset] = bundled / asset
+    else:
+        raise SystemExit(f"The audio widget path needs to be a directory: {widget}")
+    for path in links:
+        if path.is_dir() and not path.is_symlink():
+            raise SystemExit(f"A directory already occupies {path}")
+    for path, target in links.items():
+        switch_link(path, target, backup)
+    print(f"Installed {release}")
+    if backup.exists():
+        print(f"Previous launchers and unit definitions are in {backup}")
+    print("Start the backend and bar using the steps in README.md.")
+
+
+if __name__ == "__main__":
+    main()

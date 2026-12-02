@@ -1,0 +1,266 @@
+package dev.localworkbench.phonebridge
+
+import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.*
+import dev.localworkbench.sharing.R
+import kotlinx.coroutines.flow.first
+
+private enum class Page(val title: String) {
+    LOCATION("Location"), CONTACT("Contact card"), CLIPBOARD("Clipboard"), HOME(""), PICK("Select files"), NEARBY("Send to nearby device"), RECEIVE("Receive files"),
+    TRANSFER("Transfer"), HISTORY("Transfers"), DEVICES("Devices"), SETTINGS("Sharing settings")
+}
+private val roots = listOf(Page.HOME, Page.HISTORY, Page.DEVICES)
+private fun topIcon(page: Page) = when(page) {
+    Page.HOME -> R.drawable.share_home
+    Page.HISTORY -> R.drawable.share_transfers
+    else -> R.drawable.share_devices
+}
+
+@Composable fun ShareExperience(a: ShareExperienceActivity) {
+    val app = a.app
+    FileCostDialog(app)
+    val share = app.sharing
+    val ui by share.ui.collectAsState()
+    val prefs by app.prefs.collectAsState()
+    val link by app.link.ui.collectAsState()
+    val current by share.transfers.current.collectAsState()
+    val history by share.transfers.recent.collectAsState()
+    val online by share.reachable.collectAsState()
+    val bluetooth by share.bluetoothNearby.collectAsState()
+    val bluetoothCandidates by share.bluetoothCandidates.collectAsState()
+    val notice by app.notice.collectAsState()
+    var page by rememberSaveable { mutableStateOf(Page.HOME) }
+    var detail by rememberSaveable { mutableStateOf("") }
+    var seen by rememberSaveable { mutableStateOf(current?.takeIf { it.finishedAt != 0L }?.id.orEmpty()) }
+    var selectionSeen by rememberSaveable { mutableIntStateOf(-1) }
+    val loaded by produceState(false) { app.settings.flow.first(); value=true }
+    val armed by app.personal.armed.collectAsState()
+    val personalBusy by app.personal.busy.collectAsState()
+    val personalNav by app.personal.navigate.collectAsState()
+    val personalApproval by app.personal.approval.collectAsState()
+    val live by app.personal.location.view.collectAsState()
+    fun personalPage(m:PersonalMode)=when(m.setting){PersonalMode.LOCATION->Page.LOCATION;PersonalMode.CONTACT->Page.CONTACT;else->Page.CLIPBOARD}
+    val mode=when(page){Page.LOCATION->PersonalMode.LOCATION;Page.CONTACT->PersonalMode.CONTACT;Page.CLIPBOARD->PersonalMode.CLIP;else->null}
+    LaunchedEffect(a.personalPage,personalNav) { (a.personalPage ?: personalNav)?.let { page=personalPage(it);a.personalPage=null;app.personal.navigate.value=null } }
+    val active = current?.takeIf { it.finishedAt == 0L }
+    val nearby = share.nearby()
+    val fileNearby = nearby || (share.fileAccess && prefs.phoneFileTransport!=PhoneFileTransport.DIRECT)
+    fun requestPickerAccess(){
+        if(prefs.phoneFileTransport!=PhoneFileTransport.DIRECT){if(!share.fileAccess)a.requestFileAccess(false)}
+        else if(!nearby || (prefs.hasSharePeers && !share.fileAccess && prefs.bluetoothDiscovery!=BluetoothDiscovery.OFF))a.requestDiscovery(prefs.bluetoothDiscovery)
+    }
+    val back: () -> Unit = {
+        if (page == Page.NEARBY && ui.connectingDesktop) share.cancelDesktopWait()
+        page = when(page) {
+            Page.NEARBY -> Page.PICK
+            Page.TRANSFER -> if(detail.isNotEmpty() || active != null) Page.HISTORY else Page.HOME
+            else -> Page.HOME
+        }
+        detail=""
+    }
+    LaunchedEffect(a.settingsRequested) { if(a.settingsRequested) { page=Page.SETTINGS; a.settingsRequested=false } }
+    LaunchedEffect(a.transfersRequested) { if(a.transfersRequested){page=if(current?.finishedAt==0L)Page.TRANSFER else Page.HISTORY;a.transfersRequested=false} }
+    BackHandler(enabled=page != Page.HOME, onBack=back)
+    LaunchedEffect(ui.sequence,ui.preparing,ui.files.isEmpty()) {
+        if(ui.sequence != selectionSeen && (ui.files.isNotEmpty() || ui.preparing)) {
+            selectionSeen=ui.sequence; page=Page.PICK; detail=""
+        }
+    }
+    LaunchedEffect(current?.id, current?.stage) {
+        current?.let { if(it.id != seen && it.finishedAt == 0L) { seen=it.id; detail=""; page=Page.TRANSFER } }
+    }
+    LaunchedEffect(a.resumed,page,prefs.shareName,ui.busy,ui.preparing,ui.files,ui.retryNfc,a.accessVersion,armed,personalBusy,prefs.personal) {
+        if(!a.resumed || !app.transferApproval.isResumed(a)) return@LaunchedEffect
+        val receive=page in setOf(Page.HOME,Page.RECEIVE,Page.DEVICES,Page.HISTORY)
+        app.personal.screen(mode, page==Page.HOME || page==Page.RECEIVE)
+        share.setVisible(true,receive || (mode!=null && armed==null))
+        if(mode==PersonalMode.CONTACT && armed==PersonalMode.CONTACT && !personalBusy && nearby) {
+            val paired=share.contacts().singleOrNull()
+            if(paired!=null) {
+                // A saved pair can choose opposite initial NFC roles without another prompt.
+                a.nfc.update(if(ShareKeys.publicKey<paired.key)3 else 1);kotlinx.coroutines.delay(7500)
+            }
+            while(true) { a.nfc.update(1);kotlinx.coroutines.delay(kotlin.random.Random.nextLong(800,1500));a.nfc.update(3);kotlinx.coroutines.delay(kotlin.random.Random.nextLong(550,1100)) }
+        }
+        a.nfc.update(when {
+            (!fileNearby || (mode!=null && !nearby)) || prefs.shareName.isBlank() || ui.busy -> 0
+            personalBusy -> 0
+            mode!=null && armed in listOf(PersonalMode.LOCATION,PersonalMode.PIN) -> 3
+            mode==PersonalMode.LOCATION -> 1
+            page==Page.NEARBY && share.readyToSend() && !ui.retryNfc -> 2
+            share.canTapReceive() -> 1
+            else -> 0
+        })
+    }
+    DisposableEffect(page, a.resumed,armed) {
+        val waitingForTap = a.resumed && (page in setOf(Page.NEARBY, Page.RECEIVE) || (mode!=null && armed!=null))
+        if (waitingForTap) a.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { if (waitingForTap) a.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+    MaterialTheme(colorScheme=ShareScheme) {
+        Surface(color=ShareBg,modifier=Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal=20.dp)) {
+                    ShareHeader(page.title, if(page in roots) null else back,
+                        if(page==Page.HOME) ({ page=Page.SETTINGS }) else null)
+                    when(page) {
+                        Page.HOME -> {
+                            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                                verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
+                                Radar(Modifier.fillMaxWidth(.65f).widthIn(max=232.dp))
+                                Spacer(Modifier.height(20.dp))
+                                Text("PhoneBridge Share",fontSize=30.sp,lineHeight=36.sp,fontWeight=FontWeight.Bold,
+                                    letterSpacing=(-.7).sp,textAlign=TextAlign.Center)
+                                Text("Send and receive files with\nnearby devices.",Modifier.padding(top=10.dp),
+                                    fontSize=16.sp,lineHeight=23.sp,color=ShareMuted,textAlign=TextAlign.Center)
+                            }
+                            if(active!=null)TextButton(onClick={detail="";page=Page.TRANSFER}){Text("View current transfer")}
+                            Spacer(Modifier.height(12.dp))
+                            ShareButton("Send files",R.drawable.share_send,enabled=active==null) { page=Page.PICK; if(ui.files.isEmpty())a.pick() }
+                            Spacer(Modifier.height(12.dp))
+                            ShareButton("Receive files",R.drawable.share_receive,false,enabled=active==null) {
+                                if(ui.files.isNotEmpty() || ui.preparing) share.clear()
+                                page=Page.RECEIVE
+                                requestPickerAccess()
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            PersonalHome { page=personalPage(it) }
+                            if(live.id.isNotEmpty())TextButton(onClick={page=Page.LOCATION}){Text("Live location · "+live.seconds/60+"m remaining")}
+                            Spacer(Modifier.height(12.dp))
+                        }
+                        Page.LOCATION,Page.CONTACT,Page.CLIPBOARD -> PersonalPage(a,requireNotNull(mode))
+                        Page.PICK -> PickFiles(a,ui) {
+                            page=Page.NEARBY
+                            requestPickerAccess()
+                        }
+                        Page.RECEIVE, Page.NEARBY -> {
+                            val sending=page==Page.NEARBY
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally) {
+                                Spacer(Modifier.height(18.dp))
+                                Radar(Modifier.width(184.dp))
+                                Text(if(sending) "Choose a receiver" else if(fileNearby) "Ready to receive" else "Allow nearby access",Modifier.padding(top=16.dp),
+                                    fontSize=23.sp,fontWeight=FontWeight.SemiBold)
+                                Text(if(sending)"Choose a nearby saved device or tap phones with NFC."
+                                    else if(fileNearby) "Choose this phone on a saved device, or tap phones with NFC." else "Allow nearby Wi-Fi to receive files from another device.",
+                                    Modifier.padding(horizontal=14.dp,vertical=10.dp),textAlign=TextAlign.Center,color=ShareMuted)
+                                if(!fileNearby)ShareButton("Allow nearby access",R.drawable.share_devices,click=::requestPickerAccess)
+                                else if(prefs.hasSharePeers && !share.fileAccess && (prefs.bluetoothDiscovery!=BluetoothDiscovery.OFF || prefs.phoneFileTransport!=PhoneFileTransport.DIRECT))
+                                    ShareButton("Allow Bluetooth phone transfers",R.drawable.share_devices,primary=false) { a.requestFileAccess(false) }
+                                if(sending) {
+                                    Spacer(Modifier.height(15.dp))
+                                    Panel {
+                                        if(link.authenticated)ItemLine(R.drawable.share_laptop, app.link.desktop?.shareName?.ifBlank { link.peer } ?: link.peer,
+                                            if ("pc/" + app.link.peerId in bluetooth) "Nearby · Bluetooth · Wi-Fi Direct connected" else "Paired desktop",
+                                            if(nearby) share::sendDesktop else null)
+                                        prefs.peers.filter { it.discoveryId in bluetooth && (!link.authenticated || app.link.peerId != it.id) }.forEach { pc ->
+                                            ItemLine(R.drawable.share_laptop,pc.name,"Nearby · Bluetooth",
+                                                if(nearby) ({share.sendToDesktop(pc)}) else null)
+                                        }
+                                        prefs.shareContacts.filter { it.key in online || bluetoothCandidates }.forEach { contact ->
+                                            ItemLine(R.drawable.share_phone,contact.name,if(contact.key in bluetooth)"Nearby · Bluetooth" else if(contact.key in online)"Nearby" else "Saved phone · tap to check",
+                                                if(nearby || share.bluetoothReachable(contact.key) || bluetoothCandidates) ({share.sendSaved(contact)}) else null)
+                                        }
+                                    }
+                                    if(!link.authenticated && online.isEmpty() && !bluetoothCandidates)Text("Looking for saved devices…",Modifier.padding(18.dp),color=ShareMuted)
+                                    if(ui.retryNfc)TextButton(onClick=share::retryNfc){Text("Try NFC again")}
+                                }
+                                if(ui.status.isNotBlank() && !ui.busy && ui.status!="Ready to share")Text(ui.status,Modifier.padding(10.dp),color=ShareMuted)
+                                if(ui.connectingDesktop)TextButton(onClick=share::cancelDesktopWait){Text("Cancel")}
+                                Spacer(Modifier.height(16.dp))
+                            }
+                        }
+                        Page.TRANSFER -> {
+                            val record=if(detail.isEmpty()) current else history.firstOrNull { it.id==detail }
+                            if(record!=null)TransferView(a,record,share::cancel,
+                                retry={detail="";if(share.retrySelection(record.files)){page=Page.NEARBY;requestPickerAccess()}else{page=Page.PICK;a.pick()}},
+                                more={share.clear();detail="";page=Page.PICK;a.pick()},done={detail="";page=Page.HOME})
+                            else Text("No transfer in progress.",color=ShareMuted)
+                        }
+                        Page.HISTORY -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                            if(active!=null)Panel { ItemLine(R.drawable.share_transfers,"Current transfer",active.peer,{detail="";page=Page.TRANSFER}) }
+                            if(history.isEmpty() && active==null)Text("Completed transfers will appear here.",Modifier.padding(vertical=18.dp),color=ShareMuted)
+                            if(history.isNotEmpty())Panel {
+                                history.forEach { row ->
+                                    ItemLine(if(row.sending) R.drawable.share_send else R.drawable.share_receive,
+                                        row.files.firstOrNull()?.name ?: row.peer,
+                                        (if(row.sending)"To " else "From ")+row.peer+" · "+Formatter.formatShortFileSize(a,row.bytes),
+                                        {detail=row.id;page=Page.TRANSFER})
+                                }
+                            }
+                        }
+                        Page.DEVICES -> ShareDevices(a,prefs,link,online)
+                        Page.SETTINGS -> SharePreferences(a,prefs)
+                    }
+                }
+                if(page in roots) {
+                    HorizontalDivider(color=ShareEdge,thickness=.5.dp)
+                    NavigationBar(containerColor=ShareBg,windowInsets=WindowInsets(0,0,0,0)) {
+                        roots.forEach { target -> NavigationBarItem(selected=target==page,onClick={page=target},
+                            icon={ShareIcon(topIcon(target),size=22)},label={Text(if(target==Page.HOME)"Home" else target.title)},
+                            colors=NavigationBarItemDefaults.colors(indicatorColor=Color(0xff393145),selectedIconColor=ShareLavender,
+                                selectedTextColor=ShareLavender,unselectedIconColor=ShareMuted,unselectedTextColor=ShareMuted)) }
+                    }
+                }
+            }
+        }
+        if(personalApproval.isNotEmpty()) AlertDialog(onDismissRequest={app.personal.respond(false)},text={Text(personalApproval)},confirmButton={TextButton(onClick={app.personal.respond(true)}){Text("Accept")}},dismissButton={TextButton(onClick={app.personal.respond(false)}){Text("Decline")}})
+        if(loaded)SharingPrompts(app,prefs)
+        a.invitation?.let { invite -> AlertDialog(onDismissRequest={a.invitation=null},title={Text("Pair with "+invite.peer.name+"?")},
+            text={Text("Allow this desktop to send and receive files over Wi-Fi Direct.")},
+            confirmButton={TextButton(onClick={if(nearby){app.pair(invite);a.invitation=null;page=Page.DEVICES}else a.requestNearby()}){Text(if(nearby)"Pair" else "Allow nearby Wi-Fi")}},
+            dismissButton={TextButton(onClick={a.invitation=null}){Text("Cancel")}}) }
+        if(notice.isNotEmpty())AlertDialog(onDismissRequest={app.notice.value=""},text={Text(notice)},confirmButton={TextButton(onClick={app.notice.value=""}){Text("OK")}})
+    }
+}
+@Composable private fun ColumnScope.PickFiles(a:ShareExperienceActivity,ui:ShareView,next:()->Unit) {
+    val categories=listOf("All","Photos","Videos","Files")
+    var category by rememberSaveable { mutableStateOf("All") }
+    val icons=listOf(R.drawable.share_folder,R.drawable.share_image,R.drawable.share_video,R.drawable.share_document)
+    var selected by remember(ui.sequence,ui.files) { mutableStateOf(ui.files.indices.toSet()) }
+    val mime=when(category){"Photos"->"image/*";"Videos"->"video/*";else->"*/*"}
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        categories.forEachIndexed { index,c ->
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if(c==category)ShareLavender else SharePanel)
+                .clickable { category=c }.padding(vertical=9.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                val color=if(c==category)Color(0xff251a36) else ShareMuted
+                ShareIcon(icons[index],size=18,color=color); Text(c,fontSize=12.sp,color=color)
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(top=14.dp), verticalAlignment=Alignment.CenterVertically) {
+        Text("Selection",Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+        TextButton(onClick={a.pick(mime)}){Text(if(ui.files.isEmpty())"Choose files" else "Change files")}
+    }
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+        if(ui.preparing) { LinearProgressIndicator(Modifier.fillMaxWidth());Text("Preparing files…",Modifier.padding(vertical=10.dp),color=ShareMuted) }
+        val visible=ui.files.withIndex().filter { (_,f)->when(category) {
+            "Photos"->f.mime.startsWith("image/");"Videos"->f.mime.startsWith("video/");"Files"->!f.mime.startsWith("image/")&&!f.mime.startsWith("video/");else->true } }
+        if(visible.isEmpty() && !ui.preparing) Text(if(ui.files.isEmpty())"Choose files from your phone." else "No files in this category.",
+            Modifier.padding(vertical=12.dp),color=ShareMuted)
+        visible.forEach { (index,file) ->
+            val toggle={selected=if(index in selected)selected-index else selected+index}
+            ItemLine(mimeIcon(file.mime),file.name,Formatter.formatShortFileSize(a,file.size),toggle) {
+                Checkbox(checked=index in selected,onCheckedChange=null)
+            }
+        }
+        if(ui.status.startsWith("Could not"))Text(ui.status,color=ShareMuted)
+    }
+    val size=Formatter.formatShortFileSize(a,ui.files.filterIndexed { i,_->i in selected }.sumOf { it.size })
+    ShareButton("Send ("+selected.size+")  ·  "+size,R.drawable.share_send,enabled=selected.isNotEmpty() && !ui.preparing) {
+        a.app.sharing.keepSelected(selected); next()
+    }
+    Spacer(Modifier.height(16.dp))
+}

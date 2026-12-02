@@ -1,0 +1,6 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="keypad" android:shortcutShortLabel="@string/keypad" android:icon="@drawable/phone_icon"><intent android:action="dev.localworkbench.phone.keypad" android:targetPackage="dev.localworkbench.phone" android:targetClass="dev.localworkbench.phone.MainActivity"/></shortcut>
+    <shortcut android:shortcutId="contacts" android:shortcutShortLabel="@string/contacts" android:icon="@drawable/phone_icon"><intent android:action="dev.localworkbench.phone.contacts" android:targetPackage="dev.localworkbench.phone" android:targetClass="dev.localworkbench.phone.MainActivity"/></shortcut>
+    <shortcut android:shortcutId="recents" android:shortcutShortLabel="@string/recents" android:icon="@drawable/phone_icon"><intent android:action="dev.localworkbench.phone.recents" android:targetPackage="dev.localworkbench.phone" android:targetClass="dev.localworkbench.phone.MainActivity"/></shortcut>
+    <shortcut android:shortcutId="favorites" android:shortcutShortLabel="@string/favorites" android:icon="@drawable/phone_icon"><intent android:action="dev.localworkbench.phone.favorites" android:targetPackage="dev.localworkbench.phone" android:targetClass="dev.localworkbench.phone.MainActivity"/></shortcut>
+</shortcuts>

@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "ml4w-stopwatch"
+STATE_FILE = STATE_DIR / "state.json"
+BOOT_ID_FILE = Path("/proc/sys/kernel/random/boot_id")
+
+# Quickshell checks us every second.
+#
+# If more than this many seconds pass between checks while "running",
+# assume the desktop stopped being available (sleep, shutdown, etc.)
+# and PAUSE instead of counting the missing time.
+MAX_HEARTBEAT_GAP = 3.5
+
+
+def current_boot_id():
+    try:
+        return BOOT_ID_FILE.read_text().strip()
+    except Exception:
+        return "unknown"
+
+
+def default_state():
+    return {
+        "elapsed": 0.0,
+        "running": False,
+        "last_tick": None,
+        "boot_id": current_boot_id(),
+    }
+
+
+def load_state():
+    try:
+        with STATE_FILE.open("r") as f:
+            raw = json.load(f)
+
+        return {
+            "elapsed": max(0.0, float(raw.get("elapsed", 0.0))),
+            "running": bool(raw.get("running", False)),
+            "last_tick": raw.get("last_tick"),
+            "boot_id": str(raw.get("boot_id", "")),
+        }
+
+    except Exception:
+        return default_state()
+
+
+def save_state(state):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+
+    temp = STATE_FILE.with_suffix(".tmp")
+
+    with temp.open("w") as f:
+        json.dump(state, f)
+
+    os.replace(temp, STATE_FILE)
+
+
+def hyprland_exists():
+    """
+    Only allow counting from inside the actual Hyprland desktop session.
+    """
+
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return False
+
+    try:
+        result = subprocess.run(
+            ["hyprctl", "monitors"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=1,
+        )
+
+        return result.returncode == 0
+
+    except Exception:
+        return False
+
+
+def session_is_active():
+    """
+    Check that this graphical login session is active.
+    """
+
+    session_id = os.environ.get("XDG_SESSION_ID")
+
+    # Hyprland itself is still the primary check.
+    # If XDG_SESSION_ID isn't exported, don't break the widget.
+    if not session_id:
+        return True
+
+    try:
+        result = subprocess.run(
+            [
+                "loginctl",
+                "show-session",
+                session_id,
+                "--property=Active",
+                "--value",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=1,
+        )
+
+        if result.returncode != 0:
+            return False
+
+        return result.stdout.strip().lower() == "yes"
+
+    except Exception:
+        return False
+
+
+def session_is_locked():
+    """
+    Hyprland exposes the current lock state through:
+
+        hyprctl locked
+    """
+
+    try:
+        result = subprocess.run(
+            ["hyprctl", "locked"],
+            capture_output=True,
+            text=True,
+            timeout=1,
+        )
+
+        if result.returncode != 0:
+            # Fail closed.
+            return True
+
+        value = result.stdout.strip().lower()
+
+        return value in {
+            "true",
+            "yes",
+            "1",
+            "locked",
+        }
+
+    except Exception:
+        # If we cannot determine lock state, don't count.
+        return True
+
+
+def desktop_can_count():
+    """
+    Timer may advance ONLY when:
+
+    - Hyprland exists
+    - this login session is active
+    - the session is not locked
+    """
+
+    return (
+        hyprland_exists()
+        and session_is_active()
+        and not session_is_locked()
+    )
+
+
+def pause(state):
+    state["running"] = False
+    state["last_tick"] = None
+
+
+def reconcile(state):
+    """
+    Advance the timer only for continuous, unlocked desktop time.
+
+    Anything suspicious pauses it:
+      - reboot
+      - suspend
+      - lockscreen
+      - logout
+      - Hyprland disappearing
+      - heartbeat disappearing
+    """
+
+    now = time.time()
+    boot_id = current_boot_id()
+
+    # -----------------------------
+    # REBOOT DETECTION
+    # -----------------------------
+    #
+    # A timer that was running before shutdown must NEVER
+    # automatically resume on the next boot.
+    #
+    if state["boot_id"] != boot_id:
+        pause(state)
+        state["boot_id"] = boot_id
+        save_state(state)
+        return
+
+
+    if not state["running"]:
+        return
+
+
+    # -----------------------------
+    # DESKTOP / LOCK CHECK
+    # -----------------------------
+    if not desktop_can_count():
+        pause(state)
+        save_state(state)
+        return
+
+
+    last_tick = state["last_tick"]
+
+    if last_tick is None:
+        state["last_tick"] = now
+        save_state(state)
+        return
+
+
+    try:
+        last_tick = float(last_tick)
+    except Exception:
+        pause(state)
+        save_state(state)
+        return
+
+
+    delta = now - last_tick
+
+
+    # -----------------------------
+    # SLEEP / LOST HEARTBEAT CHECK
+    # -----------------------------
+    #
+    # Quickshell normally contacts this script every second.
+    #
+    # If 20 minutes pass because the computer slept, we DO NOT
+    # add those 20 minutes. Instead we stop at the final heartbeat.
+    #
+    if delta < 0 or delta > MAX_HEARTBEAT_GAP:
+        pause(state)
+        save_state(state)
+        return
+
+
+    # Valid desktop time.
+    state["elapsed"] += delta
+    state["last_tick"] = now
+
+    save_state(state)
+
+
+def output(state):
+    print(json.dumps({
+        "running": state["running"],
+        "elapsed": int(state["elapsed"]),
+    }))
+
+
+state = load_state()
+
+command = (
+    sys.argv[1]
+    if len(sys.argv) > 1
+    else "status"
+)
+
+
+# Always reconcile before responding.
+reconcile(state)
+
+
+if command == "status":
+    output(state)
+
+
+elif command == "toggle":
+
+    if state["running"]:
+        # User clicked pause.
+        pause(state)
+        save_state(state)
+
+    else:
+        # User clicked start.
+        #
+        # Starting is allowed ONLY from the real,
+        # active, unlocked Hyprland desktop.
+        if desktop_can_count():
+            state["running"] = True
+            state["last_tick"] = time.time()
+            state["boot_id"] = current_boot_id()
+
+            save_state(state)
+
+    output(state)
+
+
+elif command == "pause":
+
+    # Useful if you later want an explicit lock/suspend hook.
+    pause(state)
+    save_state(state)
+    output(state)
+
+
+else:
+    print(json.dumps({
+        "error": "unknown command"
+    }))
+
+    sys.exit(1)

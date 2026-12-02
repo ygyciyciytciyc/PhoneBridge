@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+
+import calendar
+import gi
+import json
+import sys
+import time
+
+gi.require_version("EDataServer", "1.2")
+gi.require_version("ECal", "2.0")
+gi.require_version("ICalGLib", "4.0")
+
+from gi.repository import EDataServer, ECal
+
+
+NOW = int(time.time())
+
+# Search 10 years ahead
+SEARCH_UNTIL = NOW + (10 * 365 * 24 * 60 * 60)
+
+best_start = None
+
+
+def to_epoch(t):
+    """
+    Convert an ICalTime to Unix epoch seconds.
+
+    All-day events count down to 00:00:00 local time
+    at the beginning of that date.
+    """
+
+    year = t.get_year()
+    month = t.get_month()
+    day = t.get_day()
+
+    # All-day calendar event
+    if t.is_date():
+        return int(time.mktime((
+            year,
+            month,
+            day,
+            0,
+            0,
+            0,
+            -1,
+            -1,
+            -1
+        )))
+
+    hour = t.get_hour()
+    minute = t.get_minute()
+    second = t.get_second()
+
+    # Zoned date/time
+    zone = t.get_timezone()
+
+    if zone is not None:
+        return int(t.as_timet_with_zone(zone))
+
+    # UTC date/time
+    if t.is_utc():
+        return int(calendar.timegm((
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second
+        )))
+
+    # Floating/local date/time
+    return int(time.mktime((
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        -1,
+        -1,
+        -1
+    )))
+
+
+def instance_callback(
+    component,
+    instance_start,
+    instance_end,
+    user_data,
+    cancellable
+):
+    global best_start
+
+    try:
+        start = to_epoch(instance_start)
+
+        if start < NOW:
+            return True
+
+        if best_start is None or start < best_start:
+            best_start = start
+
+    except Exception as error:
+        print(
+            f"instance error: {error}",
+            file=sys.stderr
+        )
+
+    return True
+
+
+try:
+    registry = EDataServer.SourceRegistry.new_sync(None)
+
+    sources = registry.list_enabled(
+        EDataServer.SOURCE_EXTENSION_CALENDAR
+    )
+
+    # ONLY use your Personal calendar
+    sources = [
+        source
+        for source in sources
+        if source.get_display_name() == "Personal"
+    ]
+
+    if not sources:
+        print("Personal calendar not found", file=sys.stderr)
+        print("{}")
+        raise SystemExit(1)
+
+    for source in sources:
+        try:
+            client = ECal.Client.connect_sync(
+                source,
+                ECal.ClientSourceType.EVENTS,
+                10,
+                None
+            )
+
+            client.generate_instances_sync(
+                NOW,
+                SEARCH_UNTIL,
+                None,
+                instance_callback,
+                None
+            )
+
+        except Exception as error:
+            print(
+                f"Personal: {error}",
+                file=sys.stderr
+            )
+
+except Exception as error:
+    print(f"EDS error: {error}", file=sys.stderr)
+    print("{}")
+    raise SystemExit(1)
+
+
+if best_start is None:
+    print("{}")
+else:
+    print(json.dumps({
+        "start": best_start
+    }))

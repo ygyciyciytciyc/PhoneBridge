@@ -1,0 +1,161 @@
+package dev.localworkbench.phone
+
+import android.Manifest.permission.*
+import android.app.role.RoleManager
+import android.content.*
+import android.content.pm.PackageManager
+import android.media.*
+import android.net.Uri
+import android.os.Bundle
+import android.provider.*
+import android.telecom.*
+import android.telephony.TelephonyManager
+import android.view.KeyEvent
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.*
+import kotlinx.coroutines.*
+
+class MainActivity:ComponentActivity(){
+    val app get()=application as PhoneApp
+    var page by mutableStateOf("Keypad")
+    private var dialText by mutableStateOf("")
+    private var redial = false
+    private var dialRevision = 0
+    private var lastResumeDialAt = -1L
+    var dial: String
+        get() = dialText
+        set(value) { dialRevision++; redial = false; dialText = value }
+    fun appendDigits(value: String) { if (value.isNotEmpty()) dial = ((if (redial) "" else dial) + value).take(128) }
+    fun deleteDigit() { dial = if (redial) "" else dial.dropLast(1) }
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (page == "Keypad" && !event.isCtrlPressed && !event.isAltPressed && currentFocus !is android.widget.EditText) {
+            val digit = event.unicodeChar.toChar()
+            if (digit in "0123456789+*#") { appendDigits(digit.toString()); return true }
+            if (keyCode == KeyEvent.KEYCODE_DEL) { deleteDigit(); return true }
+        }
+        return super.onKeyDown(keyCode,event)
+    }
+    private fun showLastOutgoing() {
+        val revision = ++dialRevision
+        dialText = app.book.prefs.getString("lastDial", "").orEmpty()
+        redial = true
+        app.main.launch {
+            val last = withContext(Dispatchers.IO) { app.book.lastOutgoing() }
+            if (!isDestroyed && revision == dialRevision && redial) dialText = last
+        }
+    }
+    var rev by mutableIntStateOf(0)
+    var notice by mutableStateOf("")
+    var pending by mutableStateOf<Pair<String,Boolean>?>(null)
+    var preparedLine:Line?=null
+    var carrierResponse by mutableStateOf("")
+    var historyNumber by mutableStateOf("")
+    private var onPermission:(()->Unit)?=null
+    private var onFile:((Uri)->Unit)?=null
+    private var ringKey=""
+    private val request=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){
+        rev++;val callback=onPermission;onPermission=null;if(it.values.all{v->v})callback?.invoke() else notice="Permission is off. You can enable it in Settings."
+    }
+    private val roleRequest=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){rev++}
+    private val file=registerForActivityResult(ActivityResultContracts.OpenDocument()){u->val callback=onFile;onFile=null;if(u!=null){
+        runCatching {contentResolver.takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION)};callback?.invoke(u)
+    }}
+    private val save=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){u->if(u!=null)job{"Saved ${app.book.exportHistory(u)} call entries"}}
+    private val tonePicker=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
+        if(r.resultCode==RESULT_OK){val u=r.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI,Uri::class.java)
+            app.book.prefs.edit().putString(ringKey,u?.toString()).apply();rev++}
+    }
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);enableEdgeToEdge()
+        if(savedInstanceState==null) route(intent) else {page=savedInstanceState.getString("page",page).takeIf{it in settingsSections || it in listOf("Keypad","Contacts","Favorites","Recents","Settings")} ?: "Keypad";dial=savedInstanceState.getString("dial",dial);redial=savedInstanceState.getBoolean("redial");if(redial)showLastOutgoing()}
+        setContent { PhoneTheme { Home(this) } }
+    }
+    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);route(intent)}
+    override fun onResume(){
+        super.onResume(); rev++
+        val stamp=app.book.prefs.getLong("lastDialAt",0)
+        if(page=="Keypad" && intent?.data?.scheme!="tel" &&
+            (redial || (lastResumeDialAt>=0 && stamp>lastResumeDialAt))) showLastOutgoing()
+        lastResumeDialAt=stamp
+    }
+    override fun onSaveInstanceState(b:Bundle){super.onSaveInstanceState(b);b.putString("page",page);b.putString("dial",dial);b.putBoolean("redial",redial)}
+    private fun route(i:Intent){
+        when{ i.action == Intent.ACTION_MAIN && app.calls.current() != null -> app.calls.service?.onBringToForeground(false)
+            i.data?.scheme=="tel"->{dial=dialString(i.data?.schemeSpecificPart.orEmpty());page="Keypad"}
+            i.action?.startsWith("dev.localworkbench.phone.")==true->{page=when(i.action?.substringAfterLast('.')){"recents"->"Recents";"contacts"->"Contacts";"favorites"->"Favorites";"voicemail"->"Voicemail";else->"Keypad"};if(page=="Keypad")showLastOutgoing()}
+            else -> {page="Keypad";showLastOutgoing()}
+        }
+    }
+    fun role(which:String=RoleManager.ROLE_DIALER){
+        val m=getSystemService(RoleManager::class.java)
+        if(m.isRoleAvailable(which) && !m.isRoleHeld(which))roleRequest.launch(m.createRequestRoleIntent(which)) else notice=if(m.isRoleHeld(which))"Already enabled" else "Role unavailable on this device"
+    }
+    fun allow(vararg perms:String,after:()->Unit={}){
+        val missing=perms.filterNot(::granted)
+        if(missing.isEmpty())after() else {onPermission=after;request.launch(missing.toTypedArray())}
+    }
+    fun open(i:Intent){runCatching{startActivity(i)}.onFailure{notice="No installed app handles this action"}}
+    fun system(vararg intents:Intent){
+        for(i in intents){if(runCatching{startActivity(i)}.isSuccess)return}
+        notice="This firmware does not expose that setting"
+    }
+    fun job(block:()->String){app.main.launch {notice=runCatching { withContext(Dispatchers.IO){block()} }.getOrElse{"Could not complete the action: "+(it.localizedMessage?:"access unavailable").take(110)};rev++}}
+    fun choose(types:Array<String>,callback:(Uri)->Unit){onFile=callback;file.launch(types)}
+    fun saveHistory()=save.launch("phone-call-history.json")
+    fun ringtone(key:String){ringKey=key;tonePicker.launch(Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE,RingtoneManager.TYPE_RINGTONE).putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT,false)
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,app.book.prefs.getString(key,null)?.let(Uri::parse)?:Settings.System.DEFAULT_RINGTONE_URI))}
+    fun copy(s:String){getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Phone number",s));notice="Copied"}
+    fun paste(){val s=getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty();appendDigits(dialString(s))}
+    fun sms(n:String)=open(Intent(Intent.ACTION_SENDTO,Uri.fromParts("smsto",n,null)))
+    fun externalVideo(contact:Long){
+        app.main.launch {
+            val actions=withContext(Dispatchers.IO){
+                runCatching {contentResolver.query(ContactsContract.Data.CONTENT_URI,arrayOf(ContactsContract.Data._ID, ContactsContract.Data.MIMETYPE),
+                    ContactsContract.Data.CONTACT_ID+" = ? AND "+ContactsContract.Data.MIMETYPE+" LIKE ?",arrayOf(contact.toString(),"%video%"),null)?.use{c->
+                    buildList{while(c.moveToNext()){
+                        val mime=c.getString(1)
+                        if(mime.contains("call",true) || mime.contains("chat",true)){
+                            val intent=Intent(Intent.ACTION_VIEW).setDataAndType(ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI,c.getLong(0)),mime)
+                            if(intent.resolveActivity(packageManager)!=null)add(intent)
+                        }
+                    }}
+                }.orEmpty()}.getOrDefault(emptyList())
+            }
+            if(actions.isEmpty())notice="No installed video calling app has registered an action for this contact"
+            else open(Intent.createChooser(actions.first(),"Video call").apply{putExtra(Intent.EXTRA_INITIAL_INTENTS,actions.drop(1).toTypedArray())})
+        }
+    }
+    fun addContact(n:String)=open(Intent(Intent.ACTION_INSERT,ContactsContract.Contacts.CONTENT_URI).putExtra(ContactsContract.Intents.Insert.PHONE,n))
+    fun call(n:String,video:Boolean=false){
+        val clean=dialString(n);if(clean.isEmpty()){showLastOutgoing();return}
+        if(app.emergency(clean)){runCatching{app.place(clean,false,null)}.onFailure{open(Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",clean,null)).setPackage(getSystemService(TelecomManager::class.java).systemDialerPackage))};return}
+        if(!app.role()){notice="Choose PhoneBridge Phone as the default phone app to place calls";role();return}
+        allow(CALL_PHONE,READ_PHONE_STATE){
+            val list=lines();val prepared=preparedLine;preparedLine=null
+            if(prepared!=null && list.any{it.key==prepared.key}){place(clean,video,prepared);return@allow}
+            val pref=app.book.prefs.getString("sim","System default")
+            val chosen=list.find{it.key==pref}
+            if(list.size>1 && (pref=="Always ask" || (pref!="System default" && chosen==null)))pending=clean to video
+            else place(clean,video,chosen)
+        }
+    }
+    fun place(n:String,video:Boolean,line:Line?){
+        pending=null
+        runCatching{check(app.place(n,video,line))}.onFailure{notice="Call could not start: "+(it.localizedMessage?:"Telecom unavailable").take(90)}
+    }
+    fun voicemail(line:Line?=null){
+        val ls=lines();val tm=getSystemService(TelecomManager::class.java)
+        val h=line?.handle?:(try { tm.getDefaultOutgoingPhoneAccount("tel") } catch (_:SecurityException) { null })?:ls.singleOrNull()?.handle
+        val n=app.book.prefs.getString("vm/"+h?.id,null)?:try {tm.getVoiceMailNumber(h)} catch (_:SecurityException) {null}
+        if(n.isNullOrBlank()){page="Voicemail";notice="Choose a voicemail number or open carrier voicemail settings"}else if(line!=null)place(n,false,line)else call(n)
+    }
+    fun keyTone(ch:Char){
+        if(!app.book.prefs.getBoolean("keyTone",false) || getSystemService(AudioManager::class.java).ringerMode!=AudioManager.RINGER_MODE_NORMAL)return
+        val t=if(ch=='*')ToneGenerator.TONE_DTMF_S else if(ch=='#')ToneGenerator.TONE_DTMF_P else ch.digitToInt()
+        runCatching{val g=ToneGenerator(AudioManager.STREAM_DTMF,30);g.startTone(t,80);android.os.Handler(mainLooper).postDelayed({g.release()},140)}
+    }
+}

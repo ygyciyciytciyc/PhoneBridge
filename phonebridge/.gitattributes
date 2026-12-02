@@ -1,0 +1,2 @@
+# Unified diff context lines may consist of a single space.
+backend/widget.patch whitespace=-blank-at-eol

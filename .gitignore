@@ -1,16 +1,59 @@
-# Compiled class file
-*.class
+# Installers, local release archives and Git history exports
+/releases/
+/dist/
+*.apk
+*.apks
+*.aab
+*.aar
+*.idsig
+PhoneBridge-*.tar.gz
+*.bundle
 
-# Log file
+# Local builds and test runs (keep both Gradle wrappers in Git)
+build/
+/out/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cachyos-companiond
+companionctl
+*.o
+.cxx/
+.externalNativeBuild/
+.gradle/
+.kotlin/
+.venv/
+__pycache__/
+*.py[cod]
+verification/
 *.log
 
-# BlueJ files
+# Workstation settings and signing material
+local.properties
+key.properties
+keystore.properties
+signing.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+.android/
+.aws/
+.agents/
+.codex/
+.idea/
+*.iml
+.DS_Store
+
+# Java build products and crash reports
+*.class
 *.ctxt
-
-# Mobile Tools for Java (J2ME)
 .mtj.tmp/
-
-# Package Files #
 *.jar
 *.war
 *.nar
@@ -18,10 +61,7 @@
 *.zip
 *.tar.gz
 *.rar
-
-# virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
 hs_err_pid*
 replay_pid*
-
-# Kotlin Gradle plugin data, see https://kotlinlang.org/docs/whatsnew20.html#new-directory-for-kotlin-data-in-gradle-projects
-.kotlin/
+!/phonebridge/gradle/wrapper/gradle-wrapper.jar
+!/phonebridge-phone/gradle/wrapper/gradle-wrapper.jar

@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+
+import json
+import time
+
+# October 5, 2028 at 00:00:00 local time
+start = int(time.mktime((
+    2028, 10, 5,
+    0, 0, 0,
+    -1, -1, -1
+)))
+
+print(json.dumps({
+    "start": start
+}))

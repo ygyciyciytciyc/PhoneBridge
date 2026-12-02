@@ -1,0 +1,246 @@
+--- a/CallHub.qml
++++ b/CallHub.qml
+@@ -4,18 +4,20 @@
+ 
+ Scope {
+     id: hub
+-    PhoneBook { id: directory }
++    LivePhoneBridge { id: liveBridge }
++    PhoneBook { id: directory; live: liveBridge }
+     VoicemailStore { id: greetings; book: directory }
+     CallSession { id: call; book: directory; voicemailStore: greetings }
+-    RingtoneAudio { id: ring; session: call; book: directory }
++    BridgeCallCard { live: liveBridge; library: greetings }
++    RingtoneAudio { id: ring; live: liveBridge; session: call; book: directory }
+     function play(key, party): bool {
+         if (!call.play(key,party)) return false
+         if (PanelState.current) PanelState.dismiss(PanelState.current)
+         return true
+     }
+     PhoneCompanion {
+-        id: companion; book: directory; session: call; sound: ring
+-        onDialRequested: (mode,party) => { if (call.dial(mode,party)) companion.close() }
++        id: companion; live: liveBridge; book: directory; session: call; sound: ring
++        onDialRequested: (mode,party) => { if (liveBridge.action("call.dial",{number:directory.key(party.number),video:mode==="video"})) companion.close() }
+         onRingRequested: party => { if (!call.hasCard) hub.play("incoming-voice",party) }
+     }
+     CallPicker { session: call; onChosen: key => hub.play(key) }
+--- a/PhoneBook.qml
++++ b/PhoneBook.qml
+@@ -12,8 +12,20 @@
+         { name: "Nina Park", number: "+49 170 555 0188", favorite: true, tone: 4 },
+         { name: "Leo Novak", number: "+49 170 555 0189", favorite: false, tone: 5 }
+     ]
+-    property var contacts: []
+-    property var history: []
++    required property LivePhoneBridge live
++    property var localContacts: []
++    property var localHistory: []
++    property var favoriteOverrides: ({})
++    readonly property var remoteContacts: live.contacts.reduce((all,row)=>all.concat((row.numbers||[]).map((n,index)=>({
++        name:row.name||n.raw, number:n.normalized||n.raw, original:n.raw, label:n.label,
++        photo:row.photo||"", favorite:favoriteOverrides[key(n.normalized||n.raw)] ?? !!row.favorite, tone:index%6}))),[])
++    readonly property var contacts: live.connected ? remoteContacts.concat(localContacts.filter(p=>
++        !remoteContacts.some(r=>key(r.number)===key(p.number)) && !samples.some(s=>s.name===p.name && s.number===p.number))) : localContacts
++    readonly property var history: live.connected ? live.history.map(r=>({
++        id:r.id,name:r.name||"",number:r.number||"",at:r.at,duration:r.duration||0,
++        direction:r.direction||(r.type==="outgoing"?"outgoing":"incoming"),mode:r.mode||"voice",
++        status:({missed:"Missed",rejected:"Declined",blocked:"Blocked"})[r.type]||r.state||"Completed",mailbox:r.type==="voicemail"
++    })).sort((a,b)=>b.at-a.at) : localHistory
+     property var reminders: []
+     property bool ready: false
+     Settings {
+@@ -27,13 +39,16 @@
+         } catch (error) { return fallback }
+     }
+     function write(key, rows) {
+-        book[key] = rows
++        if (key === "contacts") localContacts=rows
++        else if (key === "history") localHistory=rows
++        else book[key] = rows
+         store.setValue(key, JSON.stringify(rows))
+         store.sync()
+     }
+     Component.onCompleted: {
+-        contacts = loadList("contacts", samples)
+-        history = loadList("history", [])
++        localContacts = loadList("contacts", samples)
++        try { favoriteOverrides=JSON.parse(store.value("bridgeFavorites","{}")) } catch(e) {}
++        localHistory = loadList("history", [])
+         reminders = loadList("reminders", [])
+         ready = true
+     }
+@@ -50,11 +65,16 @@
+     function saveContact(name, number) {
+         const label = name.trim()
+         if (!label || !dialable(number) || person(number)) return false
+-        write("contacts", contacts.concat([{name: label, number: number.trim(), favorite: false, tone: contacts.length % 6}]))
++        write("contacts", localContacts.concat([{name: label, number: number.trim(), favorite: false, tone: contacts.length % 6}]))
+         return true
+     }
+     function favorite(number) {
+-        write("contacts", contacts.map(p => key(p.number) === key(number) ? Object.assign({}, p, {favorite: !p.favorite}) : p))
++        const remote=remoteContacts.find(p=>key(p.number)===key(number))
++        if (live.connected && remote) {
++            favoriteOverrides=Object.assign({},favoriteOverrides,{[key(number)]:!remote.favorite})
++            store.setValue("bridgeFavorites",JSON.stringify(favoriteOverrides));store.sync();return
++        }
++        write("contacts", localContacts.map(p => key(p.number) === key(number) ? Object.assign({}, p, {favorite: !p.favorite}) : p))
+     }
+     function matches(p, query) {
+         const term = query.trim().toLowerCase()
+@@ -65,17 +85,17 @@
+     function start(party, direction, mode) {
+         const id = makeId()
+         write("history", [{id, name: party.name, number: party.number, direction, mode,
+-            status: direction === "incoming" ? "Ringing" : "Calling", at: Date.now(), duration: 0, mailbox: false}].concat(history))
++            status: direction === "incoming" ? "Ringing" : "Calling", at: Date.now(), duration: 0, mailbox: false}].concat(localHistory))
+         return id
+     }
+     function update(id, values) {
+-        if (id && history.some(r => r.id === id))
+-            write("history", history.map(r => r.id === id ? Object.assign({}, r, values) : r))
++        if (id && localHistory.some(r => r.id === id))
++            write("history", localHistory.map(r => r.id === id ? Object.assign({}, r, values) : r))
+     }
+     function reconcile(liveId, pendingId) {
+         const stale = r => ["Calling","Ringing","In call"].includes(r.status) && r.id !== liveId && r.id !== pendingId
+-        if (history.some(stale))
+-            write("history", history.map(r => stale(r) ? Object.assign({}, r, {status: r.status === "Ringing" ? "Missed" : "Interrupted"}) : r))
++        if (localHistory.some(stale))
++            write("history", localHistory.map(r => stale(r) ? Object.assign({}, r, {status: r.status === "Ringing" ? "Missed" : "Interrupted"}) : r))
+     }
+     function schedule(party, at) {
+         write("reminders", reminders.filter(r => key(r.number) !== key(party.number)).concat(
+--- a/PhoneCompanion.qml
++++ b/PhoneCompanion.qml
+@@ -10,6 +10,8 @@
+     required property CallSession session
+     required property PhoneBook book
+     required property RingtoneAudio sound
++    required property LivePhoneBridge live
++    Connections { target: phone.live; function onConnectedChanged() {if(phone.live.connected){phone.selectedNumber="";phone.selectedName=""}} }
+     property string editingContact: ""
+     property string contactReturn: "ringtone"
+     property string fileReturn: "ringtone"
+@@ -27,7 +29,7 @@
+     onPageChanged: leaveAudition()
+     Connections { target:phone; function onIsOpenChanged() { if(!phone.isOpen) { phone.leaveAudition(); if (phone.editingGreeting) phone.page = "voicemail-settings" } } }
+     property string page: "keypad"
+-    property string selectedNumber: "+49 170 555 0184"
++    property string selectedNumber: ""
+     property string selectedName: ""
+     property string shownReminder: ""
+     property var due: null
+@@ -70,10 +72,12 @@
+                 CallIcon { anchors.centerIn: parent; width: 18; height: width; symbol: "device"; ink: "#d8bcff" }
+             }
+             PhoneText { Layout.fillWidth: true; text: "Phone companion"; font.pixelSize: 20; font.weight: Font.DemiBold }
++            CallButton { implicitHeight: 28; text: phone.live.connected?"Connected":"Pair phone"; symbol:"device"; onClicked:{phone.page="bridge";if(!phone.live.connected)phone.live.pair()} }
+             CallButton { implicitHeight: 28; symbol: "layout"; text: "Call previews"; iconSize: 13; iconInk: Theme.primary; objectName: "open-previews"; onClicked: PanelState.show("call-picker") }
+             CallButton { implicitWidth: 27; implicitHeight: 27; symbol: "close"; iconSize: 15; fill: "transparent"; objectName: "close-companion"; accessibleLabel: "Close phone companion"; onClicked: phone.close() }
+         }
+         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#484355" }
++        PhoneText {Layout.fillWidth:true;visible:!!phone.live.message && phone.page!=="bridge";text:phone.live.message;color:Theme.muted}
+         RowLayout {
+             visible: !!phone.due; Layout.fillWidth: true; spacing: 7
+             CallIcon { symbol: "calendar"; ink: Theme.primary; Layout.preferredWidth: 16; Layout.preferredHeight: 16 }
+@@ -93,7 +97,7 @@
+                 width: phone.narrow ? 36 : 131; spacing: 4
+                 Repeater {
+                     model: [{key:"recents",label:"Recents",icon:"history"},{key:"contacts",label:"Contacts",icon:"contacts"},
+-                            {key:"keypad",label:"Keypad",icon:"keypad"},{key:"voicemail",label:"Voicemail",icon:"voicemail"},{key:"settings",label:"Settings",icon:"settings"}]
++                            {key:"keypad",label:"Keypad",icon:"keypad"},{key:"voicemail",label:"Voicemail",icon:"voicemail"},{key:"messages",label:"Messages",icon:"chat"},{key:"settings",label:"Settings",icon:"settings"}]
+                     delegate: AbstractButton {
+                         id: nav
+                         required property var modelData
+@@ -204,6 +208,25 @@
+                     onDial: (mode,number) => phone.dial(mode,number)
+                     onAddRequested: number => phone.startAdd(number)
+                 }
++                BridgeMessages { anchors.fill:parent; visible:phone.page==="messages"; live:phone.live }
++                BridgeMailbox { anchors.fill:parent; visible:phone.page==="voicemail" && (phone.live.connected || phone.live.mailbox.length>0); live:phone.live }
++                ColumnLayout {
++                    anchors.fill:parent;visible:phone.page==="bridge"
++                    PhoneText {text:phone.live.connected?"PhoneBridge connected":"Pair PhoneBridge";font.pixelSize:20;font.weight:Font.DemiBold}
++                    PhoneText {Layout.fillWidth:true;wrapMode:Text.WordWrap;text:phone.live.connected?"Associate this PC in the phone’s Bluetooth settings. Bind the phone’s Bluetooth address below to enable HFP.":"Scan this invitation with the phone camera. Confirm the desktop in PhoneBridge.";color:Theme.muted}
++                    Image {Layout.alignment:Qt.AlignHCenter;Layout.fillHeight:true;Layout.fillWidth:true;visible:!phone.live.connected && !!phone.live.qr;source:phone.live.qr;fillMode:Image.PreserveAspectFit;cache:false}
++                    CallButton {visible:!phone.live.connected;text:"New pairing code";onClicked:phone.live.pair()}
++                    TextField {id:btAddress;visible:phone.live.connected;Layout.fillWidth:true;placeholderText:"Phone Bluetooth address"}
++                    RowLayout {visible:phone.live.connected;Layout.fillWidth:true
++                        PhoneText {text:"Answer to voicemail";color:Theme.muted}
++                        Repeater {model:[0,15,25,40];delegate:CallButton {
++                            required property int modelData;text:modelData?modelData+" s":"Off";active:phone.live.voicemailDelay===modelData
++                            onClicked:phone.live.voicemailDelay=modelData
++                        }}
++                    }
++                    CallButton {visible:phone.live.connected;text:"Bind hands-free device";enabled:/^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(btAddress.text);onClicked:phone.live.send({op:"bind",payload:{address:btAddress.text}})}
++                    PhoneText {Layout.fillWidth:true;text:phone.live.message;color:Theme.muted}
++                }
+                 PhoneContacts {
+                     id: contactView; anchors.fill: parent; visible: phone.page === "contacts"; book: phone.book; selectedNumber: phone.selectedNumber
+                     available: !phone.session.hasCard; onSelected: number => { phone.selectedNumber = number; phone.selectedName = "" }
+@@ -229,7 +252,7 @@
+                     onQuick: (number,name) => phone.quick(number,name); onDial: (mode,number,name) => phone.dial(mode,number,name)
+                 }
+                 PhoneHistory {
+-                    anchors.fill: parent; visible: phone.page === "voicemail"; book: phone.book; available: !phone.session.hasCard; mailOnly: true
++                    anchors.fill: parent; visible: phone.page === "voicemail" && !phone.live.connected && !phone.live.mailbox.length; book: phone.book; available: !phone.session.hasCard; mailOnly: true
+                     onQuick: (number,name) => phone.quick(number,name); onDial: (mode,number,name) => phone.dial(mode,number,name)
+                 }
+                 ColumnLayout {
+--- a/RingtoneAudio.qml
++++ b/RingtoneAudio.qml
+@@ -8,8 +8,9 @@
+     id: audio
+     required property CallSession session
+     required property PhoneBook book
++    required property LivePhoneBridge live
+     readonly property var sources: [
+-        {key:"phone", name:"Synchronize with phone", caption:"Save this selection for later", icon:"device"},
++        {key:"phone", name:"Synchronize with phone", caption:"Use the ringtone shared by your phone", icon:"device"},
+         {key:"local", name:"Local audio file", caption:"MP3, WAV, FLAC, OGG", icon:"music"},
+         {key:"pear", name:"Pear Desktop", caption:"YouTube Music song or playlist", icon:"disc"},
+         {key:"builtin", name:"Built-in ringtone", caption:"Use the application default", icon:"bell"},
+@@ -22,8 +23,10 @@
+     property string prepMessage: ""
+     property string playbackMode: ""
+     readonly property bool auditioning: playbackMode === "preview" || playbackMode === "greeting-preview"
+-    readonly property bool quietProfile: prefs.source === "silent" || prefs.source === "phone"
+-    readonly property string ringingCall: session.incoming || session.outgoing
++    readonly property bool realRing: live.connected && live.incoming
++    readonly property string sharedTone: live.tone(realRing ? live.current.number : "")
++    readonly property bool quietProfile: prefs.source === "silent" || (prefs.source === "phone" && !sharedTone)
++    readonly property string ringingCall: realRing ? "live/"+live.current.id : session.incoming || session.outgoing
+         ? session.temporaryKey + "/" + (session.temporaryId || session.serial) : ""
+     property string activeRingKey: ""
+     property string previewAsset: ""
+@@ -33,7 +36,7 @@
+     property var queue: []
+     property var pausedPlayers: []
+     property bool mediaHeld: false
+-    readonly property bool inConversation: session.inCall || !!session.mailbox || session.outgoing || session.incoming
++    readonly property bool inConversation: (live.connected && live.calls.length>0) || session.inCall || !!session.mailbox || session.outgoing || session.incoming
+     readonly property string sourceName: sources.find(s => s.key === prefs.source)?.name || "Built-in ringtone"
+     readonly property var pear: Mpris.players.values.find(p => /youtube.?music|pear.?desktop/i.test([p.dbusName,p.identity,p.desktopEntry].join(" "))) || null
+     Settings { id: storage; location: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + "/quickshell/phone-ringtone.ini" }
+@@ -102,7 +105,7 @@
+     }
+     function play(mode, contactPath = "", greeting = null) {
+         const contactPreview = mode === "preview" && !!contactPath
+-        const cfg = contactPreview ? Object.assign({}, prefs, {source:"local",localPath:contactPath}) : prefs
++        const cfg = contactPreview ? Object.assign({}, prefs, {source:"local",localPath:contactPath}) : prefs.source==="phone" && sharedTone ? Object.assign({},prefs,{source:"local",localPath:sharedTone}) : prefs
+         token++; playbackMode=mode; previewAsset=greeting?.asset || ""
+         activeRingKey = mode === "ring" || mode === "ringback" ? ringingCall : ""
+         message = auditioning ? "Starting preview…" : ""
+@@ -126,8 +129,8 @@
+         if (!ringingCall || quietProfile || session.voicemailStore.recording) {
+             if (activeRingKey) stop()
+         } else if (!auditioning && activeRingKey !== ringingCall) {
+-            const custom = session.incoming && prefs.contacts ? overrideFor(session.temporaryParty.number) : ""
+-            play(session.incoming ? "ring" : "ringback",custom)
++            const custom = (realRing || session.incoming) && prefs.contacts ? overrideFor(realRing ? live.current.number : session.temporaryParty.number) : ""
++            play(realRing || session.incoming ? "ring" : "ringback",custom)
+         }
+     }
+     function playCue(cue) {

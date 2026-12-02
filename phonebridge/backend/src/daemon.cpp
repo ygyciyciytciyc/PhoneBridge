@@ -1,0 +1,1303 @@
+#include "daemon.hpp"
+#include <QtNetwork/QHostAddress>
+#include <sys/socket.h>
+#include <unistd.h>
+namespace {
+bool incoming(const Obj &c) {
+  auto state = c["state"].toString();
+  return (state == "INCOMING" || state == "WAITING" || state == "RINGING") &&
+         c["direction"] != "outgoing";
+}
+bool callRow(const Obj &p) {
+  static const QStringList states = {
+      "INCOMING", "DIALING", "CONNECTING",    "RINGING",     "ACTIVE",
+      "HOLDING",  "WAITING", "DISCONNECTING", "DISCONNECTED"};
+  return !p["id"].toString().isEmpty() && p["id"].toString().size() <= 128 &&
+         states.contains(p["state"].toString());
+}
+QString owner(const Store &s, const Link &l) {
+  return l.phone.isEmpty() ? s.get("lastPhone") : l.phone;
+}
+void line(QLocalSocket *client, const Obj &o) {
+  client->write(bytes(o) + "\n");
+}
+void playerCommand(QObject *parent, const QString &path, const Arr &command,
+                   Reply reply) {
+  auto *socket = new QLocalSocket(parent);
+  auto finish = [socket, reply](const Obj &response) {
+    if (socket->property("finished").toBool())
+      return;
+    socket->setProperty("finished", true);
+    reply(response);
+    socket->abort();
+    socket->deleteLater();
+  };
+  QObject::connect(socket, &QLocalSocket::connected, socket, [socket, command] {
+    socket->write(bytes({{"command", command}, {"request_id", 1}}) + "\n");
+  });
+  QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, finish] {
+    while (socket->canReadLine()) {
+      auto response = QJsonDocument::fromJson(socket->readLine()).object();
+      if (response["request_id"].toInt() != 1)
+        continue;
+      auto ok = response["error"] == "success";
+      auto result = outcome(ok, ok ? QString{} : "player-refused-command");
+      result["value"] = response["data"];
+      finish(result);
+      return;
+    }
+  });
+  QObject::connect(socket, &QLocalSocket::errorOccurred, socket,
+                   [finish](QLocalSocket::LocalSocketError) {
+                     finish(outcome(false, "player-unavailable"));
+                   });
+  QTimer::singleShot(1000, socket,
+                     [finish] { finish(outcome(false, "player-timeout")); });
+  socket->connectToServer(path);
+}
+bool mediaFile(const QString &s) {
+  return QRegularExpression("^[0-9]+[.]wav$").match(s).hasMatch();
+}
+} // namespace
+Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
+    : store(s), link(l), files(l,test), clipboard(s,l,test), platform(!test), audio(!test), media(!test),
+      pear(s.home), isolated(test),
+      armed(s.get("callsArmed").isEmpty() ? !defer
+                                          : s.get("callsArmed") == "true") {
+  settings =
+      QJsonDocument::fromJson(s.get("desktopSettings").toUtf8()).object();
+  if (!isolated) {
+    for (const auto &row : store.devices())
+      store.discoveryKey(store.resolveDevice(row.toObject()["id"].toString()));
+  }
+  connect(&shareRadio, &QProcess::started, this, [this] {
+    shareRadio.write(bytes(shareRadioConfig) + "\n");
+    shareRadio.closeWriteChannel();
+  });
+  connect(&shareRadio, &QProcess::readyReadStandardOutput, this, [this] {
+    while (shareRadio.canReadLine()) {
+      const auto data = QJsonDocument::fromJson(shareRadio.readLine()).object();
+      if (data["nearby"].isArray()) shareRadioState(data);
+    }
+  });
+  connect(&shareRadio, &QProcess::finished, this, [this] { shareRadioState({}); });
+  ipc.setSocketOptions(QLocalServer::UserAccessOption);
+  auto socket = runtime + "/control.sock";
+  // A native lock protects peer instances. Refuse to unlink a live legacy
+  // service's socket.
+  if (QFileInfo::exists(socket)) {
+    QLocalSocket probe;
+    probe.connectToServer(socket);
+    if (probe.waitForConnected(200))
+      throw std::runtime_error("Local companion socket is already serving");
+    QLocalServer::removeServer(socket);
+  }
+  if (!ipc.listen(socket))
+    throw std::runtime_error("Cannot listen on private IPC socket");
+  connect(&ipc, &QLocalServer::newConnection, this, &Daemon::acceptClient);
+  link.connection = [this](bool connected) {
+    if (!connected) {
+      remoteGone();
+      return;
+    }
+    ended = {};
+    if (!isolated) rememberShareProfile(link.phone);
+    updateShareRadio();
+    applyRetention(link.phone);
+    refresh(true);
+    publish("device.connected", Obj{});
+    sendState();
+  };
+  clipboard.changed = [this]{refresh();sendState();};
+  files.changed = [this]{sendState();};
+  link.message = [this](const QString &t, const Obj &p, Done done) {
+    receive(t, p, std::move(done));
+  };
+  platform.changed = [this] { refresh(); };
+  audio.changed = [this] { refresh(); };
+  audio.failed = [this] { refresh(); };
+  audio.meter = [this](Obj p) { publish("audio.levels", p); };
+  media.event = [this](QString e, Obj p) { publish(e, p); };
+  connect(&presence, &QTimer::timeout, this, [this] {
+    updateShareRadio();
+    if (!link.phone.isEmpty()) {
+      refresh(true);
+    } else if (!isolated && link.interfaceName.isEmpty() && elapsed() >= nextWifiAttempt &&
+               files.state()["phase"] != "Receiving" && files.state()["phase"] != "Sending" &&
+               wifiPicker.state() == QProcess::NotRunning && wifiReconnect.state() == QProcess::NotRunning &&
+               store.get("connectionPaused") != "true" && QFileInfo::exists(stateRoot()+"/p2p-profile")) {
+      nextWifiAttempt = elapsed()+30000;
+      automaticWifiProfile = store.get("shareProfile/" + store.get("selectedPhone"));
+      QStringList args{"-B", QCoreApplication::applicationDirPath()+"/wifi_p2p.py"};
+      if (QUuid(automaticWifiProfile).isNull()) {
+        args << "resume";
+        QFile saved(stateRoot()+"/p2p-profile");
+        if (saved.open(QIODevice::ReadOnly)) automaticWifiProfile = QString::fromUtf8(saved.read(64)).trimmed();
+      } else args << "resume-selected" << automaticWifiProfile;
+      wifiReconnect.start("/usr/bin/python3", args);
+    }
+  });
+  presence.start(4000);
+  updateShareRadio();
+  connect(&retentionTimer, &QTimer::timeout, this,
+          [this] { applyRetention(owner(store, link)); });
+  retentionTimer.start(60 * 60 * 1000);
+  connect(&playback, &QProcess::finished, this,
+          [this](int code, QProcess::ExitStatus exit) {
+            if (code == 0 && exit == QProcess::NormalExit &&
+                !playbackId.isEmpty() &&
+                store.markMail(playbackOwner, playbackId, true))
+              publishMailbox(playbackOwner);
+            playbackOwner.clear();
+            playbackId.clear();
+          });
+  playback.setStandardOutputFile(QProcess::nullDevice());
+  playback.setStandardErrorFile(QProcess::nullDevice());
+  refresh();
+}
+Daemon::~Daemon() {
+  shutdown();
+  link.connection = {};
+  link.message = {};
+  platform.changed = {};
+  audio.changed = {};
+}
+void Daemon::shutdown() {
+  if (shuttingDown)
+    return;
+  shuttingDown = true;
+  // The bar may stay subscribed until the service exits. Detach its socket
+  // callbacks while the subscriber sets and the rest of the daemon still exist.
+  QObject::disconnect(&ipc, nullptr, this, nullptr);
+  for (auto *client : ipc.findChildren<QLocalSocket *>()) {
+    QObject::disconnect(client, nullptr, this, nullptr);
+    client->abort();
+  }
+  ipc.close();
+  presenters.clear();
+  subscribers.clear();
+  clipboard.reset();
+  presence.stop();
+  if (shareRadio.state() != QProcess::NotRunning) {
+    shareRadio.terminate();
+    if (!shareRadio.waitForFinished(700)) { shareRadio.kill(); shareRadio.waitForFinished(500); }
+  }
+  audio.stop();
+  media.stopRing();
+  media.conversation(false, {});
+  if (playback.state() != QProcess::NotRunning) {
+    playback.terminate();
+    playback.waitForFinished(450);
+  }
+}
+void Daemon::acceptClient() {
+  while (ipc.hasPendingConnections()) {
+    auto *c = ipc.nextPendingConnection();
+    struct ucred cred{};
+    socklen_t n = sizeof(cred);
+    if (getsockopt(c->socketDescriptor(), SOL_SOCKET, SO_PEERCRED, &cred, &n) ||
+        cred.uid != getuid()) {
+      c->abort();
+      c->deleteLater();
+      continue;
+    }
+    c->setReadBufferSize(131073);
+    connect(c, &QLocalSocket::disconnected, this, [this, c] {
+      subscribers.remove(c);
+      bool presenter = presenters.remove(c);
+      c->deleteLater();
+      if (presenter)
+        refresh();
+    });
+    auto process = [this, c] {
+      if (c->property("handled").toBool())
+        return;
+      if (c->bytesAvailable() > 131072) {
+        c->abort();
+        return;
+      }
+      if (!c->canReadLine())
+        return;
+      c->setProperty("handled", true);
+      auto request = QJsonDocument::fromJson(c->readLine()).object();
+      QPointer<QLocalSocket> peer(c);
+      Reply reply = [peer](Obj result) {
+        if (peer && peer->state() == QLocalSocket::ConnectedState) {
+          line(peer, result);
+          peer->disconnectFromServer();
+        }
+      };
+      try {
+        local(request, c, reply);
+      } catch (const std::exception &) {
+        reply(outcome(false, "invalid-request"));
+      }
+    };
+    connect(c, &QLocalSocket::readyRead, this, process);
+    process();
+    QTimer::singleShot(4500, c, [c] {
+      if (!c->property("handled").toBool())
+        c->abort();
+    });
+  }
+}
+void Daemon::publish(const QString &event, QJsonValue data) {
+  Obj m = {{"event", event}, {"data", data}};
+  for (auto *s :
+       QList<QLocalSocket *>(subscribers.begin(), subscribers.end())) {
+    if (s->bytesToWrite() > 1024 * 1024)
+      s->abort();
+    else
+      line(s, m);
+  }
+}
+void Daemon::sendState() { publish("state", snapshot()); }
+Obj Daemon::snapshot() const {
+  return {{"clipboard",clipboard.state()},{"sharing",files.state()},{"shareDiscovery",shareDiscovery},{"connected", !link.phone.isEmpty()},
+          {"status", status},
+          {"capabilities", caps},
+          {"desktop", desktop}, {"voice", voice},
+          {"calls", values(calls)},
+          {"notifications", values(notices)},
+          {"revision", revision},
+          {"voicemail", Obj{{"state", "IDLE"}, {"callId", ""}}},
+          {"ringtone", media.state}};
+}
+Obj Daemon::brief() const {
+  return {{"sharing",files.state()},{"backend", "cachyos-companiond"},
+          {"protocol", 1},
+          {"port", link.port},
+          {"connected", !link.phone.isEmpty()},
+          {"trusted", store.devices().size()},
+          {"widget", !presenters.empty()},
+          {"hfp", desktop["hfp"]},
+          {"bluetoothVoiceActive", desktop["voiceActive"]},
+          {"transport", "wifi-p2p"},
+          {"interface", link.interfaceName},
+          {"listenAddress", link.inviteHost()},
+          {"peerAddress", link.peerAddress},
+          {"wifiStandard", status["wifiStandard"]},
+          {"wifiFrequencyMHz", status["wifiFrequencyMHz"]},
+          {"phone", status["model"]},
+          {"route", status["route"]},
+          {"network", status["network"]},
+          {"latencyMs", status["latencyMs"]},
+          {"heartbeatAgeMs", link.heartbeat
+                                 ? QJsonValue(elapsed() - link.heartbeat)
+                                 : QJsonValue::Null},
+          {"callsArmed", armed},
+          {"activeCalls", calls.size()},
+          {"voicemail", "IDLE"},
+          {"audioGraph", audio.running()},
+          {"exclusive", false},
+          {"isolated", isolated}};
+}
+void Daemon::publishMailbox(const QString &pub) {
+  ++revision;
+  publish("catalog",
+          Obj{{"kind", "mailbox"}, {"unread", store.unreadMail(pub)}});
+}
+void Daemon::rememberShareProfile(const QString &phone) {
+  // The last-used profile on disk can still refer to the previous phone during authentication.
+  auto *query = new QProcess(this);
+  connect(query, &QProcess::errorOccurred, query, [query](QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart) query->deleteLater();
+  });
+  connect(query, &QProcess::finished, this, [this, query, phone](int code, QProcess::ExitStatus exit) {
+    const auto lines = query->readAllStandardOutput().split('\n');
+    query->deleteLater();
+    if (code != 0 || exit != QProcess::NormalExit || link.phone != phone) return;
+    QStringList profiles;
+    for (const auto &line : lines) {
+      const auto fields = line.trimmed().split(':');
+      if (fields.size() == 2 && fields[1] == "wifi-p2p" && !QUuid(QString::fromLatin1(fields[0])).isNull())
+        profiles.append(QString::fromLatin1(fields[0]));
+    }
+    if (profiles.size() == 1) store.set("shareProfile/" + phone, profiles.front());
+  });
+  query->start("nmcli", {"-t", "-f", "UUID,TYPE", "connection", "show", "--active"});
+}
+void Daemon::shareRadioState(const Obj &state) {
+  const bool enabled = store.get("shareBluetooth") != "off";
+  Arr nearby;
+  if (enabled) {
+    const auto heard = state["nearby"].toArray();
+    for (const auto &peer : store.devices()) {
+      const auto row = peer.toObject();
+      if (heard.contains(row["id"])) nearby.append(Obj{{"id",row["id"]},{"name",row["label"]}});
+    }
+  }
+  const Obj next{{"enabled",enabled},{"advertising",enabled && state["advertising"].toBool()},
+                 {"scanning",enabled && state["scanning"].toBool()},{"nearby",nearby}};
+  if (shareDiscovery != next) { shareDiscovery = next; sendState(); }
+}
+void Daemon::updateShareRadio() {
+  if (isolated || shuttingDown) return;
+  const auto peers = store.discoveryPeers();
+  Obj config;
+  if (store.get("shareBluetooth") != "off" && !peers.isEmpty())
+    config = {{"desktop",store.get("id")},{"peers",peers}};
+  if (config != shareRadioConfig) {
+    shareRadioConfig = config;
+    nextShareRadio = 0;
+    if (shareRadio.state() != QProcess::NotRunning) shareRadio.terminate();
+    shareRadioState({});
+  }
+  if (shareDiscovery.isEmpty()) shareRadioState({});
+  if (!config.isEmpty() && shareRadio.state() == QProcess::NotRunning && elapsed() >= nextShareRadio) {
+    nextShareRadio = elapsed() + 12000;
+    shareRadio.start("/usr/bin/python3", {"-B",QCoreApplication::applicationDirPath()+"/share_bluetooth.py"});
+  }
+}
+void Daemon::applyRetention(const QString &pub) {
+  if (pub.isEmpty())
+    return;
+  auto cfg = QJsonDocument::fromJson(store.get("mailRetention/" + pub).toUtf8())
+                 .object();
+  if (store.pruneMail(pub, cfg["days"].toInt(),
+                      cfg["maxMiB"].toInteger() * 1024 * 1024))
+    publishMailbox(pub);
+}
+Obj Daemon::directory() const {
+  auto pub = owner(store, link);
+  return {{"contacts", store.rows(pub, "contacts")},
+          {"history", store.rows(pub, "history")},
+          {"ringtones", store.rows(pub, "ringtone")},
+          {"mailbox", store.mailbox(pub)},
+          {"unreadVoicemail", store.unreadMail(pub)}};
+}
+void Daemon::refresh(bool force) {
+  if (shuttingDown)
+    return;
+  platform.monitorVoice(!link.phone.isEmpty());
+  const QString bound = link.phone.isEmpty() ? QString{} : store.binding(link.phone);
+  if (voiceBinding != bound) {
+    voiceBinding = bound;
+    nextVoiceConnect = 0;
+  }
+  const auto gateway = platform.voicePhones.value(bound);
+  const bool hfp = gateway["connected"].toBool();
+  const bool voiceActive = hfp && gateway["active"].toBool();
+  if (hfp)
+    nextVoiceConnect = 0;
+  else if (!gateway.isEmpty() && armed && calls.isEmpty() && status["desktopMode"].toBool() && elapsed() >= nextVoiceConnect) {
+    nextVoiceConnect = elapsed() + 30000;
+    platform.connectVoice(bound, true, [](bool, QString) {});
+  }
+  Arr phones;
+  for (auto it = platform.voicePhones.cbegin(); it != platform.voicePhones.cend(); ++it)
+    phones.append(Obj{{"address", it.key()}, {"name", it.value()["name"]}});
+  const Obj voiceInfo{{"phones", phones}, {"bound", bound}, {"name", gateway["name"]}};
+  const bool voiceListChanged = voice != voiceInfo;
+  voice = voiceInfo;
+  audio.select(bound, settings["input"].toString(), settings["output"].toString());
+  auto route = audio.routes();
+  Obj next = {{"fileBands",files.fileBands},{"shareName",store.get("sharingName").isEmpty() ? QString("CachyOS") : store.get("sharingName")},{"transport", "wifi-p2p"},
+              {"awake", platform.awake()},
+              {"unlocked", platform.unlocked()},
+              {"notifications", !presenters.empty()},
+              {"input", !route.mic.isEmpty()},
+              {"output", !route.out.isEmpty()},
+              {"hfp", hfp}, {"voiceActive", voiceActive},
+              {"voiceEndpointName", hfp ? gateway["adapterName"].toString() : QString{}},
+              {"exclusive", false},
+              {"capabilities", Arr{}},
+              {"callsArmed", armed},
+              {"nativeMedia", true},
+              {"canConverse", hfp && !route.mic.isEmpty() && !route.out.isEmpty()},
+              {"canRecordVoicemail", false},
+              {"audioInput", route.mic},
+              {"audioOutput", route.out}};
+  next.insert("clipboardAllowed",clipboard.state()["allowed"]);
+  bool different = next != desktop;
+  desktop = next;
+  if ((different || force) && !link.phone.isEmpty())
+    link.send("desktop.status", desktop);
+  if (different || voiceListChanged) {
+    publish("audio.route.changed",
+            Obj{{"input", route.mic}, {"output", route.out}});
+    sendState();
+  }
+  if (different || force)
+    processCalls();
+}
+void Daemon::remoteGone() {
+  clipboard.reset();
+  media.stopRing();
+  media.conversation(false, {});
+  controlBusy = false;
+  for (auto fn : std::exchange(presentations, {}))
+    fn(false, "disconnected");
+  calls.clear();
+  notices.clear();
+  status = {};
+  caps = {};
+  refresh();
+  publish("device.disconnected", Obj{});
+  sendState();
+}
+void Daemon::changedCalls() {
+  processCalls();
+  sendState();
+}
+void Daemon::processCalls() {
+  Obj next;
+  for (const auto &c : std::as_const(calls))
+    if (incoming(c) && !c["protected"].toBool()) {
+      next = c;
+      break;
+    }
+  bool fresh = link.heartbeat && elapsed() - link.heartbeat <= 15000;
+  bool enabled = fresh && !presenters.empty() && !link.phone.isEmpty() &&
+                 status["desktopMode"].toBool() && platform.awake() &&
+                 platform.unlocked();
+  if (!enabled)
+    next = {};
+  auto p = isolated ? Obj{} : preferences("phone-ringtone");
+  media.conversation(enabled && !calls.isEmpty(), p);
+  if (next.isEmpty()) {
+    if (!media.ringId.isEmpty())
+      media.stopRing();
+    return;
+  }
+  auto id = next["id"].toString();
+  if (id != media.ringId) {
+    auto cfg = resolveRingtone(
+        p, next["number"].toString(), next["simId"].toString(),
+        store.rows(link.phone, "contacts"), store.rows(link.phone, "ringtone"),
+        store.home + "/assets",
+        next["videoState"] == "video" ? "video" : "voice");
+    media.ring(id, cfg);
+  }
+}
+void Daemon::receive(const QString &t, const Obj &p, Done done) {
+  if(t.startsWith("clipboard.")) { clipboard.receive(t,p,std::move(done));return; }
+  if(t=="share.p2pOffer" || t=="share.connectedOffer") {
+    done(files.receive(p["grant"].toObject(),t=="share.connectedOffer"),"file-receiver");
+    return;
+  }
+  if (t == "device.connected") {
+    store.label(link.phone, p["name"].toString("Android phone"));
+    done(true, {});
+    return;
+  }
+  if (t == "device.status" || t == "device.capabilities") {
+    if (t == "device.status")
+      status = p;
+    else
+      caps = p;
+    refresh();
+    sendState();
+    done(true, {});
+    return;
+  }
+  if (t == "call.present") {
+    auto id = p["callId"].toString();
+    if (presenters.isEmpty() || !incoming(calls.value(id)) || calls.value(id)["protected"].toBool() ||
+        !platform.awake() || !platform.unlocked() ||
+        presentations.contains(id)) {
+      done(false, "not-presented");
+      return;
+    }
+    presentations[id] = done;
+    publish("present", Obj{{"id", id}});
+    QTimer::singleShot(450, this, [this, id] {
+      if (presentations.contains(id))
+        presentations.take(id)(false, "not-presented");
+    });
+    return;
+  }
+  if (t == "call.snapshot") {
+    if (!p["rows"].isArray() || p["rows"].toArray().size() > 32) {
+      done(false, "invalid-snapshot");
+      return;
+    }
+    QMap<QString, Obj> fresh;
+    for (auto v : p["rows"].toArray()) {
+      auto c = v.toObject();
+      if (!callRow(c)) {
+        done(false, "invalid-call");
+        return;
+      }
+      if (c["state"] != "DISCONNECTED")
+        fresh[c["id"].toString()] = c;
+    }
+    calls = fresh;
+    changedCalls();
+    done(true, {});
+    return;
+  }
+  static const QStringList events = {"call.incoming", "call.outgoing",
+                                     "call.updated",  "call.connected",
+                                     "call.holding",  "call.ended"};
+  if (events.contains(t)) {
+    if (!callRow(p)) {
+      done(false, "invalid-call");
+      return;
+    }
+    auto id = p["id"].toString();
+    if (t == "call.ended" || p["state"] == "DISCONNECTED") {
+      if (!ended.known(id)) {
+        auto observed = calls.value(id);
+        for (auto it = p.begin(); it != p.end(); ++it)
+          observed[it.key()] = it.value();
+        store.observeEnded(link.phone, observed);
+        ++revision;
+        publish("catalog", Obj{{"kind", "history"}});
+      }
+      calls.remove(id);
+      ended.put(id, {});
+      publish("video", Obj{{"id", id}});
+    } else if (!ended.known(id)) {
+      if (!calls.contains(id) && calls.size() >= 32) {
+        done(false, "call-limit");
+        return;
+      }
+      calls[id] = p;
+    }
+    changedCalls();
+    publish(t, p);
+    done(true, {});
+    return;
+  }
+  if (t.startsWith("notification.")) {
+    if (t == "notification.reset")
+      notices.clear();
+    else {
+      auto id = p["id"].toString();
+      if (id.isEmpty() || id.size() > 2048) {
+        done(false, {});
+        return;
+      }
+      if (t == "notification.removed")
+        notices.remove(id);
+      else if (t == "notification.posted" || t == "notification.updated") {
+        if (notices.size() >= 128 && !notices.contains(id))
+          notices.erase(notices.begin());
+        notices[id] = p;
+      } else {
+        done(false, {});
+        return;
+      }
+    }
+    publish("notices", values(notices));
+    done(true, {});
+    return;
+  }
+  if (t == "call.video.frame" || t == "call.video.stopped") {
+    auto id = p["callId"].toString();
+    auto c = calls.value(id);
+    auto jpeg = p["jpeg"].toString();
+    if (id.isEmpty() || id.size() > 128 || (t.endsWith("frame") &&
+        (c["provider"] != "cellular" || !caps["video"].toBool() || c["protected"].toBool() ||
+         c["state"] != "ACTIVE" || c["videoState"] != "video" || jpeg.size() > 128000 ||
+         !jpeg.startsWith("/9j/")))) {
+      done(false, {});
+      return;
+    }
+    publish("video",
+            Obj{{"id", id}, {"jpeg", t.endsWith("frame") ? jpeg : ""}});
+    done(true, {});
+    return;
+  }
+  static const QStringList sync = {"contacts.snapshot", "contacts.updated",
+                                   "contacts.deleted",  "history.snapshot",
+                                   "history.updated",   "ringtone.metadata",
+                                   "ringtone.changed"};
+  if (sync.contains(t)) {
+    auto kind = t.section('.', 0, 0);
+    bool ok = store.sync(link.phone, kind, p);
+    if (ok && p["stage"] == "commit") {
+      revision++;
+      publish("catalog", Obj{{"kind", kind}});
+    }
+    done(ok, {});
+    return;
+  }
+  if (QStringList{"permissions.changed", "device.accessibility",
+                  "call.audio.changed", "call.video.changed",
+                  "call.video.requested", "sync.error"}
+          .contains(t)) {
+    publish(t, p);
+    done(true, {});
+    return;
+  }
+  done(false, "unsupported-event");
+}
+
+void Daemon::action(const QString &type, Obj p, Done done) {
+  const QStringList remote = {"contacts.sync",       "history.sync",
+                              "ringtone.sync",       "device.status.request", "device.dialer.probe",
+                              "notification.action", "notification.dismiss",
+                              "notification.reply",  "desktop.mode.set"};
+  if (link.phone.isEmpty()) {
+    done(false, "phone-disconnected");
+    return;
+  }
+  if (remote.contains(type)) {
+    link.ask(type, p, done);
+    return;
+  }
+  if (!type.startsWith("call.")) {
+    done(false, "unsupported-command");
+    return;
+  }
+  if (!armed) {
+    done(false, "live-calls-deferred");
+    return;
+  }
+  if (controlBusy) {
+    done(false, "another-command-pending");
+    return;
+  }
+  const auto phone = link.phone;
+  controlBusy = true;
+  auto end = [this, phone, done](bool ok, QString why) {
+    if (link.phone == phone)
+      controlBusy = false;
+    done(ok, why);
+  };
+  auto op = type.mid(5), id = p.value("callId").toString();
+  if (op == "dial") {
+    auto number = normalized(p["number"].toString());
+    if (!QRegularExpression("^[+]?[0-9]{3,15}$").match(number).hasMatch()) {
+      end(false, "invalid-number");
+      return;
+    }
+    p["number"] = number;
+    auto target = b64(digest(bytes({{"phone", phone},
+                                    {"number", number},
+                                    {"sim", p.value("simId")},
+                                    {"video", p.value("video").toBool()}})));
+    auto last =
+        QJsonDocument::fromJson(store.get("lastDial").toUtf8()).object();
+    if (last["target"] == target && now() - last["at"].toInteger() < 5000) {
+      end(false, "duplicate-dial");
+      return;
+    }
+    store.set("lastDial",
+              QString::fromUtf8(bytes({{"target", target}, {"at", now()}})));
+    link.ask(type, p, end);
+    return;
+  }
+  auto c = calls.value(id);
+  if (c.isEmpty() || c["protected"].toBool()) {
+    end(false, "stale-or-protected-call");
+    return;
+  }
+  if (op == "transfer.desktop" && (!desktop["hfp"].toBool() || c["provider"] != "cellular")) {
+    end(false, "Paired desktop call audio unavailable");
+    return;
+  }
+  if (op == "voicemail" || op == "takeover") {
+    end(false, "cellular-audio-stays-on-phone");
+    return;
+  }
+  if (!c["capabilities"].toArray().contains(op) && op != "open") {
+    end(false, "unsupported-call-control");
+    return;
+  }
+  link.ask(type, p, end);
+}
+void Daemon::setSettings(const Obj &changes, Reply reply) {
+  for (auto i = changes.begin(); i != changes.end(); ++i) {
+    auto k = i.key();
+    auto v = i.value();
+    if (k == "input" || k == "output") {
+      if (!v.isString() || v.toString().size() > 512) {
+        reply(outcome(false, "invalid-device"));
+        return;
+      }
+    } else if (k == "gain" || k == "volume") {
+      if (!v.isDouble() || v.toDouble() < 0 || v.toDouble() > 2) {
+        reply(outcome(false, "invalid-gain"));
+        return;
+      }
+    } else if (k == "echoCancellation" || k == "noiseSuppression") {
+      if (!v.isBool()) {
+        reply(outcome(false, "invalid-option"));
+        return;
+      }
+    } else {
+      reply(outcome(false, "unknown-setting"));
+      return;
+    }
+  }
+  for (auto i = changes.begin(); i != changes.end(); ++i)
+    settings[i.key()] = i.value();
+  store.set("desktopSettings", QString::fromUtf8(bytes(settings)));
+  if (audio.running())
+    audio.stop();
+  refresh();
+  reply(outcome(true));
+}
+void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
+  auto op = request["op"].toString();
+  auto p = request["payload"].toObject();
+  QString pub = owner(store, link);
+  if(op=="clipboard.status") {reply(clipboard.state());return;}
+  if(op=="clipboard.allow") {reply(p["enabled"].isBool()?clipboard.allow(p["enabled"].toBool()):outcome(false,"Choose a setting"));return;}
+  if(op=="clipboard.push") {clipboard.push([reply](bool ok,QString why){reply(outcome(ok,why));});return;}
+  if (op == "files.discovery") { reply(shareDiscovery); return; }
+  if (op == "files.discovery.set") {
+    if (!p["enabled"].isBool()) { reply(outcome(false,"Choose a discovery setting")); return; }
+    if (p["enabled"].toBool() != (store.get("shareBluetooth") != "off")) {
+      store.set("shareBluetooth",p["enabled"].toBool() ? "on" : "off");
+      updateShareRadio(); shareRadioState({});
+    }
+    reply(outcome(true)); return;
+  }
+  if (op == "files.connect") {
+    const auto id = p["id"].toString();
+    const auto selected = store.resolveDevice(id);
+    const auto profile = store.get("shareProfile/" + selected);
+    bool nearby = false;
+    for (const auto &phone : shareDiscovery["nearby"].toArray())
+      if (phone.toObject()["id"] == id) nearby = true;
+    const auto phase = files.state()["phase"].toString();
+    if (isolated || selected.isEmpty() || QUuid(profile).isNull() || !nearby || !link.phone.isEmpty() ||
+        !calls.isEmpty() || phase == "Sending" || phase == "Receiving" || wifiPicker.state() != QProcess::NotRunning) {
+      reply(outcome(false,"The saved Wi-Fi Direct connection is unavailable or in use")); return;
+    }
+    const bool reconnecting = wifiReconnect.state() != QProcess::NotRunning;
+    if (reconnecting && automaticWifiProfile != profile) {
+      reply(outcome(false,"Another Wi-Fi Direct connection is in progress. Try again shortly.")); return;
+    }
+    store.set("selectedPhone",selected); store.set("connectionPaused","false");
+    if (!reconnecting)
+      wifiPicker.start("/usr/bin/python3",{"-B",QCoreApplication::applicationDirPath()+"/wifi_p2p.py","resume-selected",profile});
+    reply(outcome(true)); return;
+  }
+  if(op=="files.name") {
+    auto name=p["name"].toString().trimmed();if(name.isEmpty() || name.toUtf8().size()>48){reply(outcome(false,"Invalid sharing name"));return;}
+    store.set("sharingName",name);refresh(true);reply(outcome(true));return;
+  }
+  if(op=="files.network.set"){reply(files.setNetworkPolicy(p));return;}
+  if(op=="files.network"){reply(files.networkPolicy());return;}
+  if(op=="files.pick") {reply(files.pick());return;}
+  if(op=="files.folder") {reply(files.openFolder());return;}
+  if(op=="files.cancelSend") {reply(files.cancelSend());return;}
+  if(op=="files.status") {reply(files.state());return;}
+  if(op=="files.send") {
+    QStringList paths;for(auto item:p["paths"].toArray())paths<<item.toString();
+    reply(files.send(paths));return;
+  }
+  if (op == "p2p.choose") {
+    if (isolated || !calls.isEmpty() || wifiPicker.state() != QProcess::NotRunning) {
+      reply(outcome(false, "Wi-Fi Direct setup is unavailable")); return;
+    }
+    wifiPicker.start("/usr/bin/python3", {"-B", QCoreApplication::applicationDirPath()+"/wifi_p2p.py", "choose"});
+    reply(outcome(true)); return;
+  }
+  if (op == "subscribe") {
+    subscribers.insert(client);
+    if (request["role"] == "widget")
+      presenters.insert(client);
+    line(client, {{"event", "state"}, {"data", snapshot()}});
+    refresh();
+    return;
+  }
+  if (op == "presented") {
+    auto id = p["callId"].toString();
+    bool ok = presentations.contains(id) && !presenters.isEmpty() && platform.awake() && platform.unlocked() &&
+              incoming(calls.value(id)) && !calls.value(id)["protected"].toBool();
+    if (ok)
+      presentations.take(id)(true, {});
+    reply(outcome(ok));
+    return;
+  }
+  if (op == "status" || op == "diagnostics") {
+    reply(brief());
+    return;
+  }
+  if (op == "backend.get_state") {
+    reply(snapshot());
+    return;
+  }
+  if (op == "backend.get_capabilities") {
+    reply({{"phone", caps}, {"desktop", desktop}});
+    return;
+  }
+  if (op == "audio.devices.list") {
+    reply({{"devices", audio.devices()},
+           {"input", audio.routes().mic},
+           {"output", audio.routes().out}});
+    return;
+  }
+  if (op == "settings.get") {
+    reply(settings);
+    return;
+  }
+  if (op == "settings.set") {
+    setSettings(p, reply);
+    return;
+  }
+  if (op == "audio.input.set" || op == "audio.output.set" ||
+      op == "audio.volume.set") {
+    auto key = op.section('.', 1, 1);
+    setSettings({{key, p.value("value")}}, reply);
+    return;
+  }
+  if (op == "calls.arm") {
+    if (!p["enabled"].isBool()) {
+      reply(outcome(false, "supply-enabled-boolean"));
+      return;
+    }
+    armed = p["enabled"].toBool();
+    store.set("callsArmed", armed ? "true" : "false");
+    if (!armed) {
+      media.stopRing();
+    }
+    refresh(true);
+    reply(outcome(true));
+    return;
+  }
+  if (op == "voice.bind") {
+    const auto address = p["address"].toString().toUpper();
+    if (link.phone.isEmpty() || !calls.isEmpty() || !p["address"].isString() ||
+        (!address.isEmpty() && !platform.voicePhones.contains(address))) {
+      reply(outcome(false, "Select a paired hands-free phone while idle"));
+      return;
+    }
+    const auto previous = store.binding(link.phone);
+    if (previous != address && platform.voicePhones.value(previous)["connected"].toBool())
+      platform.connectVoice(previous, false, [](bool, QString) {});
+    store.bind(link.phone, address);
+    nextVoiceConnect = 0;
+    refresh(true);
+    reply(outcome(true));
+    return;
+  }
+  if (op == "bind" || op.startsWith("bluetooth.")) {
+    reply(outcome(false, "direct-wifi-only"));
+    return;
+  }
+  if (op == "device.list") {
+    reply({{"devices", store.devices()}});
+    return;
+  }
+  if (op == "device.select" || op == "device.connect") {
+    if (!calls.empty()) {
+      reply(outcome(false, "call-in-progress"));
+      return;
+    }
+    if (op == "device.select") {
+      auto selected = store.resolveDevice(p["id"].toString());
+      if (selected.isEmpty()) {
+        reply(outcome(false, "unknown-device"));
+        return;
+      }
+      store.set("selectedPhone", selected);
+      if (!link.phone.isEmpty() && link.phone != selected)
+        link.drop();
+    }
+    store.set("connectionPaused", "false");
+    reply(outcome(true));
+    return;
+  }
+  if (op == "device.disconnect") {
+    if (link.phone.isEmpty()) {
+      reply(outcome(false));
+      return;
+    }
+    store.set("connectionPaused", "true");
+    link.drop();
+    reply(outcome(true));
+    return;
+  }
+  if (op == "invite" || op == "device.pair") {
+    QUrl u("phonebridge://pair");
+    QUrlQuery q;
+    for (auto item : {qMakePair(QString("v"), QString("1")),
+                      qMakePair(QString("id"), store.get("id")),
+                      qMakePair(QString("name"), QString("CachyOS")),
+                      qMakePair(QString("host"), link.inviteHost()),
+                      qMakePair(QString("port"), QString::number(link.port)),
+                      qMakePair(QString("pin"), store.pin),
+                      qMakePair(QString("key"), store.invitation())})
+      q.addQueryItem(item.first, item.second);
+    u.setQuery(q);
+    reply({{"url", u.toString(QUrl::FullyEncoded)}});
+    return;
+  }
+  if (op == "revoke") {
+    if (pub.isEmpty()) {
+      reply(outcome(false));
+      return;
+    }
+    clipboard.revoke(pub);
+    store.revoke(pub);
+    if (!link.phone.isEmpty()) {
+      link.send("desktop.revoke");
+      link.drop();
+    }
+    reply(outcome(true));
+    return;
+  }
+  if (op == "directory") {
+    reply(directory());
+    return;
+  }
+  if (op == "notices" || op == "notification.list") {
+    reply({{"notifications", values(notices)}});
+    return;
+  }
+  if (op == "contacts.list" || op == "history.list" ||
+      op == "contacts.search" || op == "history.search") {
+    auto kind = op.section('.', 0, 0), q = p["query"].toString().trimmed();
+    Arr rows;
+    for (auto v : store.rows(pub, kind))
+      if (q.isEmpty() || QString::fromUtf8(bytes(v.toObject()))
+                             .contains(q, Qt::CaseInsensitive))
+        rows.append(v);
+    reply({{kind, rows}});
+    return;
+  }
+  if (op == "contacts.preferences.get" || op == "contacts.preferences.set") {
+    auto n = normalized(p["number"].toString());
+    if (n.isEmpty()) {
+      reply(outcome(false));
+      return;
+    }
+    auto key = "contact-pref/" + b64(digest((pub + "\n" + n).toUtf8()));
+    if (op.endsWith("set")) {
+      if (!p["preferences"].isObject()) {
+        reply(outcome(false));
+        return;
+      }
+      store.set(key, QString::fromUtf8(bytes(p["preferences"].toObject())));
+      reply(outcome(true));
+    } else
+      reply(QJsonDocument::fromJson(store.get(key).toUtf8()).object());
+    return;
+  }
+  if (op == "history.delete") {
+    bool ok = store.hideHistory(pub, p["id"].toString());
+    if (ok)
+      publish("catalog", Obj{{"kind", "history"}});
+    reply(outcome(ok));
+    return;
+  }
+  if (op == "voicemail.list") {
+    reply({{"mailbox", store.mailbox(pub)}, {"unread", store.unreadMail(pub)}});
+    return;
+  }
+  if (op == "voicemail.markRead" || op == "voicemail.export") {
+    auto id = p["id"].toString();
+    if (op == "voicemail.export") {
+      bool ok = store.exportMail(pub, id, p["path"].toString());
+      reply(outcome(ok, ok ? QString{} : "export-failed"));
+    } else {
+      bool ok =
+          p["read"].isBool() && store.markMail(pub, id, p["read"].toBool());
+      if (ok)
+        publishMailbox(pub);
+      reply(outcome(ok));
+    }
+    return;
+  }
+  if (op == "voicemail.retention.get" || op == "voicemail.retention.set") {
+    if (pub.isEmpty()) {
+      reply(outcome(false, "no-selected-phone"));
+      return;
+    }
+    auto key = "mailRetention/" + pub;
+    auto cfg = QJsonDocument::fromJson(store.get(key).toUtf8()).object();
+    if (op.endsWith("set")) {
+      for (auto i = p.begin(); i != p.end(); ++i) {
+        auto value = i.value().toInteger(-1);
+        auto max = i.key() == "days"     ? 3650
+                   : i.key() == "maxMiB" ? 1048576
+                                         : -1;
+        if (!i.value().isDouble() || value < 0 || value > max) {
+          reply(outcome(false, "invalid-retention"));
+          return;
+        }
+        cfg[i.key()] = value;
+      }
+      store.set(key, QString::fromUtf8(bytes(cfg)));
+      applyRetention(pub);
+    }
+    reply({{"ok", true},
+           {"days", cfg["days"].toInt()},
+           {"maxMiB", cfg["maxMiB"].toInt()}});
+    return;
+  }
+  if (op == "voicemail.delete") {
+    bool ok = store.removeMail(pub, p["id"].toString());
+    if (ok)
+      publishMailbox(pub);
+    reply(outcome(ok));
+    return;
+  }
+  if (op == "mailbox.stop" || op == "voicemail.stop") {
+    playback.terminate();
+    playbackId.clear();
+    reply(outcome(true));
+    return;
+  }
+  if (op == "voicemail.pause" || op == "voicemail.seek") {
+    if (playback.state() != QProcess::Running || playbackId.isEmpty()) {
+      reply(outcome(false));
+      return;
+    }
+    Arr cmd =
+        op.endsWith("seek")
+            ? Arr{"seek", qBound(0., p["seconds"].toDouble(), 600.), "absolute"}
+            : Arr{"set_property", "pause", p["paused"].toBool(true)};
+    playerCommand(this, ipc.fullServerName() + ".player", cmd, reply);
+    return;
+  }
+  if (op == "mailbox.play" || op == "voicemail.play") {
+    auto id = p["id"].toString();
+    bool owns = !store.mail(pub, id).isEmpty();
+    if (!owns || !mediaFile(id) || isolated || !calls.isEmpty()) {
+      reply(outcome(false));
+      return;
+    }
+    auto path = store.home + "/voicemail/" + id;
+    if (!QFileInfo(path).isFile()) {
+      reply(outcome(false));
+      return;
+    }
+    if (playback.state() != QProcess::NotRunning) {
+      playback.terminate();
+      playback.waitForFinished(250);
+    }
+    if (playback.state() != QProcess::NotRunning) {
+      reply(outcome(false, "playback-busy"));
+      return;
+    }
+    playbackId = id;
+    playbackOwner = pub;
+    playback.start("mpv",
+                   {"--no-config", "--no-video", "--really-quiet",
+                    "--input-ipc-server=" + ipc.fullServerName() + ".player",
+                    "--", path});
+    bool started = playback.waitForStarted(250);
+    if (started)
+      QTimer::singleShot(700, this, [this, pub, id] {
+        if (playbackId != id || playbackOwner != pub)
+          return;
+        playerCommand(
+            this, ipc.fullServerName() + ".player",
+            {"get_property", "time-pos"}, [this, pub, id](Obj result) {
+              if (playbackId == id && playbackOwner == pub &&
+                  result["ok"].toBool() && result["value"].toDouble() > 0 &&
+                  store.markMail(pub, id, true))
+                publishMailbox(pub);
+            });
+      });
+    reply(outcome(started));
+    return;
+  }
+  if (op.startsWith("pear.")) {
+    if (isolated) {
+      reply(outcome(false, "isolated-mode"));
+      return;
+    }
+    pear.command(op.mid(5), p, reply);
+    return;
+  }
+  if (op == "ringtone.settings.get") {
+    reply(isolated ? Obj{} : preferences("phone-ringtone"));
+    return;
+  }
+  if (op == "ringtone.settings.set") {
+    if (isolated) {
+      reply(outcome(false));
+      return;
+    }
+    auto cfg = preferences("phone-ringtone");
+    for (auto i = p.begin(); i != p.end(); ++i)
+      cfg[i.key()] = i.value();
+    cfg["start"] = qBound(0, cfg["start"].toInt(30), 240);
+    cfg["volume"] = qBound(0, cfg["volume"].toInt(65), 100);
+    writePreferences("phone-ringtone", cfg);
+    publish("preferences.changed", Obj{{"name", "phone-ringtone"}});
+    reply(outcome(true));
+    return;
+  }
+  if (op == "ringtone.preview" || op == "voicemail.greetings.preview") {
+    auto cfg = isolated ? Obj{} : preferences("phone-ringtone");
+    reply(outcome(media.preview(
+        cfg, op.startsWith("voicemail")
+                 ? resolveGreeting(p, preferences("phone-voicemail"),
+                                   p["number"].toString())
+                 : Obj{})));
+    return;
+  }
+  if (op == "ringtone.stop") {
+    if (media.ringId.isEmpty())
+      media.stopRing();
+    reply(outcome(true));
+    return;
+  }
+  if (op.startsWith("voicemail.greetings.")) {
+    greetingsCommand(op, p, reply);
+    return;
+  }
+  QString type = op == "action" ? request["type"].toString() : op;
+  if (type == "voicemail.send")
+    type = "call.voicemail";
+  if (type == "call.merge")
+    type = "call.conference";
+  auto requestId = request["id"].toString();
+  if (!requestId.isEmpty()) {
+    if (QUuid(requestId).isNull()) {
+      reply(outcome(false, "invalid-command-id"));
+      return;
+    }
+    auto cached = store.commandResult(requestId);
+    if (!cached.isEmpty()) {
+      reply(cached);
+      return;
+    }
+    store.rememberCommand(requestId,
+                          outcome(false, "command-already-submitted"));
+  }
+  action(type, p, [this, requestId, reply](bool ok, QString why) {
+    auto result = outcome(ok, why);
+    if (!requestId.isEmpty())
+      store.rememberCommand(requestId, result);
+    reply(result);
+  });
+}
+
+void Daemon::greetingsCommand(const QString &op, const Obj &p, Reply reply) {
+  if (isolated) {
+    reply(outcome(false, "desktop-preferences-unavailable-in-isolation"));
+    return;
+  }
+  auto cfg = preferences("phone-voicemail");
+  auto list = cfg["greetings"].toArray();
+  if (list.isEmpty())
+    for (auto id :
+         QStringList{"generic", "friends", "family", "business", "busy"})
+      list.append(Obj{{"id", id},
+                      {"name", id.at(0).toUpper() + id.mid(1)},
+                      {"asset", "preset:" + id},
+                      {"beep", "inherit"},
+                      {"source", "tts"}});
+  if (op.endsWith(".list")) {
+    cfg["greetings"] = list;
+    reply(cfg);
+    return;
+  }
+  if (op.endsWith(".record") || op.endsWith(".import") ||
+      op.endsWith(".generate")) {
+    if (greetingWorker.state() != QProcess::NotRunning) {
+      reply(outcome(false, "greeting-editor-busy"));
+      return;
+    }
+    auto source = op.endsWith(".record")   ? "mic"
+                  : op.endsWith(".import") ? "file"
+                                           : "tts";
+    greetingWorker.disconnect(this);
+    connect(&greetingWorker, &QProcess::readyReadStandardOutput, this, [this] {
+      while (greetingWorker.canReadLine()) {
+        auto msg = QJsonDocument::fromJson(greetingWorker.readLine()).object();
+        auto e = msg["event"].toString();
+        if (e == "recording" || e == "asset" || e == "error")
+          publish("voicemail.greetings." + e, msg);
+        if (e == "asset" || e == "error")
+          greetingWorker.closeWriteChannel();
+      }
+    });
+    greetingWorker.start("python3",
+                         {"-B", widgetDir() + "/voicemail_media.py"});
+    if (!greetingWorker.waitForStarted(250)) {
+      reply(outcome(false, "greeting-editor-unavailable"));
+      return;
+    }
+    greetingWorker.write(
+        bytes({{"op", "prepare"},
+               {"token", 1},
+               {"source", source},
+               {"path", p["path"]},
+               {"text", p["text"]},
+               {"seconds", qBound(1, p["seconds"].toInt(60), 600)}}) +
+        "\n");
+    reply(outcome(true));
+    return;
+  }
+  if (op.endsWith(".stop")) {
+    if (greetingWorker.state() != QProcess::Running) {
+      reply(outcome(false));
+      return;
+    }
+    greetingWorker.write("{\"op\":\"stop\",\"token\":1}\n");
+    reply(outcome(true));
+    return;
+  }
+  auto id = p["id"].toString();
+  qsizetype idx = -1;
+  for (qsizetype i = 0; i < list.size(); i++)
+    if (list[i].toObject()["id"] == id)
+      idx = i;
+  auto assignments = cfg["assignments"].toObject();
+  if (op.endsWith(".assign")) {
+    if (idx < 0 && !id.isEmpty()) {
+      reply(outcome(false, "unknown-greeting"));
+      return;
+    }
+    auto num = normalized(p["number"].toString());
+    if (p["global"].toBool())
+      cfg["globalId"] = id.isEmpty() ? "generic" : id;
+    else if (!num.isEmpty()) {
+      if (id.isEmpty())
+        assignments.remove(num);
+      else
+        assignments[num] = id;
+      cfg["assignments"] = assignments;
+    } else {
+      reply(outcome(false, "invalid-number"));
+      return;
+    }
+  } else if (op.endsWith(".delete")) {
+    if (idx < 0 || id == "generic") {
+      reply(outcome(false));
+      return;
+    }
+    list.removeAt(idx);
+    for (auto k : assignments.keys())
+      if (assignments[k] == id)
+        assignments.remove(k);
+    cfg["assignments"] = assignments;
+    if (cfg["globalId"] == id)
+      cfg["globalId"] = "generic";
+  } else if (op.endsWith(".create") || op.endsWith(".update") ||
+             op.endsWith(".duplicate")) {
+    if (!op.endsWith(".create") && idx < 0) {
+      reply(outcome(false));
+      return;
+    }
+    auto row = idx >= 0 ? list[idx].toObject() : Obj{};
+    for (auto k :
+         {"name", "asset", "beep", "source", "text", "duration", "seconds"})
+      if (p.contains(k))
+        row[k] = p[k];
+    auto a = row["asset"].toString();
+    if (row["name"].toString().trimmed().isEmpty() ||
+        !QRegularExpression(
+             "^(preset:(generic|friends|family|business|busy)|[a-f0-9]{32})$")
+             .match(a)
+             .hasMatch()) {
+      reply(outcome(false, "invalid-greeting"));
+      return;
+    }
+    if (!op.endsWith(".update")) {
+      id = uid();
+      row["id"] = id;
+      list.append(row);
+    } else
+      list[idx] = row;
+  } else {
+    reply(outcome(false, "unsupported-command"));
+    return;
+  }
+  cfg["greetings"] = list;
+  writePreferences("phone-voicemail", cfg);
+  publish("voicemail.greetings.changed", Obj{});
+  reply({{"ok", true}, {"id", id}});
+}

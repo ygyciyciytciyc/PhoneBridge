@@ -1,0 +1,40 @@
+package dev.localworkbench.phonebridge
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class BluetoothPresenceTest {
+    private val saved = ByteArray(32) { it.toByte() }
+    private val other = ByteArray(32) { (it + 1).toByte() }
+    private val peers = mapOf("other phone" to other, "my receiver" to saved)
+
+    @Test fun desktopAndAndroidUseTheSameAdvertisementFormat() {
+        fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+        assertEquals("0100430d85df485634db", hex(BluetoothPresence.beacon(saved, "pc/example", 1, false, 12345)))
+        assertEquals("018128efa63a5f02b60f", hex(BluetoothPresence.beacon(saved, "paired-phone", 2, true, 12345)))
+    }
+
+    @Test fun recognizesEverySavedPeerAndKeepsOffersOnWifi() {
+        for ((peer, key) in peers) {
+            val packet = BluetoothPresence.beacon(key, peer, 80, false, 40)
+            assertEquals(10, packet.size)
+            val found = requireNotNull(BluetoothPresence.recognize(packet, peers, 41))
+            assertEquals(peer, found.peer)
+            assertFalse(found.looking)
+            assertTrue(found.maxAgeMs > 80 * BluetoothPresence.DWELL_MS)
+            assertTrue(BluetoothPresence.acceptsSalt(key, peer, found.salt, 40))
+            assertFalse(BluetoothPresence.acceptsSalt(other, "unrelated", found.salt, 40))
+            assertNull(BluetoothPresence.recognize(packet, peers - peer, 40))
+            assertNull(BluetoothPresence.recognize(packet, peers, 43))
+        }
+    }
+
+    @Test fun cannotChangeWhoIsSearchingOrReflectOwnBeacon() {
+        val packet = BluetoothPresence.beacon(saved, "my receiver", 1, true, 18)
+        assertTrue(requireNotNull(BluetoothPresence.recognize(packet, peers, 18)).looking)
+        assertNull(BluetoothPresence.recognize(packet, mapOf("my sender" to saved), 18))
+        assertNull(BluetoothPresence.recognize(packet.copyOf().apply { this[1] = 0 }, peers, 18))
+        assertNull(BluetoothPresence.recognize(packet.copyOf(9), peers, 18))
+        assertFalse(packet.contentEquals(BluetoothPresence.beacon(saved, "my receiver", 1, true, 19)))
+    }
+}

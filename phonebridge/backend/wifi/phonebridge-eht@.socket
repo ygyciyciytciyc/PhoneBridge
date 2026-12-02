@@ -1,0 +1,11 @@
+[Unit]
+Description=PhoneBridge Wi-Fi 7 radio socket for UID %i
+
+[Socket]
+ListenStream=/run/phonebridge-eht-%i.sock
+SocketUser=%i
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=PhoneBridge desktop companion
+After=graphical-session-pre.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart="%h/.local/lib/phonebridge/current/bin/cachyos-companiond" --defer-calls
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=5
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

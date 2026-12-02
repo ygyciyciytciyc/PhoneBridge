@@ -1,0 +1,3 @@
+# WebRTC Android dependency
+
+PhoneBridge Companion and Share use `io.github.webrtc-sdk:android:150.7871.09`. The [Android SDK release](https://github.com/webrtc-sdk/android/releases/tag/v150.7871.09) identifies its [WebRTC source revision](https://github.com/webrtc-sdk/webrtc/tree/bcc1cac333) and [build project](https://github.com/webrtc-sdk/webrtc-build/tree/3029d2c). The upstream [license](LICENSE) and [patent notice](PATENTS) accompany this distribution. Third-party components retain the licenses in the upstream [third-party tree](https://github.com/webrtc-sdk/webrtc/tree/bcc1cac333/third_party).

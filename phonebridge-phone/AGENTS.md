@@ -1,0 +1,7 @@
+# PhoneBridge Phone development
+
+- Keep Phone a self-contained native Kotlin, Material 3 and Compose default dialer. Build and install its APK independently. Keypad, Android contacts, history, favorites, incoming and active calls must work with Companion absent or stopped.
+- Keep desktop connections, trust, keys, Wi-Fi permissions, file sharing and integration settings in the optional PhoneBridge Companion. The dialer exposes its signature-protected, explicitly addressed local call service to the signed Companion. Update and verify both copies of the wire contract when its fields change.
+- Use real Android Telecom call state and runtime capabilities. Let Android handle emergency calling. Public video surfaces require a supporting carrier call. Keep unsupported privileged audio and OEM features explicit.
+- Use the installed official Android CLI and Android development skills, Gradle Kotlin DSL, JDK 17 and the checked-in wrapper. Build locally in Fish on CachyOS. Run unit tests, lint and physical USB instrumentation on the selected S26. Visually inspect fresh screenshots after UI changes and check the app-specific hierarchy and logs.
+- Use user-authorized real calls for carrier tests. Use fictional numbers with ACTION_DIAL and synthetic data for routine checks. Get approval for changes to device-wide settings. Keep local Git checkpoints. Keep credentials, generated builds, private data and physical verification captures outside Git.
