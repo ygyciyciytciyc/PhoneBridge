@@ -1,0 +1,2 @@
+<resources><string name="app_name">PhoneBridge Share</string>
+<style name="Theme.Share" parent="android:style/Theme.Material.NoActionBar"><item name="android:windowBackground">#15151E</item><item name="android:colorAccent">#BEA9FF</item></style></resources>

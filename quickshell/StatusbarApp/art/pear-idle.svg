@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72">
+  <defs>
+    <linearGradient id="base" x2=".8" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#151a55"/><stop offset=".42" stop-color="#3845c3"/><stop offset=".82" stop-color="#9463ef"/><stop offset="1" stop-color="#cba2f6"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#8586ff"/><stop offset=".48" stop-color="#7f50df"/><stop offset="1" stop-color="#4c35af"/>
+    </linearGradient>
+    <linearGradient id="light"><stop stop-color="#6477ec"/><stop offset=".5" stop-color="#c2aaff"/><stop offset="1" stop-color="#a7adff"/></linearGradient>
+  </defs>
+  <rect width="72" height="72" rx="8" fill="url(#base)"/>
+  <path d="M-5 24C10 22 17 42 32 41S54 19 77 17L76 30C57 28 51 48 31 48S9 27-5 29Z" fill="url(#wave)"/>
+  <path d="M-4 24C12 22 18 42 33 41S54 19 76 17" fill="none" stroke="url(#light)" stroke-width="1.9"/>
+  <path d="M-3 72C18 62 25 46 41 45S62 36 76 33V73Z" fill="#b18aff" opacity=".58"/>
+  <path d="M-3 73C18 62 25 46 41 45S62 36 75 33" fill="none" stroke="#d0aeff" stroke-width="1.2" opacity=".8"/>
+</svg>

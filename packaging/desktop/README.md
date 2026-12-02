@@ -1,0 +1,94 @@
+# PhoneBridge Desktop
+
+This package includes the native Linux companion, its command-line client, the radio and audio helpers, and the complete custom Quickshell bar. The bar displays incoming and active SIM calls and sends your answer or decline back to the handset. Install it in the graphical account that owns your audio devices.
+
+For clipboard sharing, pair the phone and turn on **Allow clipboard with this phone** in the connection panel. Then open **Clipboard** in PhoneBridge Share. The desktop does not watch the clipboard until an authorized phone starts a two-way session.
+
+## Install on CachyOS or Arch Linux
+
+Use an x86-64 Hyprland session with Wayland, a Wi-Fi Direct capable adapter managed by NetworkManager, and PipeWire with WirePlumber. Bluetooth hands-free support on the PC is needed for PC call audio. The binaries were built on CachyOS with Qt 6.12 and the bar was checked with Quickshell 0.3.2. If a library version differs on your system, the source package includes build instructions.
+
+1. Install the runtime packages on an up-to-date system. Pacman will skip packages you already have.
+
+   ```sh
+   sudo pacman -S --needed quickshell qt6-base qt6-declarative qt6-wayland qt6-svg qt6-5compat qt6-multimedia \
+     libsoup3 libphonenumber openssl sqlite libpipewire libpulse gstreamer libsndfile \
+     pipewire pipewire-pulse wireplumber bluez bluez-utils networkmanager wpa_supplicant dnsmasq iw iproute2 \
+     wl-clipboard python python-gobject python-dbus python-cryptography qrencode zenity mpv ffmpeg gst-plugins-good
+   ```
+
+   On a fresh system where NetworkManager will manage Wi-Fi, enable the radio services with `sudo systemctl enable --now NetworkManager.service bluetooth.service`.
+
+2. From the extracted `PhoneBridge-Desktop` directory, check the package and install it. Run the installer as your normal desktop user in a terminal inside Hyprland.
+
+   ```sh
+   sha256sum -c FILES.sha256
+   python3 install.py
+   systemctl --user daemon-reload
+   systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE
+   systemctl --user enable --now phonebridge.service
+   ```
+
+3. Start the bar from a terminal inside Hyprland. On a new setup, enable its user service so it starts again with the graphical session.
+
+   ```sh
+   systemctl --user enable --now phonebridge-bar.service
+   "$HOME/.local/bin/phonebridge-bar" ipc call call-previews play incoming-voice
+   ```
+
+   An incoming-call preview should appear under the clock. Open the battery/phone button to see the companion panel. To preview the active-call controls, run the same command with `live-voice`. Use `"$HOME/.local/bin/phonebridge-bar" ipc call call-previews picker` to open the full preview menu.
+
+   Keep one copy of this bar running per session. If your dotfiles already launch the custom PhoneBridge bar, keep that instance or switch its startup entry to the packaged bar at your next login. Starting both produces duplicate panels. If you already run an older backend, restart `phonebridge.service` when you are between calls so it picks up the new executable and graphical environment.
+
+   On a Hyprland setup that manages its own autostart, check `systemctl --user is-active graphical-session.target`. If it reports `inactive`, put this startup entry in your Hyprland configuration so the desktop chooser and bar have the session’s Wayland display at each login.
+
+   ```ini
+   exec-once = sh -c 'systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE && systemctl --user start phonebridge-bar.service'
+   ```
+
+The installer puts versioned releases in `~/.local/lib/phonebridge/releases/` and links the current one at `~/.local/lib/phonebridge/current`. It registers two user services and two launchers. It supplies the daemon’s audio helpers under `~/.config/quickshell/CallApp/`, filling missing assets when a custom widget already exists. It keeps existing dotfiles, pairing data and audio preferences. It prints a backup path when it replaces a previous launcher or unit.
+
+These are the two call cards rendered by the packaged bar with a test caller.
+
+| Incoming SIM call | Active SIM call |
+| --- | --- |
+| ![Ringing card with Answer and Decline](images/incoming-call.png) | ![Active call with controls and End call](images/active-call.png) |
+
+## Connect a phone
+
+1. Install **PhoneBridge Phone** and **PhoneBridge Companion** on the handset. Select PhoneBridge Phone in **Settings → Apps → Choose default apps → Phone app**.
+2. In Companion, open **Direct Wi-Fi → Find nearby desktops** and grant Nearby devices access. On the PC, open the battery/phone panel, choose **Pair phone → Wi-Fi Direct**, and select the handset. Select the PC on the phone and accept the connection prompt. The PC owns this group.
+3. Choose **Pairing code** in the desktop panel. Scan the displayed invitation with the handset or paste the invitation into Companion’s pairing screen. Confirm that the panel reports **Connected**.
+4. In Companion, enable **Desktop Mode** and **Settings → Calls → Cellular calls**. The Calls page should show **PhoneBridge Phone · Connected**. To see the handset’s contacts on the PC, enable **Settings → Data sync → Contacts**, grant Contacts access, and tap **Sync enabled data now**.
+5. Turn on live desktop call controls. This setting persists across restarts.
+
+   ```sh
+   "$HOME/.local/bin/companionctl" calls.arm '{"enabled":true}'
+   "$HOME/.local/bin/companionctl" status
+   "$HOME/.local/bin/companionctl" device.dialer.probe
+   ```
+
+   Look for `widget`, `connected`, and `callsArmed` set to `true` in the status. Ring the handset from another phone to try the real card. The handset can keep its locked screen asleep once the desktop confirms it has displayed the incoming call.
+
+## Hear and speak through the PC
+
+Pair the handset with the PC under Android’s **Bluetooth** settings and enable **Calls** for the paired PC. In the desktop companion panel under **Call audio**, select the handset. With the phone connected over Wi-Fi Direct, the panel should show **Bluetooth hands-free connected**. If your PC uses wireless stereo earbuds, a separate USB or wired microphone lets the earbuds stay in stereo playback. A RØDE microphone and Technics earbuds were used for the two-way voice test.
+
+To pin the microphone and speakers on a system with several audio devices, find their names with `pactl list short sources` and `pactl list short sinks`. Find the paired phone address with `bluetoothctl devices Paired`. Substitute your own values below. The helper restarts WirePlumber, so run it between calls.
+
+```sh
+python3 "$HOME/.local/lib/phonebridge/current/bin/voice_routes.py" \
+  --phone 'AA:BB:CC:DD:EE:FF' --input 'YOUR_MIC_SOURCE' --output 'YOUR_PLAYBACK_SINK'
+```
+
+## If something is missing
+
+| Symptom | What to check |
+| --- | --- |
+| The preview command cannot find a running instance | Launch `~/.local/bin/phonebridge-bar` in a Hyprland terminal or inspect `journalctl --user -u phonebridge-bar.service -b`. When running the original dotfiles copy, target that copy with `qs --path "$HOME/.config/quickshell/shell.qml" ipc call call-previews picker`. |
+| Previews work but real calls do not appear | Check `companionctl status`, the default Android phone app, **Desktop Mode**, **Cellular calls**, and `callsArmed`. The backend log is available with `journalctl --user -u phonebridge.service -b`. |
+| The devices see each other but fail to connect | Check that NetworkManager manages a Wi-Fi adapter with P2P support. If UFW filters the group, the included helper opens DHCP and port 41846 on that interface only. For an adapter called `wlan0`, run `fish support/firewall.fish allow 'p2p-wlan0+'` from the extracted directory. Substitute your adapter from `iw dev`. Use `remove` in place of `allow` to undo it. |
+| The call card works but audio stays on the phone | Check that Android has enabled **Calls** for the PC, select the paired handset under **Call audio**, and inspect the PC microphone and playback device. |
+| An unrelated tile is empty | The bar includes the custom clock, weather and other widgets. Optional integrations include ML4W desktop actions, SwayNotificationCenter, GNOME calendar data and Pear media. The phone panel and call cards use the bundled widget and daemon. |
+
+The weather widget defaults to Berlin. Its location, latitude, longitude and time zone can be set for the bar process using `PHONEBRIDGE_WEATHER_LOCATION`, `PHONEBRIDGE_WEATHER_LATITUDE`, `PHONEBRIDGE_WEATHER_LONGITUDE`, and `PHONEBRIDGE_WEATHER_TIMEZONE`. Quickshell also documents how to address an IPC handler from a terminal. [Quickshell IPC reference](https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/IpcHandler/)

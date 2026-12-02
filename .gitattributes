@@ -1,0 +1,6 @@
+# The Android wrappers must work on both Unix and Windows checkouts.
+gradlew text eol=lf
+*.bat text eol=crlf
+*.sh text eol=lf
+*.fish text eol=lf
+*.jar binary

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+launcher=$(readlink -f -- "$0")
+root=$(dirname -- "$(dirname -- "$launcher")")
+exec qs --path "$root/quickshell/shell.qml" "$@"

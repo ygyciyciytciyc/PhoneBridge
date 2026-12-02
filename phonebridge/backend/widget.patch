@@ -1,0 +1,843 @@
+--- a/PhoneCompanion.qml
++++ b/PhoneCompanion.qml
+@@ -27,7 +27,7 @@
+     readonly property bool editingGreeting: page === "greeting-editor" || (page === "tone-files" && fileReturn === "greeting-editor")
+     onEditingGreetingChanged: if (!editingGreeting) greetingEditor.release()
+     onPageChanged: leaveAudition()
+-    Connections { target:phone; function onIsOpenChanged() { if(!phone.isOpen) { phone.leaveAudition(); if (phone.editingGreeting) phone.page = "voicemail-settings" } } }
++    Connections { target:phone; function onIsOpenChanged() { if(phone.isOpen && phone.page === "keypad") keypad.resetDraft(); if(!phone.isOpen) { phone.leaveAudition(); if (phone.editingGreeting) phone.page = "voicemail-settings" } } }
+     property string page: "keypad"
+     property string selectedNumber: ""
+     property string selectedName: ""
+@@ -204,6 +204,7 @@
+                 }
+                 PhoneDialPad {
+                     id: keypad; anchors.fill: parent; visible: phone.page === "keypad"
++                    fallbackNumber: phone.book.history.find(row => row.direction === "outgoing" && phone.book.dialable(row.number))?.number || ""
+                     prefix: "keypad"; book: phone.book; available: !phone.session.hasCard
+                     onDial: (mode,number) => phone.dial(mode,number)
+                     onAddRequested: number => phone.startAdd(number)
+@@ -213,18 +214,68 @@
+                 ColumnLayout {
+                     anchors.fill:parent;visible:phone.page==="bridge"
+                     PhoneText {text:phone.live.connected?"PhoneBridge connected":"Pair PhoneBridge";font.pixelSize:20;font.weight:Font.DemiBold}
+-                    PhoneText {Layout.fillWidth:true;wrapMode:Text.WordWrap;text:phone.live.connected?"Associate this PC in the phone’s Bluetooth settings. Bind the phone’s Bluetooth address below to enable HFP.":"Scan this invitation with the phone camera. Confirm the desktop in PhoneBridge.";color:Theme.muted}
+-                    Image {Layout.alignment:Qt.AlignHCenter;Layout.fillHeight:true;Layout.fillWidth:true;visible:!phone.live.connected && !!phone.live.qr;source:phone.live.qr;fillMode:Image.PreserveAspectFit;cache:false}
+-                    CallButton {visible:!phone.live.connected;text:"New pairing code";onClicked:phone.live.pair()}
+-                    TextField {id:btAddress;visible:phone.live.connected;Layout.fillWidth:true;placeholderText:"Phone Bluetooth address"}
+-                    RowLayout {visible:phone.live.connected;Layout.fillWidth:true
+-                        PhoneText {text:"Answer to voicemail";color:Theme.muted}
+-                        Repeater {model:[0,15,25,40];delegate:CallButton {
+-                            required property int modelData;text:modelData?modelData+" s":"Off";active:phone.live.voicemailDelay===modelData
+-                            onClicked:phone.live.voicemailDelay=modelData
+-                        }}
+-                    }
+-                    CallButton {visible:phone.live.connected;text:"Bind hands-free device";enabled:/^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(btAddress.text);onClicked:phone.live.send({op:"bind",payload:{address:btAddress.text}})}
++                    PhoneText {Layout.fillWidth:true;wrapMode:Text.WordWrap;text:phone.live.connected
++                        ? [phone.live.status.wifiStandard || "Direct Wi-Fi",phone.live.status.wifiFrequencyMHz ? phone.live.status.wifiFrequencyMHz+" MHz" : ""].filter(x=>x).join(" · ")
++                        : "Find nearby desktops in Companion, then choose the phone here. A new phone also needs the pairing code.";color:Theme.muted}
++                    Image {Layout.alignment:Qt.AlignHCenter;Layout.fillHeight:true;Layout.fillWidth:true;visible:!!phone.live.qr;source:phone.live.qr;fillMode:Image.PreserveAspectFit;cache:false}
++                    RowLayout {
++                        CallButton {text:"Send files";visible:phone.live.connected;onClicked:phone.live.send({op:"files.pick"})}
++                        CallButton {text:"Wi-Fi Direct";onClicked:phone.live.send({op:"p2p.choose"})}
++                        CallButton {text:"Pairing code";onClicked:phone.live.pair()}
++                        CallButton {visible:!!phone.live.qr;text:"Hide";onClicked:phone.live.qr=""}
++                    }
++                    RowLayout {
++                        visible: phone.live.connected
++                        PhoneText { text: "Call audio"; color: Theme.muted }
++                        ComboBox {
++                            id: voicePhone
++                            Layout.fillWidth: true
++                            Accessible.name: "Bluetooth phone for PC call audio"
++                            model: [{name:"Phone audio only", address:""}].concat(phone.live.voice.phones || [])
++                            textRole: "name"
++                            valueRole: "address"
++                            currentIndex: Math.max(0, model.findIndex(item => item.address === (phone.live.voice.bound || "")))
++                            enabled: !phone.live.calls.length
++                            onActivated: phone.live.send({op:"voice.bind",payload:{address:currentValue}})
++                        }
++                    }
++                    PhoneText {
++                        Layout.fillWidth: true
++                        visible: phone.live.connected && !!phone.live.voice.bound
++                        text: phone.live.desktop.voiceActive ? "Bluetooth call audio active" :
++                              phone.live.desktop.hfp ? "Bluetooth hands-free connected" : "Waiting for Bluetooth hands-free"
++                        color: Theme.muted
++                    }
++                    CheckBox {
++                        visible: phone.live.connected
++                        text: "Allow clipboard with this phone"
++                        checked: phone.live.clipboardState.allowed === true
++                        onClicked: phone.live.send({op:"clipboard.allow",payload:{enabled:checked}})
++                    }
++                    CallButton {
++                        visible: phone.live.clipboardState.sync === true
++                        text: "Send PC clipboard now"
++                        onClicked: phone.live.send({op:"clipboard.push"})
++                    }
++                    CheckBox {
++                        text: "Bluetooth discovery for saved phones"
++                        checked: phone.live.shareDiscovery.enabled === true
++                        onClicked: phone.live.send({op:"files.discovery.set",payload:{enabled:checked}})
++                    }
++                    Repeater {
++                        model: phone.live.shareDiscovery.nearby || []
++                        delegate: RowLayout {
++                            required property var modelData
++                            PhoneText { Layout.fillWidth:true; text:modelData.name + " · Nearby over Bluetooth"; color:Theme.muted }
++                            CallButton { visible:!phone.live.connected; text:"Connect over Wi-Fi Direct"
++                                onClicked:phone.live.send({op:"files.connect",payload:{id:modelData.id}}) }
++                        }
++                    }
++                    PhoneText {Layout.fillWidth:true;visible:!!phone.live.shareState.message;text:phone.live.shareState.message || "";color:Theme.muted}
++                    RowLayout {
++                        TextField {id:shareName;Layout.fillWidth:true;placeholderText:phone.live.desktop.shareName || "CachyOS";maximumLength:48}
++                        CallButton {text:"Save sharing name";enabled:shareName.text.trim().length>0;onClicked:{phone.live.send({op:"files.name",payload:{name:shareName.text.trim()}});shareName.clear()}}
++                    }
+                     PhoneText {Layout.fillWidth:true;text:phone.live.message;color:Theme.muted}
+                 }
+                 PhoneContacts {
+--- a/PhoneContacts.qml
++++ b/PhoneContacts.qml
+@@ -10,7 +10,8 @@
+     required property bool available
+     property alias search: query.text
+     readonly property var results: book.contacts.filter(p => book.matches(p, query.text))
+-    readonly property var person: results.find(p => book.key(p.number) === book.key(selectedNumber)) || results[0] || null
++    property string numberlessId: ""
++    readonly property var person: results.find(p => numberlessId ? p.contactId === numberlessId && !p.number : !!selectedNumber && book.key(p.number) === book.key(selectedNumber)) || results[0] || null
+     signal selected(string number)
+     signal quick(string number)
+     signal dial(string mode, string number)
+@@ -27,11 +28,11 @@
+             delegate: AbstractButton {
+                 id: row
+                 required property var modelData
+-                readonly property bool chosen: view.person?.number === modelData.number
++                readonly property bool chosen: view.person === modelData
+                 width: ListView.view.width; height: 36; padding: 0; hoverEnabled: true
+                 Accessible.name: modelData.name + (modelData.favorite ? ", favorite" : "")
+                 objectName: "contact-" + view.book.key(modelData.number)
+-                onClicked: view.selected(modelData.number)
++                onClicked: {view.numberlessId = modelData.number ? "" : modelData.contactId; view.selected(modelData.number)}
+                 background: Rectangle { radius: 9; color: row.chosen ? "#4c3b64" : row.hovered ? Theme.hover : "transparent"; border.width: row.visualFocus || row.chosen ? 1 : 0; border.color: row.visualFocus ? Theme.primary : "#6b527f" }
+                 contentItem: Item {
+                     RowLayout {
+@@ -57,17 +58,17 @@
+                 Item { Layout.fillWidth: true }
+                 CallButton {
+                     implicitWidth: 29; implicitHeight: 27; symbol: "star"; iconInk: view.person?.favorite ? "#f0c873" : Theme.muted
+-                    active: !!view.person?.favorite; objectName: "favorite"; accessibleLabel: active ? "Remove favorite" : "Add favorite"
++                    enabled: !!view.person?.number; active: !!view.person?.favorite; objectName: "favorite"; accessibleLabel: active ? "Remove favorite" : "Add favorite"
+                     onClicked: view.book.favorite(view.person.number)
+                 }
+             }
+             Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
+             ContactBadge { person: view.person; Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 61; Layout.preferredHeight: 61 }
+             PhoneText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: view.person?.name || ""; font.pixelSize: 22; font.weight: Font.DemiBold }
+-            PhoneText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: view.person?.number || ""; color: Theme.muted; font.features: {"tnum":1} }
++            PhoneText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: view.person?.number || "No phone number"; color: Theme.muted; font.features: {"tnum":1} }
+             Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
+-            PhoneDialActions { Layout.fillWidth: true; enabled: view.available; prefix: "contact"; compact: view.width < 440; onDial: mode => view.dial(mode,view.person.number) }
+-            CallButton { Layout.fillWidth: true; symbol: "more"; text: "Quick actions"; implicitHeight: 33; objectName: "open-quick"; onClicked: view.quick(view.person.number) }
++            PhoneDialActions { Layout.fillWidth: true; enabled: view.available && !!view.person?.number; prefix: "contact"; compact: view.width < 440; onDial: mode => view.dial(mode,view.person.number) }
++            CallButton { Layout.fillWidth: true; enabled: !!view.person?.number; symbol: "more"; text: "Quick actions"; implicitHeight: 33; objectName: "open-quick"; onClicked: view.quick(view.person.number) }
+         }
+         PhoneText { anchors.centerIn: parent; visible: !view.person; text: "No matching contacts"; color: Theme.muted }
+     }
+--- a/PhoneDialPad.qml
++++ b/PhoneDialPad.qml
+@@ -12,11 +12,15 @@
+     property string fallbackNumber: ""
+     property alias number: field.text
+     readonly property var matched: book.person(number)
+-    readonly property string destination: number.trim() || fallbackNumber
++    property bool editingNumber: false
++    readonly property string offeredNumber: !editingNumber ? fallbackNumber : ""
++    readonly property string destination: number.trim() || offeredNumber
++    function resetDraft() { field.clear(); editingNumber = false }
+     signal dial(string mode, string number)
+     signal addRequested(string number)
+     spacing: compact ? 5 : 8
+     function insertDigit(digit) {
++        editingNumber = true
+         const start = field.selectionStart >= 0 ? field.selectionStart : field.cursorPosition
+         const end = field.selectionEnd >= 0 ? field.selectionEnd : start
+         if (field.length - (end-start) >= field.maximumLength) return
+@@ -46,7 +50,8 @@
+         PhoneField {
+             id: field; anchors.fill: parent; rightPadding: 38
+             font.pixelSize: pad.compact ? 14 : 22; font.features: {"tnum":1}
+-            placeholderText: pad.compact ? "Enter number" : "Enter a number"
++            placeholderText: pad.offeredNumber || (pad.compact ? "Enter number" : "Enter a number")
++            onTextEdited: pad.editingNumber = true
+             objectName: pad.prefix + "-number"; maximumLength: 48
+             validator: RegularExpressionValidator { regularExpression: /[+0-9*#(). \-\/]*/ }
+             onAccepted: if (pad.available && pad.book.dialable(pad.destination)) pad.dial("voice",pad.destination)
+--- a/RingtoneAudio.qml
++++ b/RingtoneAudio.qml
+@@ -23,7 +23,7 @@
+     property string prepMessage: ""
+     property string playbackMode: ""
+     readonly property bool auditioning: playbackMode === "preview" || playbackMode === "greeting-preview"
+-    readonly property bool realRing: live.connected && live.incoming
++    readonly property bool realRing: live.connected && live.incoming && !live.desktop.nativeMedia
+     readonly property string sharedTone: live.tone(realRing ? live.current.number : "")
+     readonly property bool quietProfile: prefs.source === "silent" || (prefs.source === "phone" && !sharedTone)
+     readonly property string ringingCall: realRing ? "live/"+live.current.id : session.incoming || session.outgoing
+@@ -36,7 +36,7 @@
+     property var queue: []
+     property var pausedPlayers: []
+     property bool mediaHeld: false
+-    readonly property bool inConversation: (live.connected && live.calls.length>0) || session.inCall || !!session.mailbox || session.outgoing || session.incoming
++    readonly property bool inConversation: (live.connected && !live.desktop.nativeMedia && live.calls.length>0) || session.inCall || !!session.mailbox || session.outgoing || session.incoming
+     readonly property string sourceName: sources.find(s => s.key === prefs.source)?.name || "Built-in ringtone"
+     readonly property var pear: Mpris.players.values.find(p => /youtube.?music|pear.?desktop/i.test([p.dbusName,p.identity,p.desktopEntry].join(" "))) || null
+     Settings { id: storage; location: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + "/quickshell/phone-ringtone.ini" }
+@@ -143,7 +143,31 @@
+         if (!prefs.pearUrl.trim()) { prepMessage="Enter a YouTube Music song or playlist URL."; return }
+         prepMessage="Preparing a 20-second excerpt…"; send({op:"prepare",url:prefs.pearUrl,start:prefs.start})
+     }
++    property var pearResults: []
++    function searchPear(query) {
++        if (query.trim()) live.send({op:"pear.search", payload:{query:query.trim()}})
++    }
+     function usePearTrack() {
++        if (live.desktop.nativeMedia) live.send({op:"pear.current"})
++        else useMprisTrack()
++    }
++    Connections {
++        target: audio.live
++        function onPearResult(result) {
++            if (result.operation === "pear.search") {
++                audio.pearResults = result.tracks || []
++                audio.prepMessage = result.ok ? (audio.pearResults.length ? "" : "No tracks found.") : "Pear search is unavailable."
++            } else if (result.operation === "pear.current") {
++                const url = result.data?.url || ""
++                if (url) { audio.setPref("pearUrl",url); audio.prepare() }
++                else audio.useMprisTrack()
++            }
++        }
++        function onPreferencesChanged(name) {
++            if (name === "phone-ringtone") { storage.sync(); audio.prefs=Object.assign({},audio.defaults,audio.read(storage,"preferences",{})) }
++        }
++    }
++    function useMprisTrack() {
+         const metadata=pear?.metadata || {}
+         let url=String(metadata["xesam:url"] || "")
+         if (!url.startsWith("https://")) {
+--- a/BridgeCallCard.qml
++++ b/BridgeCallCard.qml
+@@ -1,97 +1,83 @@
+ import QtQuick
+-import QtQuick.Layouts
+ import Quickshell
+-import qs.AttachedPanels
+-import qs.StatusbarApp.BarTheme
+ 
+-AttachedPanel {
+-    id: panel
++Scope {
++    id: carrier
+     required property LivePhoneBridge live
+-    required property VoicemailStore library
+-    panelKey:"phonebridge-live"; managedFocus:false
+-    isOpen:!!live.current && live.connected && (PanelState.bar?.barEnabled ?? true)
+-    bodyWidth:410; bodyHeight:content.implicitHeight+PanelState.clockDrop+31
+-    property string customGreeting:""
+-    property bool mailOpen:false
+-    readonly property bool muted:call.hfpRef?!!live.desktop.muted:live.handsetMuted
+-    property bool keypadOpen:false
+-    property string automaticAttempt:""
+     readonly property var call: live.current || ({})
+-    readonly property var allowed: (call.capabilities||[]).concat(call.hfpRef ? (live.desktop.capabilities||[]) : [])
+-    function has(op){return !call.protected && allowed.includes(op)}
+-    onCallChanged: if((call.id||"") !== panel.lastId){customGreeting="";mailOpen=false;choose.visible=false;keypadOpen=false;lastId=call.id||""}
+-    property string lastId:""
+-    readonly property string autoId: live.voicemailDelay>0 && live.calls.length===1 && live.incoming
+-        && call.automaticVoicemailEligible && has("voicemail") && ["DESKTOP_READY","DESKTOP_EXCLUSIVE"].includes(live.status.route)
+-        ? call.id : ""
+-    function voicemail(automatic) {
+-        const g=(!automatic && library.lookup(customGreeting)) || library.forNumber(call.number)
+-        live.control("voicemail",{asset:g.asset,beep:library.beepFor(g),seconds:library.prefs.seconds,automatic})
++    readonly property bool hasCard: live.connected && !!call.id
++    readonly property string device: live.status.model || "PhoneBridge Phone"
++    readonly property var temporaryParty: ({name:call.contactName || "", number:call.number || ""})
++    readonly property string contact: temporaryParty.name || temporaryParty.number || "Unknown caller"
++    readonly property string temporaryContact: contact
++    readonly property bool incoming: hasCard && ["INCOMING","RINGING","WAITING"].includes(call.state) && call.direction !== "outgoing"
++    readonly property bool outgoing: hasCard && ["DIALING","CONNECTING"].includes(call.state) && !incoming
++    readonly property bool received: has("video.accept") && has("video.reject")
++    readonly property double requestedAt: call.videoRequestedAt || 0
++    property double dismissedAt: 0
++    readonly property bool waitingForVideo: hasCard && requestedAt > 0 && requestedAt !== dismissedAt
++    readonly property string mode: call.videoState === "video" ? "video" : "voice"
++    readonly property bool inCall: hasCard && !incoming && !outgoing
++    readonly property string liveMode: inCall ? mode : ""
++    readonly property string temporaryKey: incoming ? "incoming-"+mode : outgoing ? "outgoing-"+mode : received ? "request-received" : waitingForVideo ? "request-sent" : ""
++    readonly property var mailbox: null
++    readonly property bool muted: live.handsetMuted
++    readonly property bool speaker: call.audioRoute === "speaker"
++    readonly property bool camera: false
++    readonly property bool sharing: false
++    readonly property bool swapped: false
++    readonly property string videoSource: live.videoId === call.id ? live.videoSource : ""
++    readonly property string elapsed: {
++        if (call.state === "HOLDING") return "On hold"
++        if (call.state === "DISCONNECTING") return "Ending call"
++        if (!call.connectedAt) return "In call"
++        const seconds = Math.max(0, Math.floor((now-call.connectedAt)/1000))
++        return Math.floor(seconds/60) + ":" + String(seconds%60).padStart(2,"0")
+     }
+-    function arm() {
+-        autoAnswer.stop()
+-        if(!autoId || automaticAttempt===autoId)return
+-        const remaining=Number(call.createdAt)+live.voicemailDelay*1000-Date.now()
+-        if(remaining < -2000)return
+-        autoAnswer.interval=Math.max(100,remaining);autoAnswer.start()
++    property double now: Date.now()
++    Timer { interval: 1000; repeat: true; running: carrier.inCall; triggeredOnStart: true; onTriggered: carrier.now = Date.now() }
++    property bool minimized: false
++    property bool voicemailMenu: false
++    property string toolsPage: ""
++    property string digits: ""
++    property int serial: 0
++    readonly property string callId: call.id || ""
++    readonly property string stage: callId+"/"+temporaryKey+"/"+liveMode
++    onStageChanged: { serial++; voicemailMenu = false }
++    onCallIdChanged: { dismissedAt=0; minimized=false; toolsPage=""; digits="" }
++    function has(action) {
++        return hasCard && live.desktop.callsArmed !== false && !call.protected &&
++            (action === "open" || (call.capabilities || []).includes(action))
+     }
+-    onAutoIdChanged: arm()
+-    Connections {target:live;function onVoicemailDelayChanged(){panel.arm()}}
+-    Timer {id:autoAnswer;onTriggered:{if(panel.autoId && panel.automaticAttempt!==panel.autoId){
+-        panel.automaticAttempt=panel.autoId;panel.voicemail(true)
+-    }}}
+-    Connections {target:live;function onPresentationRequested(callId){
+-        if(panel.visible && panel.isOpen && panel.call.id===callId && panel.reveal>.05)
+-            live.send({op:"presented",payload:{callId}})
+-        else {panel.waiting=callId;paintCheck.restart()}
+-    }}
+-    property string waiting:""
+-    Timer {id:paintCheck;interval:45;onTriggered:{
+-        if(panel.visible && panel.isOpen && panel.reveal>.05 && panel.call.id===panel.waiting)
+-            live.send({op:"presented",payload:{callId:panel.waiting}})
+-    }}
+-    ColumnLayout {
+-        id:content;anchors.fill:parent;spacing:7
+-        RowLayout {Layout.fillWidth:true
+-            PhoneText {Layout.fillWidth:true;text:panel.call.provider==="cellular"?"Samsung Phone":(panel.call.provider||"");color:Theme.muted;font.pixelSize:12}
+-            PhoneText {text: (panel.call.state||"").replace(/_/g," ");color:Theme.primary;font.pixelSize:12} }
+-        PhoneText {Layout.fillWidth:true;text:panel.call.contactName || panel.call.number || "Unknown caller";font.pixelSize:21;font.weight:Font.DemiBold}
+-        Image {Layout.fillWidth:true;Layout.preferredHeight:visible?170:0;visible:live.videoId===panel.call.id && !!live.videoSource;source:visible?live.videoSource:"";cache:false;fillMode:Image.PreserveAspectFit}
+-        RowLayout {visible:!!live.upgradeId && live.upgradeId===panel.call.id;Layout.fillWidth:true
+-            CallButton {text:"Receive video";onClicked:live.control("video.accept")}
+-            CallButton {text:"Keep voice";onClicked:live.control("video.reject")}
++    function send(action, extra) {
++        return has(action) && live.control(action, extra || {})
++    }
++    function canControl(action) {
++        switch (action) {
++        case "mute": return has("mute")
++        case "speaker": return has(speaker ? "transfer.phone" : "transfer.speaker")
++        case "keypad": return has("dtmf")
++        case "video": return has("video.request")
++        case "voice": return has("video.disable")
++        case "more": return true
++        default: return false
+         }
+-        Repeater {model:live.calls.length>1?live.calls:[];delegate:CallButton {required property var modelData;text:modelData.contactName||modelData.number||modelData.state;onClicked:live.selectedId=modelData.id}}
+-        RowLayout {Layout.fillWidth:true
+-            CallButton {Layout.fillWidth:true;visible:live.incoming && panel.has("answer");text:"Answer";symbol:"phone";fill:"#237952";onClicked:live.control("answer")}
+-            CallButton {visible:live.incoming && panel.has("answer.video");text:"Receive video";onClicked:live.control("answer",{receiveVideo:true})}
+-            CallButton {Layout.fillWidth:true;visible:live.incoming && panel.has("reject");text:"Decline";symbol:"decline";fill:"#a72f50";onClicked:live.control("reject")}
+-            CallButton {visible:live.incoming && panel.has("voicemail");text:panel.mailOpen?"⌃":"⌄";accessibleLabel:"Voicemail options";onClicked:{panel.mailOpen=!panel.mailOpen;choose.visible=false}}
+-            CallButton {Layout.fillWidth:true;visible:!live.incoming && panel.has("hangup");text:"End call";symbol:"decline";fill:"#a72f50";onClicked:live.control("hangup")}
+-            CallButton {visible:panel.call.state==="ACTIVE" && panel.has("hold");text:"Hold";onClicked:live.control("hold")}
+-            CallButton {visible:panel.call.state==="HOLDING" && panel.has("resume");text:"Resume";onClicked:live.control("resume")}
++    }
++    function control(action) {
++        if (!canControl(action)) return
++        switch (action) {
++        case "mute": send("mute",{muted:!muted}); break
++        case "speaker": send(speaker ? "transfer.phone" : "transfer.speaker"); break
++        case "keypad": case "more": toolsPage = toolsPage === action ? "" : action; break
++        case "video": send("video.request"); break
++        case "voice": send("video.disable"); break
+         }
+-        RowLayout {Layout.fillWidth:true;visible:live.incoming && panel.mailOpen && panel.has("voicemail")
+-            CallButton {Layout.fillWidth:true;text:"Send to voicemail";symbol:"voicemail";onClicked:panel.voicemail(false)}
+-            CallButton {text:"Greeting";onClicked:choose.visible=!choose.visible}
+-        }
+-        ColumnLayout {id:choose;visible:false;Layout.fillWidth:true
+-            Repeater {model:choose.visible?library.greetings:[];delegate:CallButton {required property var modelData;Layout.fillWidth:true;text:modelData.name;onClicked:{panel.customGreeting=modelData.id;choose.visible=false}}}
+-        }
+-        RowLayout {Layout.fillWidth:true;visible:panel.call.state==="ACTIVE"
+-            CallButton {visible:panel.has("mute");text:panel.muted?"Unmute":"Mute";onClicked:live.control("mute",{muted:!panel.muted})}
+-            CallButton {visible:panel.has("dtmf");text:"Keypad";onClicked:panel.keypadOpen=!panel.keypadOpen}
+-            CallButton {visible:panel.has("conference") && live.calls.length===2;text:"Merge";onClicked:live.control("conference",{otherId:live.calls.find(c=>c.id!==panel.call.id).id})}
+-            CallButton {visible:panel.has("video.request");text:"Request video";onClicked:live.control("video.request")}
+-        }
+-        GridLayout {visible:panel.keypadOpen && panel.call.state==="ACTIVE";columns:3;Layout.fillWidth:true
+-            Repeater {model:"123456789*0#".split("");delegate:CallButton {required property string modelData;Layout.fillWidth:true;text:modelData;onClicked:live.control("dtmf",{tone:modelData})}}
+-        }
+-        RowLayout {Layout.fillWidth:true;visible:!live.incoming && panel.call.provider==="cellular" && panel.call.state==="ACTIVE"
+-            CallButton {visible:!!panel.call.hfpRef;text:"Use phone";onClicked:live.control("transfer.phone")}
+-            CallButton {text:"Use desktop";onClicked:live.control("transfer.desktop")}
+-            CallButton {visible:!!panel.call.hfpRef;text:"Take over";onClicked:live.control("takeover")}
+-        }
+-        PhoneText {visible:!!live.message;text:live.message;color:Theme.muted;Layout.fillWidth:true}
+     }
++    function tone(digit) { if (send("dtmf",{tone:digit})) digits=(digits+digit).slice(-36) }
++    function answer() { send("answer",{receiveVideo:mode === "video" && has("answer.video")}) }
++    function clearTemporary() { if (incoming) send("reject"); else if (outgoing) send("hangup"); else if (waitingForVideo) dismissedAt=requestedAt }
++    function respondToUpgrade(accept) { send(accept ? "video.accept" : "video.reject") }
++    function endCall() { send("hangup") }
++    function toggleOptions() { voicemailMenu=!voicemailMenu }
++    function fold() { minimized=!minimized; toolsPage="" }
+ }
+--- a/CallHub.qml
++++ b/CallHub.qml
+@@ -8,10 +8,10 @@
+     PhoneBook { id: directory; live: liveBridge }
+     VoicemailStore { id: greetings; book: directory }
+     CallSession { id: call; book: directory; voicemailStore: greetings }
+-    BridgeCallCard { live: liveBridge; library: greetings }
++    BridgeCallCard { id: carrier; live: liveBridge }
+     RingtoneAudio { id: ring; live: liveBridge; session: call; book: directory }
+     function play(key, party): bool {
+-        if (!call.play(key,party)) return false
++        if (carrier.hasCard || !call.play(key,party)) return false
+         if (PanelState.current) PanelState.dismiss(PanelState.current)
+         return true
+     }
+@@ -21,7 +21,7 @@
+         onRingRequested: party => { if (!call.hasCard) hub.play("incoming-voice",party) }
+     }
+     CallPicker { session: call; onChosen: key => hub.play(key) }
+-    CallCard { session: call }
++    CallCard { preview: call; bridge: carrier }
+     IpcHandler {
+         target: "call-previews"
+         function picker(): void { PanelState.toggle("call-picker") }
+--- a/CallCard.qml
++++ b/CallCard.qml
+@@ -8,7 +8,10 @@
+ 
+ AttachedPanel {
+     id: card
+-    required property CallSession session
++    required property CallSession preview
++    required property BridgeCallCard bridge
++    readonly property bool carrier: bridge.hasCard
++    readonly property var session: carrier ? bridge : preview
+     panelKey: "call-preview"
+     managedFocus: false
+     isOpen: session.hasCard && (PanelState.bar?.barEnabled ?? true)
+@@ -69,12 +72,27 @@
+     Binding { target: PanelState; property: "callCard"; value: card }
+     function expandLive(): void {
+         if (PanelState.current) PanelState.dismiss(PanelState.current)
+-        session.clearTemporary()
++        if (!carrier) session.clearTemporary()
+         if (session.minimized) session.fold()
+     }
+     property real entry: 1
+     NumberAnimation { id: enter; target: card; property: "entry"; from: 0; to: 1; duration: 210; easing.type: Easing.OutCubic }
+     Connections { target: card.session; function onSerialChanged(): void { enter.restart() } }
++
++    property string waiting: ""
++    function confirmVisible(id) {
++        if (carrier && bridge.incoming && bridge.callId === id && visible && isOpen && reveal > .05) {
++            bridge.live.send({op:"presented",payload:{callId:id}})
++            waiting=""
++        }
++    }
++    Connections { target: card.bridge.live; function onPresentationRequested(callId) {
++        card.waiting=callId; card.confirmVisible(callId)
++        if (card.waiting) paintCheck.restart()
++    }}
++    Timer { id: paintCheck; interval: 45; repeat: true; running: !!card.waiting
++        onTriggered: { if (!card.carrier || card.bridge.callId !== card.waiting) card.waiting=""; else card.confirmVisible(card.waiting) }
++    }
+ 
+     ColumnLayout {
+         id: flow
+@@ -102,7 +120,7 @@
+         RowLayout {
+             Layout.fillWidth: true; spacing: 7; visible: card.temp
+             CallButton {
+-                enabled: !(card.session.incoming && card.session.inCall)
++                enabled: card.carrier ? card.bridge.has(card.bridge.received ? "video.accept" : "answer") : !(card.session.incoming && card.session.inCall)
+                 visible: card.session.incoming || card.session.received
+                 Layout.fillWidth: true; Layout.preferredWidth: 1
+                 symbol: card.session.temporaryKey === "incoming-voice" ? "phone" : "video"
+@@ -112,7 +130,8 @@
+             CallButton {
+                 Layout.fillWidth: true; Layout.preferredWidth: 1
+                 symbol: card.session.incoming || card.session.outgoing ? "end" : card.session.received ? "phone" : "close"
+-                text: card.session.incoming ? "Decline" : card.session.received ? "Keep voice" : card.session.outgoing ? "Cancel" : "Cancel request"
++                text: card.session.incoming ? "Decline" : card.session.received ? "Keep voice" : card.session.outgoing ? "Cancel" : card.carrier && card.bridge.waitingForVideo ? "Hide request" : "Cancel request"
++                enabled: !card.carrier || card.bridge.waitingForVideo || card.bridge.has(card.bridge.received ? "video.reject" : card.bridge.incoming ? "reject" : "hangup")
+                 fill: card.session.incoming ? "#a73549" : Theme.surface_container_high; objectName: "secondary-action"
+                 onClicked: card.session.received ? card.session.respondToUpgrade(false) : card.session.clearTemporary()
+             }
+@@ -123,25 +142,35 @@
+             }
+         }
+         IncomingVoicemailMenu {
+-            Layout.fillWidth: true; session: card.session
+-            visible: card.session.incoming && card.session.voicemailMenu
++            Layout.fillWidth: true; session: card.preview
++            visible: !card.carrier && card.session.incoming && card.session.voicemailMenu
+         }
+         CallButton {
+-            Layout.fillWidth: true; visible: card.session.outgoing && card.session.voicemailMenu
++            Layout.fillWidth: true; visible: !card.carrier && card.session.outgoing && card.session.voicemailMenu
+             text: "Go to voicemail"; symbol: "voicemail"; iconInk: Theme.primary; objectName: "send-to-voicemail"
+             onClicked: card.session.reachVoicemail()
++        }
++        RowLayout {
++            visible: card.carrier && card.bridge.voicemailMenu && card.temp; Layout.fillWidth: true
++            CallButton { Layout.fillWidth:true; visible:card.bridge.has("answer.video"); text:"Answer with voice"; symbol:"phone"; onClicked:card.bridge.send("answer") }
++            CallButton { Layout.fillWidth:true; enabled:card.bridge.has("open"); text:"Open on phone"; symbol:"device"; onClicked:card.bridge.send("open") }
++        }
++        Repeater {
++            model:card.carrier && card.bridge.live.calls.length>1 ? card.bridge.live.calls : []
++            delegate:CallButton {required property var modelData; Layout.fillWidth:true; text:modelData.contactName || modelData.number || modelData.state; onClicked:card.bridge.live.selectedId=modelData.id}
+         }
+         Rectangle {
+             visible: card.temp
+             Layout.fillWidth: true; implicitHeight: 2; radius: 1; color: "#414052"
+             Rectangle {
+                 height: parent.height; radius: 1; color: card.accent
+-                width: parent.width * Math.max(0, Math.min(1, (card.session.deadline-card.session.now)/card.session.timeoutMs))
++                width: card.carrier ? parent.width : parent.width * Math.max(0, Math.min(1, (card.session.deadline-card.session.now)/card.session.timeoutMs))
+                 Behavior on width { enabled: card.isOpen && card.temp; NumberAnimation { duration: 160 } }
+             }
+         }
+-        VoicemailCall { Layout.fillWidth: true; visible: !!card.session.mailbox; session: card.session; compact: !card.fullMail }
+-        LiveCall { Layout.fillWidth: true; visible: card.fullLive; session: card.session; playing: card.isOpen && card.fullLive }
+-        CallStrip { Layout.fillWidth: true; visible: card.stripVisible; session: card.session; onExpandRequested: card.expandLive() }
++        PhoneText { visible:card.carrier && !!card.bridge.live.message; text:card.bridge.live.message; color:Theme.muted; Layout.fillWidth:true }
++        VoicemailCall { Layout.fillWidth: true; visible: !card.carrier && !!card.preview.mailbox; session: card.preview; compact: !card.fullMail }
++        LiveCall { Layout.fillWidth: true; visible: card.fullLive; session: card.session; carrier: card.carrier; playing: card.isOpen && card.fullLive }
++        CallStrip { Layout.fillWidth: true; visible: card.stripVisible; session: card.session; carrier: card.carrier; onExpandRequested: card.expandLive() }
+     }
+ }
+--- a/CallStrip.qml
++++ b/CallStrip.qml
+@@ -4,7 +4,8 @@
+ 
+ RowLayout {
+     id: strip
+-    required property CallSession session
++    required property var session
++    property bool carrier: false
+     signal expandRequested()
+     spacing: 8
+     Rectangle {
+@@ -17,5 +18,5 @@
+         Text { text: (strip.session.liveMode === "video" ? "Video" : "Voice") + " · " + strip.session.elapsed; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 11; font.features: {"tnum":1} }
+     }
+     CallButton { implicitWidth: 29; implicitHeight: 29; symbol: "expand"; accessibleLabel: "Expand live call"; onClicked: strip.expandRequested() }
+-    CallButton { implicitHeight: 29; symbol: "end"; text: "End call"; fill: "#943344"; objectName: "end-compact"; onClicked: strip.session.endCall() }
++    CallButton { implicitHeight: 29; symbol: "end"; text: "End call"; fill: "#943344"; objectName: "end-compact"; enabled: !strip.carrier || strip.session.has("hangup"); onClicked: strip.session.endCall() }
+ }
+--- a/LiveCall.qml
++++ b/LiveCall.qml
+@@ -4,7 +4,8 @@
+ 
+ ColumnLayout {
+     id: live
+-    required property CallSession session
++    required property var session
++    property bool carrier: false
+     property bool playing: true
+     readonly property bool video: session.liveMode === "video"
+     spacing: 10
+@@ -23,13 +24,27 @@
+             }
+         }
+     }
+-    CallVideo { Layout.fillWidth: true; Layout.preferredHeight: 141; visible: live.video; session: live.session; playing: live.playing }
++    Loader {
++        Layout.fillWidth: true; Layout.preferredHeight: 141; visible: live.video
++        active: live.video
++        sourceComponent: live.carrier ? incomingVideo : previewVideo
++    }
++    Component { id: previewVideo; CallVideo { session: live.session; playing: live.playing } }
++    Component { id: incomingVideo; Rectangle {
++        color: Theme.surface_container_high; radius: 12
++        Image { anchors.fill: parent; source:live.carrier ? live.session.videoSource : ""; fillMode: Image.PreserveAspectFit; cache:false }
++        CallButton { anchors.centerIn:parent; visible:live.carrier && !live.session.videoSource
++            enabled:live.carrier && live.session.has("video.display.start")
++            text:enabled ? "Show caller on PC" : "Waiting for carrier video"
++            onClicked:live.session.send("video.display.start") }
++    }}
+     RowLayout {
+         Layout.fillWidth: true; visible: live.video; spacing: 9
+         Text { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; text: live.session.contact; font.family: Theme.fontFamily; font.pixelSize: 17; font.weight: Font.DemiBold; color: Theme.on_background }
+         Text { text: live.session.elapsed; font.family: Theme.fontFamily; font.pixelSize: 13; color: Theme.muted; font.features: {"tnum":1} }
+         Row {
+             spacing: 3
++            visible: !live.carrier
+             Repeater {
+                 model: 4
+                 delegate: Rectangle {
+@@ -52,6 +67,7 @@
+             delegate: CallButton {
+                 required property string modelData
+                 Layout.fillWidth: true; Layout.preferredWidth: 1
++                enabled: !live.carrier || live.session.canControl(modelData)
+                 vertical: true; objectName: "control-" + modelData
+                 symbol: {
+                     if (modelData === "mute") return live.session.muted ? "mic-off" : "mic"
+@@ -82,7 +98,7 @@
+                 delegate: CallButton {
+                     required property string modelData
+                     text: modelData; implicitHeight: 26; Layout.fillWidth: true
+-                    onClicked: if (live.session.digits.length < 36) live.session.digits += modelData
++                    onClicked: { if (live.carrier) live.session.tone(modelData); else if (live.session.digits.length < 36) live.session.digits += modelData }
+                 }
+             }
+         }
+@@ -90,12 +106,22 @@
+     RowLayout {
+         visible: live.session.toolsPage === "more"; Layout.fillWidth: true; spacing: 7
+         CallButton {
+-            Layout.fillWidth: true; symbol: live.video ? "phone" : "video"; text: live.video ? "Switch to voice" : "Request video"
++            enabled: !live.carrier || live.session.canControl(live.video ? "voice" : "video"); Layout.fillWidth: true; symbol: live.video ? "phone" : "video"; text: live.video ? "Switch to voice" : "Request video"
+             onClicked: live.session.control(live.video ? "voice" : "video")
+         }
+         CallButton { Layout.fillWidth: true; symbol: "minus"; text: "Minimize"; onClicked: live.session.fold() }
+     }
++    RowLayout {
++        Layout.fillWidth:true; visible:live.carrier && live.session.toolsPage==="more"
++        CallButton {visible:live.carrier && live.session.has("transfer.desktop");text:"Use PC audio";onClicked:live.session.send("transfer.desktop")}
++        CallButton {visible:live.carrier && live.session.call.audioRoute==="desktop" && live.session.has("transfer.phone");text:"Use phone audio";onClicked:live.session.send("transfer.phone")}
++        CallButton {visible:live.carrier && live.session.has("hold");text:"Hold";onClicked:live.session.send("hold")}
++        CallButton {visible:live.carrier && live.session.has("resume");text:"Resume";onClicked:live.session.send("resume")}
++        CallButton {visible:live.carrier && live.session.has("conference") && live.session.live.calls.length===2;text:"Merge";onClicked:live.session.send("conference",{otherId:live.session.live.calls.find(c=>c.id!==live.session.callId).id})}
++        CallButton {visible:live.carrier && live.session.has("video.display.stop");text:"Return video to phone";onClicked:live.session.send("video.display.stop")}
++    }
+     CallButton {
++        enabled: !live.carrier || live.session.has("hangup")
+         Layout.fillWidth: true; implicitHeight: 39; objectName: "end-live"
+         text: "End call"; symbol: "end"; fill: "#b6374c"
+         onClicked: live.session.endCall()
+--- a/LivePhoneBridge.qml
++++ b/LivePhoneBridge.qml
+@@ -15,8 +15,12 @@
+     property alias voicemailDelay: preferences.voicemailDelay
+     Settings { id: preferences; location: StandardPaths.writableLocation(StandardPaths.GenericDataLocation)+"/quickshell/phonebridge.ini"; property int voicemailDelay: 0 }
+     property var status: ({})
++    property var shareState: ({})
+     property var capabilities: ({})
+     property var desktop: ({})
++    property var voice: ({})
++    property var shareDiscovery: ({})
++    property var clipboardState: ({})
+     property string message: ""
+     property string qr: ""
+     property double expires: 0
+@@ -28,9 +32,12 @@
+     readonly property var current: calls.find(c=>c.id === selectedId) || calls.find(c=>c.state === "INCOMING") || calls[0] || null
+     readonly property bool incoming: !!current && ["INCOMING","RINGING"].includes(current.state) && current.direction !== "outgoing"
+     signal presentationRequested(string callId)
++    signal pearResult(var result)
++    signal preferencesChanged(string name)
+     function send(value) { if (bridge.running) bridge.write(JSON.stringify(value)+"\n") }
+     function action(type,payload) {
+         if (!connected) { message = "PhoneBridge is disconnected."; return false }
++        if (type.startsWith("call.") && desktop.callsArmed === false) { message = "Live calls are deferred for testing."; return false }
+         message=""; send({op:"action",type:type,payload:payload || {}}); return true
+     }
+     function control(type, extra) { return current && action("call."+type,Object.assign({callId:current.id},extra || {})) }
+@@ -54,19 +61,22 @@
+             let m;try{m=JSON.parse(line)}catch(e){return}
+             const d=m.data || {}
+             if(m.event==="state"){
+-                live.connected=!!d.connected; live.calls=d.calls || []; live.status=d.status||{};live.desktop=d.desktop||{}
++                live.connected=!!d.connected; live.calls=d.calls || []; live.status=d.status||{};live.desktop=d.desktop||{};live.shareState=d.sharing||{};live.voice=d.voice||{};live.shareDiscovery=d.shareDiscovery||{};live.clipboardState=d.clipboard||{}
+                 live.capabilities=d.capabilities||{};live.notices=d.notifications||[]
++                if(live.videoId && !live.calls.some(c=>c.id===live.videoId && c.state==="ACTIVE" && c.videoState==="video" && !c.protected)) {live.videoId="";live.videoSource=""}
+                 if(live.connected) live.qr=""
+-                else {live.contacts=[];live.history=[];live.ringtones=[];live.mailbox=[];live.videoSource="";live.videoId="";live.upgradeId=""}
++                else {live.videoSource="";live.videoId="";live.upgradeId=""}
+             } else if(m.event==="directory"){live.contacts=d.contacts||[];live.history=d.history||[];live.ringtones=d.ringtones||[];live.mailbox=d.mailbox||[]}
+-            else if(m.event==="video"){live.videoId=d.id||"";live.videoSource=d.jpeg?"data:image/jpeg;base64,"+d.jpeg:""}
++            else if(m.event==="video" && (d.jpeg || live.videoId===d.id)){live.videoId=d.jpeg?d.id:"";live.videoSource=d.jpeg?"data:image/jpeg;base64,"+d.jpeg:""}
+             else if(m.event==="call.video.requested")live.upgradeId=d.callId||""
+             else if(m.event==="call.video.changed" && live.upgradeId===d.callId)live.upgradeId=""
+             else if(m.event==="call.audio.changed" && typeof d.muted==="boolean")live.handsetMuted=d.muted
+             else if(m.event==="notices")live.notices=d
++            else if(m.event==="pear") live.pearResult(d)
++            else if(m.event==="preferences.changed")live.preferencesChanged(d.name || "")
+             else if(m.event==="present")live.presentationRequested(d.id)
+             else if(m.event==="pairing"){live.qr=""; live.expires=d.expires;live.qr="file://"+d.path+"?t="+Date.now()}
+-            else if(m.event==="result")live.message=d.ok ? "" : "This action is unavailable on the connected phone."
++            else if(m.event==="result")live.message=d.ok ? "" : (d.reason || "This action is unavailable on the connected phone.")
+         } }
+     }
+     Timer {id:restart;interval:2000;onTriggered:bridge.running=true}
+--- a/PhoneBook.qml
++++ b/PhoneBook.qml
+@@ -16,16 +16,17 @@
+     property var localContacts: []
+     property var localHistory: []
+     property var favoriteOverrides: ({})
+-    readonly property var remoteContacts: live.contacts.reduce((all,row)=>all.concat((row.numbers||[]).map((n,index)=>({
+-        name:row.name||n.raw, number:n.normalized||n.raw, original:n.raw, label:n.label,
++    readonly property var remoteContacts: live.contacts.reduce((all,row)=>all.concat((row.numbers?.length ? row.numbers : [{}]).map((n,index)=>({
++        contactId:row.id,
++        name:row.name||n.raw||"Unnamed contact", number:n.normalized||n.raw||"", original:n.raw, label:n.label,
+         photo:row.photo||"", favorite:favoriteOverrides[key(n.normalized||n.raw)] ?? !!row.favorite, tone:index%6}))),[])
+-    readonly property var contacts: live.connected ? remoteContacts.concat(localContacts.filter(p=>
+-        !remoteContacts.some(r=>key(r.number)===key(p.number)) && !samples.some(s=>s.name===p.name && s.number===p.number))) : localContacts
+-    readonly property var history: live.connected ? live.history.map(r=>({
++    readonly property var contacts: remoteContacts.concat(localContacts.filter(p=>
++        !remoteContacts.some(r=>key(r.number)===key(p.number)) && !samples.some(s=>s.name===p.name && s.number===p.number)))
++    readonly property var history: live.history.map(r=>({
+         id:r.id,name:r.name||"",number:r.number||"",at:r.at,duration:r.duration||0,
+         direction:r.direction||(r.type==="outgoing"?"outgoing":"incoming"),mode:r.mode||"voice",
+         status:({missed:"Missed",rejected:"Declined",blocked:"Blocked"})[r.type]||r.state||"Completed",mailbox:r.type==="voicemail"
+-    })).sort((a,b)=>b.at-a.at) : localHistory
++    })).sort((a,b)=>b.at-a.at)
+     property var reminders: []
+     property bool ready: false
+     Settings {
+@@ -46,7 +47,7 @@
+         store.sync()
+     }
+     Component.onCompleted: {
+-        localContacts = loadList("contacts", samples)
++        localContacts = loadList("contacts", [])
+         try { favoriteOverrides=JSON.parse(store.value("bridgeFavorites","{}")) } catch(e) {}
+         localHistory = loadList("history", [])
+         reminders = loadList("reminders", [])
+@@ -56,7 +57,7 @@
+     function dialable(number) { return /^\+?[0-9*#]{1,48}$/.test(key(number)) }
+     function person(number) {
+         const digits = key(number)
+-        return contacts.find(p => key(p.number) === digits) || null
++        return digits ? contacts.find(p => key(p.number) === digits) || null : null
+     }
+     function target(number, fallbackName) {
+         const entry = person(number)
+--- a/RingtoneSettings.qml
++++ b/RingtoneSettings.qml
+@@ -56,7 +56,7 @@
+         PhoneText { Layout.fillWidth:true;text:"Ringtone & sound";font.pixelSize:21;font.weight:Font.DemiBold }
+         CallButton {
+             symbol:view.sound.auditioning?"stop":"play";text:view.sound.auditioning?"Stop":"Preview";fill:"#614b7d";implicitHeight:30;objectName:"preview-tone"
+-            enabled:!view.sound.session.voicemailStore.recording && !["phone","silent"].includes(view.sound.prefs.source)
++            enabled:!view.sound.session.voicemailStore.recording && !view.sound.quietProfile
+             onClicked:view.sound.preview("")
+         }
+     }
+@@ -100,7 +100,7 @@
+                 PhoneText {
+                     visible:view.sound.prefs.source==="phone" || view.sound.prefs.source==="silent"
+                     Layout.fillWidth:true; wrapMode:Text.Wrap;elide:Text.ElideNone;color:Theme.muted
+-                    text:view.sound.prefs.source==="phone"?"Selection saved. Phone sync is inactive.":"Incoming calls and call sounds are silent."
++                    text:view.sound.prefs.source==="phone"?(view.sound.sharedTone ? "Using the ringtone shared by your phone." : "Waiting for a ringtone from your phone."):"Incoming calls and call sounds are silent."
+                 }
+                 ColumnLayout {
+                     visible:view.sound.prefs.source==="local";Layout.fillWidth:true;spacing:4
+@@ -117,11 +117,24 @@
+                     PhoneField { Layout.fillWidth:true;implicitHeight:31;placeholderText:"https://music.youtube.com/…";objectName:"pear-url";text:view.sound.prefs.pearUrl;onTextEdited:view.sound.setPref("pearUrl",text);onAccepted:view.sound.prepare() }
+                     RowLayout {
+                         CallButton { implicitHeight:26;text:"Use current Pear track";symbol:"disc";iconSize:13;objectName:"pear-current";onClicked:view.sound.usePearTrack() }
++                        CallButton { implicitHeight:26;text:"Search"; onClicked:pearSearch.visible=!pearSearch.visible }
+                         CallButton { implicitHeight:26;text:"Prepare";objectName:"pear-prepare";enabled:!!view.sound.prefs.pearUrl.trim();onClicked:view.sound.prepare() }
+                     }
+                     RowLayout {
+                         Caption { Layout.fillWidth:true;text:"Start at" }
+                         PhoneText { text:Math.floor(view.sound.prefs.start/60)+":"+String(view.sound.prefs.start%60).padStart(2,"0");font.features:{"tnum":1} }
++                    }
++                    ColumnLayout {
++                        id: pearSearch; visible:false; Layout.fillWidth:true; spacing:3
++                        PhoneField { id:pearQuery; Layout.fillWidth:true; implicitHeight:28; placeholderText:"Search Pear tracks"; onAccepted:view.sound.searchPear(text) }
++                        Repeater {
++                            model:view.sound.pearResults.slice(0,3)
++                            delegate: CallButton {
++                                required property var modelData
++                                Layout.fillWidth:true; implicitHeight:27; text:modelData.title
++                                onClicked:{view.sound.setPref("pearUrl",modelData.url);view.sound.pearResults=[];pearSearch.visible=false;view.sound.prepare()}
++                            }
++                        }
+                     }
+                     Level { to:4 * 60;value:view.sound.prefs.start;Accessible.name:"Pear start time in seconds";objectName:"start-slider";onMoved:view.sound.setPref("start",Math.round(value)) }
+                     Caption { Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;text:view.sound.prepMessage || "Fallback · Built-in ringtone";font.pixelSize:11 }
+--- a/phonebridge_client.py
++++ b/phonebridge_client.py
+@@ -9,6 +9,7 @@
+ import re
+ import sys
+ import time
++import uuid
+ 
+ def root():
+     return Path(os.environ.get("XDG_RUNTIME_DIR",f"/run/user/{os.getuid()}"))/"phonebridge"
+@@ -21,10 +22,10 @@
+     finally:writer.close();await writer.wait_closed()
+ 
+ async def qr():
+-    item=await call({"op":"invite"})
++    content=(await call({"op":"invite"}))["url"]
+     path=root()/"pair.png"
+     proc=await asyncio.create_subprocess_exec("qrencode","-l","M","-s","5","-o",str(path),stdin=asyncio.subprocess.PIPE)
+-    await proc.communicate(item["url"].encode())
++    await proc.communicate(content.encode())
+     if proc.returncode:raise RuntimeError("Unable to create pairing QR")
+     os.chmod(path,0o600)
+     return {"path":str(path),"expires":int(time.time())+180}
+@@ -36,7 +37,7 @@
+         while True:
+             try:
+                 reader,writer=await asyncio.open_unix_connection(str(root()/"control.sock"),limit=32*1024*1024)
+-                writer.write(b'{"op":"subscribe"}\n');await writer.drain()
++                writer.write(b'{"op":"subscribe","role":"widget"}\n');await writer.drain()
+                 try:
+                     previous=None
+                     while line:=await reader.readline():
+@@ -55,10 +56,13 @@
+         while line:=await asyncio.to_thread(sys.stdin.readline):
+             try:
+                 msg=json.loads(line)
++                if msg.get("op")=="action":msg.setdefault("id",str(uuid.uuid4()))
+                 if msg.get("op")=="invite":emit({"event":"pairing","data":await qr()})
+                 else:
+                     response=await call(msg)
+-                    if msg.get("op")!="presented":emit({"event":"result","data":response})
++                    if str(msg.get("op","")).startswith("pear."):
++                        emit({"event":"pear","data":{"operation":msg["op"],**response}})
++                    elif msg.get("op")!="presented":emit({"event":"result","data":response})
+             except (OSError,ValueError,KeyError,TimeoutError):emit({"event":"result","data":{"ok":False}})
+     finally:w.cancel()
+ 
+--- a/ringtone_audio.py
++++ b/ringtone_audio.py
+@@ -12,6 +12,7 @@
+ from urllib.parse import parse_qs, unquote, urlsplit
+ 
+ from greeting_assets import asset_path
++from pear_ringtone import audition as pear_audition
+ 
+ SOUNDS = Path(__file__).resolve().with_name("sounds")
+ CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home()/".cache")/"quickshell/phone-ringtone"
+@@ -289,6 +290,10 @@
+                     url = song_url(cfg.get("pearUrl",""))
+                     start = pear_start_seconds(cfg)
+                     path = clip_path(url,start) if url else None
++                    if url and not path.is_file() and cfg.get("output","auto") == "auto":
++                        if await pear_audition(url,start,lambda:self.volume,cfg.get("fade",True),mode,PREVIEW_SECONDS,
++                                               lambda:status("playing","Pear Desktop")):
++                            return
+                     if url and not path.is_file():
+                         task = self.prepare(url,start,cfg.get("pearUrl",""))
+                         if mode == "preview":

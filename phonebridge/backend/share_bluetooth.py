@@ -1,0 +1,178 @@
+"""Recognize saved phones and announce the paired PC using non-connectable BLE advertisements."""
+import base64
+import hashlib
+import hmac
+import json
+import signal
+import sys
+import time
+
+import dbus
+import dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+BLUEZ = "org.bluez"
+ADAPTER = BLUEZ + ".Adapter1"
+MANAGER = BLUEZ + ".LEAdvertisingManager1"
+ADVERT = BLUEZ + ".LEAdvertisement1"
+DEVICE = BLUEZ + ".Device1"
+PROPS = "org.freedesktop.DBus.Properties"
+OBJECTS = "org.freedesktop.DBus.ObjectManager"
+SERVICE = "f1caa8e2-f633-44b9-9aa4-c9bcfdb1d9ab"
+PATH = "/org/phonebridge/SharePresence"
+DWELL = 1.8
+
+
+def packet(key, owner, flags, slot):
+    label = f"PhoneBridge files v1\nble/near/{owner}/{flags}/{slot}".encode()
+    return bytes((1, flags)) + hmac.digest(key, label, hashlib.sha256)[:8]
+
+
+class Beacon(dbus.service.Object):
+    def __init__(self, bus):
+        super().__init__(bus, PATH)
+        self.data = b""
+
+    @dbus.service.method(PROPS, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, interface):
+        if interface != ADVERT:
+            raise dbus.exceptions.DBusException("Unknown interface")
+        return {"Type": dbus.String("broadcast"),
+                "ServiceData": dbus.Dictionary({SERVICE: dbus.ByteArray(self.data)}, signature="sv")}
+
+    @dbus.service.method(ADVERT, in_signature="", out_signature="")
+    def Release(self):
+        pass
+
+
+class Radio:
+    def __init__(self, bus, config, adapter, loop):
+        self.loop = loop
+        self.bus = bus
+        self.path = str(adapter)
+        proxy = bus.get_object(BLUEZ, adapter)
+        self.manager = dbus.Interface(proxy, MANAGER)
+        self.adapter = dbus.Interface(proxy, ADAPTER)
+        self.beacon = Beacon(bus)
+        self.owner = "pc/" + config["desktop"]
+        self.keys = {peer: base64.urlsafe_b64decode(key + "=") for peer, key in config["peers"].items()}
+        if not self.keys or any(len(key) != 32 for key in self.keys.values()):
+            raise ValueError("Invalid discovery configuration")
+        self.items = list(self.keys.values())
+        self.active = self.changing = self.scanning = self.starting = False
+        self.next_adv = self.retry_scan = 0
+        self.index = 0
+        self.seen = {}
+        self.last = None
+        self.cache = {}
+        self.slot = None
+        bus.add_signal_receiver(self.changed, signal_name="PropertiesChanged", dbus_interface=PROPS,
+                                bus_name=BLUEZ, path_keyword="path")
+        bus.add_signal_receiver(self.added, signal_name="InterfacesAdded", dbus_interface=OBJECTS, bus_name=BLUEZ)
+        bus.add_signal_receiver(self.bluez_changed, signal_name="NameOwnerChanged",
+                                dbus_interface="org.freedesktop.DBus", arg0=BLUEZ)
+
+    def report(self):
+        state = (self.active, self.scanning, tuple(sorted(self.seen)))
+        if self.last != state:
+            self.last = state
+            print(json.dumps({"advertising": self.active, "scanning": self.scanning, "nearby": state[2]}), flush=True)
+
+    def bluez_changed(self, name, old, new):
+        if old:
+            self.loop.quit()
+
+    def added(self, path, interfaces):
+        if DEVICE in interfaces:
+            self.changed(DEVICE, interfaces[DEVICE], [], path)
+
+    def changed(self, interface, properties, invalidated, path):
+        if str(path) == self.path and interface == ADAPTER and properties.get("Powered") == False:
+            self.loop.quit()
+        if interface != DEVICE or not str(path).startswith(self.path + "/"):
+            return
+        data = bytes(properties.get("ServiceData", {}).get(SERVICE, ()))
+        if len(data) != 10 or data[0] != 1 or data[1] & 127 > 31:
+            return
+        slot = int(time.time()) // 180
+        if slot != self.slot or len(self.cache) > 256:
+            self.cache.clear()
+            self.slot = slot
+        if data not in self.cache:
+            self.cache[data] = next((peer for peer, key in self.keys.items()
+                                    if any(hmac.compare_digest(packet(key, "paired-phone", data[1], window), data)
+                                           for window in (slot-1, slot, slot+1))), None)
+        peer = self.cache[data]
+        if peer is not None:
+            self.seen[peer] = time.monotonic() + max(24, 2 * DWELL * (1 << (data[1] & 127)) + 6)
+            self.report()
+
+    def start_scan(self):
+        self.starting = True
+        def fail(_):
+            self.starting = False
+            self.retry_scan = time.monotonic() + 10
+        def started():
+            self.starting = False
+            self.scanning = True
+            self.report()
+        def filtered():
+            self.adapter.StartDiscovery(reply_handler=started, error_handler=fail)
+        self.adapter.SetDiscoveryFilter(dbus.Dictionary({"Transport": "le", "DuplicateData": dbus.Boolean(True)},
+                                        signature="sv"), reply_handler=filtered, error_handler=fail)
+
+    def advertise(self, data):
+        self.changing = True
+        def fail(_):
+            self.active = self.changing = False
+            self.next_adv = time.monotonic() + 6
+            self.report()
+        def registered():
+            self.active = True
+            self.changing = False
+            self.index = (self.index + 1) % len(self.items)
+            self.next_adv = time.monotonic() + DWELL
+            self.report()
+        def register():
+            self.beacon.data = data
+            self.manager.RegisterAdvertisement(dbus.ObjectPath(PATH), dbus.Dictionary({}, signature="sv"),
+                                               reply_handler=registered, error_handler=fail)
+        if self.active:
+            self.manager.UnregisterAdvertisement(dbus.ObjectPath(PATH), reply_handler=register, error_handler=fail)
+        else:
+            register()
+
+    def tick(self):
+        now = time.monotonic()
+        if not self.scanning and not self.starting and now >= self.retry_scan:
+            self.start_scan()
+        if not self.changing and now >= self.next_adv:
+            flags = (len(self.items) - 1).bit_length()
+            data = packet(self.items[self.index], self.owner, flags, int(time.time()) // 180)
+            if not self.active or data != self.beacon.data:
+                self.advertise(data)
+        self.seen = {key: expiry for key, expiry in self.seen.items() if expiry > now}
+        self.report()
+        return True
+
+
+def main():
+    config = json.loads(sys.stdin.readline())
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    objects = dbus.Interface(bus.get_object(BLUEZ, "/"), OBJECTS).GetManagedObjects()
+    adapter = next((path for path, interfaces in objects.items()
+                    if MANAGER in interfaces and interfaces.get(ADAPTER, {}).get("Powered")), None)
+    if adapter is None:
+        return
+    loop = GLib.MainLoop()
+    radio = Radio(bus, config, adapter, loop)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: loop.quit())
+    GLib.timeout_add(500, radio.tick)
+    radio.tick()
+    loop.run()
+
+
+if __name__ == "__main__":
+    main()

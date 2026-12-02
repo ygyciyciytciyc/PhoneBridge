@@ -1,0 +1,59 @@
+{
+    "bar": {
+        "alwaysExpanded": true,
+        "enabled": true,
+        "height": 40,
+        "reservedHeight": 72
+    },
+    "pill": {
+        "collapsedWidth": 0,
+        "expandedWidth": 1860,
+        "radius": 29,
+        "animationDuration": 350
+    },
+    "modules": {
+        "left": [
+            "lock",
+            "weather",
+            "wallpaperengine"
+        ],
+        "center": [
+            "ytmusic",
+            "clock",
+            "financialalerts",
+            "swaync",
+            "eventcountdown",
+            "eventcountdownoct"
+        ],
+        "right": [
+            "persistentstopwatch",
+            "updates",
+            "battery",
+            "notes",
+            "volume",
+            "systemtray",
+            "logo"
+        ],
+        "hidden": [
+            "wallpaperengine",
+            "notes",
+            "volume",
+            "logo"
+        ]
+    },
+    "border": {
+        "width": 1,
+        "colorTop": "",
+        "colorBottom": ""
+    },
+    "opacity": {
+        "collapsed": 0.94,
+        "expanded": 0.97
+    },
+    "clock": {
+        "format": "HH:mm"
+    },
+    "workspaces": {
+        "count": 5
+    }
+}

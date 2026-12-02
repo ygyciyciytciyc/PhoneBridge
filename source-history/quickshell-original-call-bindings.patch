@@ -1,0 +1,34 @@
+--- a/quickshell/CallApp/CallCard.qml
++++ b/quickshell/CallApp/CallCard.qml
+@@ -170,7 +170,7 @@
+         }
+         PhoneText { visible:card.carrier && !!card.bridge.live.message; text:card.bridge.live.message; color:Theme.muted; Layout.fillWidth:true }
+         VoicemailCall { Layout.fillWidth: true; visible: !card.carrier && !!card.preview.mailbox; session: card.preview; compact: !card.fullMail }
+-        LiveCall { Layout.fillWidth: true; visible: card.fullLive; session: card.session; playing: card.isOpen && card.fullLive }
+-        CallStrip { Layout.fillWidth: true; visible: card.stripVisible; session: card.session; onExpandRequested: card.expandLive() }
++        LiveCall { Layout.fillWidth: true; visible: card.fullLive; session: card.session; carrier: card.carrier; playing: card.isOpen && card.fullLive }
++        CallStrip { Layout.fillWidth: true; visible: card.stripVisible; session: card.session; carrier: card.carrier; onExpandRequested: card.expandLive() }
+     }
+ }
+--- a/quickshell/CallApp/CallStrip.qml
++++ b/quickshell/CallApp/CallStrip.qml
+@@ -5,7 +5,7 @@
+ RowLayout {
+     id: strip
+     required property var session
+-    readonly property bool carrier: session instanceof BridgeCallCard
++    property bool carrier: false
+     signal expandRequested()
+     spacing: 8
+     Rectangle {
+--- a/quickshell/CallApp/LiveCall.qml
++++ b/quickshell/CallApp/LiveCall.qml
+@@ -5,7 +5,7 @@
+ ColumnLayout {
+     id: live
+     required property var session
+-    readonly property bool carrier: session instanceof BridgeCallCard
++    property bool carrier: false
+     property bool playing: true
+     readonly property bool video: session.liveMode === "video"
+     spacing: 10
