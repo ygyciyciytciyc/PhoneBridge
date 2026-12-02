@@ -97,7 +97,7 @@ AttachedPanel {
                 width: phone.narrow ? 36 : 131; spacing: 4
                 Repeater {
                     model: [{key:"recents",label:"Recents",icon:"history"},{key:"contacts",label:"Contacts",icon:"contacts"},
-                            {key:"keypad",label:"Keypad",icon:"keypad"},{key:"voicemail",label:"Voicemail",icon:"voicemail"},{key:"messages",label:"Messages",icon:"chat"},{key:"settings",label:"Settings",icon:"settings"}]
+                            {key:"keypad",label:"Keypad",icon:"keypad"},{key:"voicemail",label:"Voicemail",icon:"voicemail"},{key:"messages",label:"Messages",icon:"chat"},{key:"settings",label:"Settings",icon:"settings"},{key:"sharing",label:"Sharing",icon:"switch"}]
                     delegate: AbstractButton {
                         id: nav
                         required property var modelData
@@ -135,8 +135,8 @@ AttachedPanel {
                     }
                     ColumnLayout {
                         visible: !phone.narrow; Layout.fillWidth: true; spacing: 1
-                        PhoneText { text: "Galaxy S26 Ultra"; font.pixelSize: 12; font.weight: Font.Medium }
-                        PhoneText { text: "Local preview"; font.pixelSize: 11; color: Theme.primary }
+                        PhoneText { text: phone.live.connected ? (phone.live.status.model || "Connected phone") : (phone.page==="sharing" ? "Phone companion" : "Galaxy S26 Ultra"); font.pixelSize: 12; font.weight: Font.Medium }
+                        PhoneText { text: phone.live.connected ? "Wi-Fi Direct" : (phone.page==="sharing" ? "Phone offline" : "Local preview"); font.pixelSize: 11; color: Theme.primary }
                     }
                 }
             }
@@ -209,6 +209,7 @@ AttachedPanel {
                     onDial: (mode,number) => phone.dial(mode,number)
                     onAddRequested: number => phone.startAdd(number)
                 }
+                PhoneSharing { anchors.fill:parent; visible:phone.page==="sharing"; live:phone.live }
                 BridgeMessages { anchors.fill:parent; visible:phone.page==="messages"; live:phone.live }
                 BridgeMailbox { anchors.fill:parent; visible:phone.page==="voicemail" && (phone.live.connected || phone.live.mailbox.length>0); live:phone.live }
                 ColumnLayout {
@@ -219,7 +220,7 @@ AttachedPanel {
                         : "Find nearby desktops in Companion, then choose the phone here. A new phone also needs the pairing code.";color:Theme.muted}
                     Image {Layout.alignment:Qt.AlignHCenter;Layout.fillHeight:true;Layout.fillWidth:true;visible:!!phone.live.qr;source:phone.live.qr;fillMode:Image.PreserveAspectFit;cache:false}
                     RowLayout {
-                        CallButton {text:"Send files";visible:phone.live.connected;onClicked:phone.live.send({op:"files.pick"})}
+                        CallButton {text:"Sharing";symbol:"switch";onClicked:phone.page="sharing"}
                         CallButton {text:"Wi-Fi Direct";onClicked:phone.live.send({op:"p2p.choose"})}
                         CallButton {text:"Pairing code";onClicked:phone.live.pair()}
                         CallButton {visible:!!phone.live.qr;text:"Hide";onClicked:phone.live.qr=""}
@@ -245,36 +246,6 @@ AttachedPanel {
                         text: phone.live.desktop.voiceActive ? "Bluetooth call audio active" :
                               phone.live.desktop.hfp ? "Bluetooth hands-free connected" : "Waiting for Bluetooth hands-free"
                         color: Theme.muted
-                    }
-                    CheckBox {
-                        visible: phone.live.connected
-                        text: "Allow clipboard with this phone"
-                        checked: phone.live.clipboardState.allowed === true
-                        onClicked: phone.live.send({op:"clipboard.allow",payload:{enabled:checked}})
-                    }
-                    CallButton {
-                        visible: phone.live.clipboardState.sync === true
-                        text: "Send PC clipboard now"
-                        onClicked: phone.live.send({op:"clipboard.push"})
-                    }
-                    CheckBox {
-                        text: "Bluetooth discovery for saved phones"
-                        checked: phone.live.shareDiscovery.enabled === true
-                        onClicked: phone.live.send({op:"files.discovery.set",payload:{enabled:checked}})
-                    }
-                    Repeater {
-                        model: phone.live.shareDiscovery.nearby || []
-                        delegate: RowLayout {
-                            required property var modelData
-                            PhoneText { Layout.fillWidth:true; text:modelData.name + " · Nearby over Bluetooth"; color:Theme.muted }
-                            CallButton { visible:!phone.live.connected; text:"Connect over Wi-Fi Direct"
-                                onClicked:phone.live.send({op:"files.connect",payload:{id:modelData.id}}) }
-                        }
-                    }
-                    PhoneText {Layout.fillWidth:true;visible:!!phone.live.shareState.message;text:phone.live.shareState.message || "";color:Theme.muted}
-                    RowLayout {
-                        TextField {id:shareName;Layout.fillWidth:true;placeholderText:phone.live.desktop.shareName || "CachyOS";maximumLength:48}
-                        CallButton {text:"Save sharing name";enabled:shareName.text.trim().length>0;onClicked:{phone.live.send({op:"files.name",payload:{name:shareName.text.trim()}});shareName.clear()}}
                     }
                     PhoneText {Layout.fillWidth:true;text:phone.live.message;color:Theme.muted}
                 }

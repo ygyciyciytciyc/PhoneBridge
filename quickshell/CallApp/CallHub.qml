@@ -20,6 +20,12 @@ Scope {
         onDialRequested: (mode,party) => { if (liveBridge.action("call.dial",{number:directory.key(party.number),video:mode==="video"})) companion.close() }
         onRingRequested: party => { if (!call.hasCard) hub.play("incoming-voice",party) }
     }
+    IpcHandler {
+        target: "phone-companion"
+        function open(): void { companion.open() }
+        function sharing(): void { companion.page="sharing"; companion.open() }
+        function page(): string { return companion.isOpen ? companion.page : "closed" }
+    }
     CallPicker { session: call; onChosen: key => hub.play(key) }
     CallCard { preview: call; bridge: carrier }
     IpcHandler {

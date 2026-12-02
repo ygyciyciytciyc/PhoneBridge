@@ -18,7 +18,8 @@ enum class LocationNetwork { AUTOMATIC, WIFI, CELLULAR }
 /** Data-only DTLS/SCTP. SDP is authenticated by the NFC/Wi-Fi handoff or the saved pair key. */
 class LocationPeer(context: Context, private val scope: CoroutineScope,
     private val open: ()->Unit, private val incoming: (JsonObject)->Unit, private val lost: ()->Unit,
-    private val interrupted: ()->Unit = {}, private val network:LocationNetwork=LocationNetwork.AUTOMATIC) : AutoCloseable {
+    private val interrupted: ()->Unit = {}, private val network:LocationNetwork=LocationNetwork.AUTOMATIC,
+    private val label:String="phonebridge-location-v1",private val binary:((ByteArray)->Unit)?=null) : AutoCloseable {
     companion object {
         private val factories=mutableMapOf<LocationNetwork,PeerConnectionFactory>()
         @Synchronized private fun factory(context: Context,network:LocationNetwork): PeerConnectionFactory {
@@ -70,8 +71,8 @@ class LocationPeer(context: Context, private val scope: CoroutineScope,
         connectivity.requestNetwork(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),cell); true
     }.getOrDefault(false)
-    private var closed=false
-    private var channel:DataChannel?=null
+    @Volatile private var closed=false
+    @Volatile private var channel:DataChannel?=null
     private val gathered=CompletableDeferred<Unit>()
     private val candidates=java.util.concurrent.CopyOnWriteArrayList<String>()
     private val firstCandidate=CompletableDeferred<Unit>()
@@ -111,7 +112,7 @@ class LocationPeer(context: Context, private val scope: CoroutineScope,
     )).apply { sdpSemantics=PeerConnection.SdpSemantics.UNIFIED_PLAN
         continualGatheringPolicy=PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY },observer))
     private fun attach(value:DataChannel) {
-        if(channel!=null || value.label()!="phonebridge-location-v1") { value.close();value.dispose();return }
+        if(channel!=null || value.label()!=label) { value.close();value.dispose();return }
         channel=value
         value.registerObserver(object:DataChannel.Observer {
             override fun onBufferedAmountChange(previousAmount:Long) {}
@@ -120,7 +121,11 @@ class LocationPeer(context: Context, private val scope: CoroutineScope,
             }
             override fun onMessage(buffer:DataChannel.Buffer) {
                 val data=buffer.data
-                if(buffer.binary || data.remaining() !in 1..8192)return
+                if(buffer.binary){
+                    if(binary!=null && data.remaining() in 1..16384)binary.invoke(ByteArray(data.remaining()).also(data::get))
+                    return
+                }
+                if(data.remaining() !in 1..(if(label=="pb-files-control-1")65536 else 8192))return
                 val raw=ByteArray(data.remaining()).also(data::get)
                 val message=runCatching { wire.parseToJsonElement(raw.decodeToString()).jsonObject }.getOrNull() ?: return
                 dispatch {
@@ -145,7 +150,12 @@ class LocationPeer(context: Context, private val scope: CoroutineScope,
             if(wait.isActive)wait.resume(local?.let { (it.members["networkType"]?.toString() ?: "unknown") to (it.members["candidateType"]?.toString() ?: "unknown") })
         } }
     }
-    fun send(message:JsonObject):Boolean {
+    @Synchronized fun sendBinary(bytes:ByteArray,off:Int,n:Int):Boolean {
+        val ch=channel ?:return false
+        if(closed || binary==null || n !in 1..16384 || ch.state()!=DataChannel.State.OPEN || ch.bufferedAmount()>262144)return false
+        return ch.send(DataChannel.Buffer(ByteBuffer.wrap(bytes,off,n).slice(),true))
+    }
+    @Synchronized fun send(message:JsonObject):Boolean {
         val ch=channel ?: return false
         if(closed || ch.state()!=DataChannel.State.OPEN || ch.bufferedAmount()>65_536) return false
         return ch.send(DataChannel.Buffer(ByteBuffer.wrap(message.toString().toByteArray()),false))
@@ -165,7 +175,7 @@ class LocationPeer(context: Context, private val scope: CoroutineScope,
         if(local) pc.setLocalDescription(callback,value) else pc.setRemoteDescription(callback,value)
     }
     suspend fun offer():String {
-        attach(requireNotNull(pc.createDataChannel("phonebridge-location-v1",DataChannel.Init())))
+        attach(requireNotNull(pc.createDataChannel(label,DataChannel.Init())))
         return local(true)
     }
     suspend fun answer(sdp:String):String { checkSdp(sdp);set(SessionDescription(SessionDescription.Type.OFFER,sdp),false);return local(false) }
@@ -188,7 +198,7 @@ class LocationPeer(context: Context, private val scope: CoroutineScope,
         val sdp=(original+candidates.toList()).distinct().filter { !it.startsWith("a=candidate:") || allowedCandidate(it) }.joinToString("\r\n").trimEnd()+"\r\n"
         return sdp.also { checkSdp(it); require(it.contains("a=candidate:")) { "No Internet network available outside Wi-Fi Direct" } }
     }
-    override fun close() {
+    @Synchronized override fun close() {
         if(closed)return
         closed=true;cellReady.cancel();pendingRoutes.clear();peerRoutes.clear();gathered.cancel();firstCandidate.cancel();if(cellularRequested)runCatching { connectivity.unregisterNetworkCallback(cell) }
         channel?.let { it.unregisterObserver();it.close();it.dispose() };channel=null

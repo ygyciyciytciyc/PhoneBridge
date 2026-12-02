@@ -27,6 +27,7 @@ abstract class SharingApplication : Application() {
     val link by lazy { ConnectionManager(this) }
     val sharing by lazy { FileSharing(this) }
     val personal by lazy { PersonalSharing(this) }
+    val fileNetworks by lazy { FileNetworkPolicy(this) }
     val transferApproval by lazy { TransferApproval(this) }
     val notice = MutableStateFlow("")
     open val ownsShareDiscovery: Boolean get() = true

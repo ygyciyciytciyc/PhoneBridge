@@ -134,7 +134,7 @@ class ConnectionManager(private val app: SharingApplication) {
                         "share.returnNetwork" -> Unit // Legacy AP return offers are ignored on P2P.
                         "share.begin","share.chunk","share.endFile","share.commit","share.abort" -> {
                             val accepted=app.sharing.desktopPacket(f.type,f.payload,p.id,gen)
-                            if(gen==generation)send(ProtocolManager.reply(f,accepted))
+                            if(gen==generation)send(ProtocolManager.reply(f,accepted,if(accepted && f.type=="share.begin")app.sharing.desktopPlanReply else if(accepted)"accepted" else "unavailable"))
                         }
                         "clipboard.receive","clipboard.ended" -> {
                             val ok=app.personal.clip.receive(f.type,f.payload,p.id)

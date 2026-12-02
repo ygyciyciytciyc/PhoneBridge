@@ -29,6 +29,8 @@ class ShareDirectory(private val app: SharingApplication, private val share:File
     private var pendingId = ""
     private var pendingKey = ""
     private var pendingSalt = ""
+    var agreedVersion=2;private set
+    var agreedBands=0;private set
     private var accepted:CompletableDeferred<Boolean>? = null
     private var epoch = 0
 
@@ -131,10 +133,13 @@ class ShareDirectory(private val app: SharingApplication, private val share:File
                 if (mode == null && !share.canReceiveSaved(viaBluetooth)) return
                 val contact=share.contacts().firstOrNull { it.key==key.key } ?:return
                 if (mode != null && !app.personal.canReceive(mode, contact)) return
-                val grant=runCatching { ShareKeys.grant(key.value,id,pin) }.getOrNull() ?:return
+                val allow=f["v"].orEmpty().split(".")
+                val version=(allow.firstOrNull()?.toIntOrNull() ?: 1).coerceIn(1,3)
+                val bands=(allow.getOrNull(1)?.toIntOrNull() ?: 0) and ShareRadio.capabilities(app)
+                val grant=runCatching { ShareKeys.grant(key.value,id,pin).copy(version=version,bands=bands) }.getOrNull() ?:return
                 val c=channel ?:return
                 val wifi=manager ?:return
-                val ack=record(mapOf("t" to "a","s" to s,"i" to id,"h" to ShareKeys.proof(key.value,"a/$s/$id")))
+                val ack=record(mapOf("t" to "a","s" to s,"i" to id,"h" to ShareKeys.proof(key.value,"a/$s/$id"))+if(version>=3) mapOf("v" to "3.$bands") else emptyMap())
                 receiving=app.scope.launch {
                     try {
                         if(mode != null) {
@@ -155,7 +160,10 @@ class ShareDirectory(private val app: SharingApplication, private val share:File
             "a" -> {
                 val id=f["i"] ?:return
                 val key=keys[pendingKey] ?:return
-                if(id==pendingId && s==pendingSalt && ShareKeys.matches(h,ShareKeys.proof(key,"a/$s/$id")))accepted?.complete(true)
+                if(id==pendingId && s==pendingSalt && ShareKeys.matches(h,ShareKeys.proof(key,"a/$s/$id"))){
+                    val cap=f["v"].orEmpty().split(".");agreedVersion=if(cap.first()=="3")3 else 2
+                    agreedBands=(cap.getOrNull(1)?.toIntOrNull() ?: 0) and ShareRadio.capabilities(app);accepted?.complete(true)
+                }
             }
         }
     }
@@ -169,6 +177,7 @@ class ShareDirectory(private val app: SharingApplication, private val share:File
         val id=grant.id
         val label=if(mode==null) "o/$s/$id/"+grant.pin else "personal/${mode.name}/$s/$id/"+grant.pin
         val fields=mutableMapOf("t" to if(mode==null)"o" else "p","s" to s,"i" to id,"p" to grant.pin,"h" to ShareKeys.proof(key,label))
+        if(mode==null)fields["v"]="3."+ShareRadio.capabilities(app)
         if(mode!=null) fields["m"]=mode.name
         val item=record(fields)
         accepted=ack;pendingId=id;pendingKey=contact.key;pendingSalt=s

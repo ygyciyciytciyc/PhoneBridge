@@ -29,7 +29,7 @@ class DesktopFilesTest {
         val downloads = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         fun received(): Uri? = resolver.query(downloads, arrayOf(MediaStore.MediaColumns._ID),
             "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.IS_PENDING}=0",
-            arrayOf(name, "Download/PhoneBridge/"), null)?.use {
+            arrayOf(name, "Download/"), null)?.use {
             if (it.moveToFirst()) ContentUris.withAppendedId(downloads,it.getLong(0)) else null
         }
         runBlocking {

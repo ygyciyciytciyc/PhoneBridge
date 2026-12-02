@@ -24,6 +24,10 @@ enum class BluetoothDiscovery(val label: String) {
     val neverSave:Set<String> = emptySet(), val hideSavePrompt:Boolean = false,
     val verifySending:Boolean=false, val verifyReceiving:Boolean=false,
     val bluetoothDiscovery:BluetoothDiscovery=BluetoothDiscovery.OPEN,
+    val backgroundFiles:Boolean=false, val verifyBackgroundFiles:Boolean=false,
+    val phoneFileTransport: PhoneFileTransport = PhoneFileTransport.DIRECT,
+    val internetFileHandoff:Boolean=true, val mobileFiles:MobileFiles=MobileFiles.ASK,
+    val fileRoutes: Map<String,String> = emptyMap(), val skipIdenticalFiles:Boolean = true,
     val personal: PersonalPrefs = PersonalPrefs()) {
     val peer get() = peers.find { it.id == active }
     val hasSharePeers get() = shareContacts.isNotEmpty() || peers.any { it.discoveryKey.isNotEmpty() }

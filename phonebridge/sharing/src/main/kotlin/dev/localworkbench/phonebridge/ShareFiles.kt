@@ -33,13 +33,13 @@ fun Prefs.withShareChoice(choice: ContactSaveChoice, peer: ShareContact): Prefs 
 @Serializable data class FileMeta(val name: String, val size: Long, val mime: String, val hash: String = "")
 data class ShareSource(val meta: FileMeta, val file: File)
 @Serializable data class ShareGrant(val id: String, val ssid: String, val psk: String, val token: String,
-    val pin: String, val port: Int = 43891) {
+    val pin: String, val port: Int = 43891, val version:Int = 1, val bands:Int=0) {
     fun check() {
         require(UUID.fromString(id).toString()==id && ssid.matches(Regex("DIRECT-[A-Za-z0-9]{2}-PB[A-F0-9]{8}")))
         require(psk.matches(Regex("[A-Za-z0-9_-]{20,63}")) && listOf(token,pin).all { it.matches(Regex("[A-Za-z0-9_-]{43}")) } && port==43891)
     }
 }
-const val SHARE_MAX_BYTES = 8L * 1024 * 1024 * 1024
+const val SHARE_MAX_BYTES = 64L * 1024 * 1024 * 1024
 const val SHARE_MAX_FILES = 32
 fun cleanShareName(name: String): String = name.substringAfterLast('/').substringAfterLast('\\')
     .replace(Regex("[\\p{Cntrl}\\p{Cf}<>:\"|?*]"), "_").trim().trim('.').take(100).ifBlank { "Shared file" }
@@ -68,7 +68,7 @@ suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File)
             while(true) {
                 currentCoroutineContext().ensureActive()
                 val n=stream.read(buf); if(n<0)break
-                total+=n; require(total<=SHARE_MAX_BYTES) { "Selection exceeds 8 GiB" }
+                total+=n; require(total<=SHARE_MAX_BYTES) { "Selection exceeds 64 GiB" }
                 out.write(buf,0,n); hash.update(buf,0,n)
             }
         } }
@@ -83,49 +83,4 @@ suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File)
             stage(index,name,mime,requireNotNull(resolver.openInputStream(uri)))
         }
     } catch (e:Throwable) { dir.deleteRecursively(); throw e }
-}
-
-/** MediaStore hides pending files and allocates non-overwriting names in Downloads. */
-class ShareDownloads(private val ctx: Context, val files: List<FileMeta>) : AutoCloseable {
-    private val resolver=ctx.contentResolver
-    private val rows=mutableListOf<Uri>()
-    private var stream:OutputStream?=null
-    private var sha=MessageDigest.getInstance("SHA-256")
-    private var published=false
-    var index=0; private set
-    var offset=0L; private set
-    init { checkManifest(files) }
-    private fun open():OutputStream {
-        stream?.let { return it }
-        val file=files[index]
-        val uri=requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME,cleanShareName(file.name))
-            put(MediaStore.MediaColumns.MIME_TYPE,file.mime.takeIf { it.matches(Regex("[\\w.+-]+/[\\w.+-]+")) } ?: "application/octet-stream")
-            put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/PhoneBridge")
-            put(MediaStore.MediaColumns.IS_PENDING,1)
-        }))
-        rows+=uri
-        return requireNotNull(resolver.openOutputStream(uri)).also { stream=it }
-    }
-    fun write(data:ByteArray,count:Int=data.size) {
-        require(index<files.size && count in 0..data.size && offset+count<=files[index].size)
-        open().write(data,0,count); sha.update(data,0,count); offset+=count
-    }
-    fun finish(hash:String) {
-        require(index<files.size && offset==files[index].size && hash.matches(Regex("[0-9a-f]{64}")))
-        open().close(); stream=null
-        require(sha.digest().hexShare()==hash) { "File checksum mismatch" }
-        sha=MessageDigest.getInstance("SHA-256"); index++; offset=0
-    }
-    fun commit() {
-        require(index==files.size && !published)
-        val operations=ArrayList(rows.map { uri -> android.content.ContentProviderOperation.newUpdate(uri)
-            .withValue(MediaStore.MediaColumns.IS_PENDING,0).withExpectedCount(1).build() })
-        resolver.applyBatch(MediaStore.AUTHORITY,operations)
-        published=true
-    }
-    override fun close() {
-        runCatching { stream?.close() }
-        if(!published) rows.forEach { runCatching { resolver.delete(it,null,null) } }
-    }
 }

@@ -1,10 +1,16 @@
 # PhoneBridge
 
-**PhoneBridge Share** is a separately installable, file-only Android app. Both launchers use the same sharing engine when the matching Companion is present. The Share app also runs independently. [File sharing](FILE-SHARING.md)
+**PhoneBridge Share** is the standalone Android app for file transfers, location, contact cards and clipboard sharing. Both launchers use the same sharing engine when the matching Companion is present. The Share app also runs independently. [File sharing](FILE-SHARING.md)
+
+Share can resume interrupted deliveries and skip files the receiver already has. Use **Devices → Pair a phone with QR** when an NFC tap is impractical. To choose where received files go, open **Settings → Receiving folders**.
 
 PhoneBridge connects the Galaxy S26 Ultra to the phone widget in the CachyOS Quickshell bar. NetworkManager on CachyOS and WifiP2pManager on Android negotiate a Wi-Fi Direct group. CachyOS owns the group. Companion binds its pinned TLS connection to the Galaxy’s group interface and checks the saved desktop identity. The Galaxy’s selected phone app and Android Telecom handle cellular calls and audio. [Direct Wi-Fi verification and rollback](DIRECT-WIFI.md)
 
 Phone-to-phone transfers use the sender’s Wi-Fi Direct group. Transfers to the connected call desktop reuse the PC-owned group. The sending Galaxy serves the selected file and applies its per-direction biometric settings. [File sharing, settings and rollback](FILE-SHARING.md)
+
+[Internet file handoff](INTERNET-FILE-HANDOFF.md) lets a nearby transfer resume directly between the original devices when Wi-Fi Direct disconnects. Both Android apps and the Linux desktop include a switch for this feature and separate metered-data consent. New file groups prefer a mutually supported 6 GHz band and fall back to 5 GHz.
+
+Saved phones can also [deliver files in the background](FILE-SHARING.md#receive-while-share-is-closed). Receiving, the extra biometric check and the slower Bluetooth transport are individually opt-in. The Bluetooth route leaves each phone’s Wi-Fi in place and can be limited to background deliveries.
 
 ## Personal sharing
 
@@ -13,6 +19,8 @@ Standalone Share and the Share screen in Companion support timed peer-to-peer lo
 ## Using the connection
 
 Open the battery/phone widget and select **Connected** or **Pair phone**. In Companion choose **Direct Wi-Fi → Find nearby desktops** and select the PC. In the desktop widget choose **Wi-Fi Direct** and select the Galaxy. On a new phone use the desktop’s **Pairing code** to review and trust its identity in Companion. Previously paired devices reuse their keys. Companion displays the group frequency.
+
+For desktop sharing, open the same popup and choose **Sharing** below **Settings**. **Files** sends files and opens the received folder, **Clipboard** controls per-phone access, and **Devices** finds saved phones and lets you change the PC’s sharing name. [Sharing setup and controls](FILE-SHARING.md)
 
 | Feature | Behavior on this connection |
 | --- | --- |

@@ -1,6 +1,6 @@
 # PhoneBridge
 
-Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call on Android, Companion connects the phone to the PC, and the custom Quickshell bar shows the incoming and in-call controls. Bluetooth hands-free carries the call audio. Call controls, contacts and file transfers use an authenticated Wi-Fi Direct connection.
+Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call on Android, Companion connects the phone to the PC, and the custom Quickshell bar shows the incoming and in-call controls. Bluetooth hands-free carries the call audio. Call controls and contacts use authenticated Wi-Fi Direct. Nearby file transfers can continue over a direct internet connection when the devices move apart.
 
 ## What to install
 
@@ -8,9 +8,9 @@ Open **Releases** on the GitHub repository, choose a version and expand **Assets
 
 | File in Releases | Where it goes | What it does |
 | --- | --- | --- |
-| `PhoneBridge-Phone.apk` | Android handset with the SIM | Default phone app, keypad, incoming calls and in-call controls. Carrier video depends on the phone, SIM and operator. |
-| `PhoneBridge-Companion.apk` | Same handset | Desktop pairing, call controls, phone contacts on the PC and file sharing. |
-| `PhoneBridge-Share.apk` | Any participating Android phone | Files, location, contact cards and clipboard. On a phone with Companion installed, both UIs use the same sharing service. |
+| `PhoneBridge-Phone.apk` (1.2) | Android handset with the SIM | Default phone app, keypad, incoming calls and in-call controls. Carrier video depends on the phone, SIM and operator. |
+| `PhoneBridge-Companion.apk` (1.5) | Same handset | Desktop pairing, call controls, phone contacts on the PC and file sharing. |
+| `PhoneBridge-Share.apk` (1.4) | Any participating Android phone | Files, location, contact cards and clipboard. On a phone with Companion installed, both UIs use the same sharing service. |
 | `PhoneBridge-Desktop-linux-x86_64.tar.gz` | CachyOS or Arch Linux, x86-64, Hyprland | Native daemon, command-line client, Wi-Fi and Bluetooth helpers, plus the complete Quickshell status bar and call popups. |
 
 All three apps require Android 15 (API 35) or newer. A file-sharing-only phone can install Share by itself. For desktop SIM calls, install Phone and Companion on the handset that has the SIM.
@@ -46,11 +46,43 @@ All three apps require Android 15 (API 35) or newer. A file-sharing-only phone c
 
 5. **Connect PC audio.** Pair the phone with the PC in Android’s Bluetooth settings, enable **Calls** for the PC, then pick the handset under **Call audio** in the bar’s phone panel. Ring the SIM from another phone. Answer on the desktop and check both the PC microphone and playback device. The desktop guide includes device selection for a USB mic and Bluetooth earbuds.
 
+## Open sharing on the PC
+
+Open the phone/battery popup in the bar. **Sharing** is directly below **Settings** in the left sidebar.
+
+| Tab | What you can do |
+| --- | --- |
+| **Files** | Choose files for the connected phone, see progress and speed in bits per second, cancel an outgoing transfer, or open the received files folder. |
+| **Clipboard** | Allow or revoke access for the connected phone. Once an approved two-way session is active, you can send the PC clipboard immediately. |
+| **Devices** | Find nearby saved phones using Bluetooth, connect over Wi-Fi Direct, or change the PC’s sharing name. |
+
+The header shows whether the phone is connected. You can open received files and manage discovery while the phone is offline. Live location and NFC contact cards remain phone-to-phone features. The [desktop sharing guide](docs/desktop-sharing.md) describes the panel and its verification.
+
 ## Share a file
 
-Open **PhoneBridge Share → Send files**, choose your files and select the receiver. For a first phone-to-phone transfer, open **Receive files** on the other phone and touch their backs together. Choose **Always** at the trust prompt if you want to save that phone. After that, each phone can choose **Find saved devices with Bluetooth** in Sharing settings, including background availability. The desktop has a **Bluetooth discovery for saved phones** switch on its connection page. A paired phone and PC exchange their discovery key over Wi-Fi Direct.
+Open **PhoneBridge Share → Send files**, choose your files and select the receiver. For a first phone-to-phone transfer, open **Receive files** on the other phone and touch their backs together. Choose **Always** at the trust prompt if you want to save that phone. After that, each phone can choose **Find saved devices with Bluetooth** in Sharing settings, including background availability. On the PC, open **Phone companion → Sharing → Devices** and turn on discovery under **Saved phones nearby**. A paired phone and PC exchange their discovery key over Wi-Fi Direct.
 
-Bluetooth finds nearby saved devices. The files travel over Wi-Fi Direct, and the progress screen reports transfer speed in bits per second. Transfers to a connected PC reuse its existing group so the desktop call connection can stay up. Received files are in **Downloads/PhoneBridge**. [Sharing modes and approvals](phonebridge/FILE-SHARING.md)
+Bluetooth finds nearby saved devices. By default file data travels over Wi-Fi Direct. The progress screen reports transfer speed in bits per second. Transfers to a connected PC reuse its existing group so the desktop call connection can stay up. Completed files appear in the receiver’s folder for that file type. [Sharing modes and approvals](phonebridge/FILE-SHARING.md)
+
+### When a transfer moves out of range
+
+Keep **Continue files over the internet** enabled on both devices. A transfer starts nearby and resumes over an encrypted peer-to-peer connection if Wi-Fi Direct drops. Each device asks before using metered data unless you have saved a choice. On Linux, install `libdatachannel` and open **Phone companion → Sharing → Files** to change the setting. The [handoff guide](phonebridge/INTERNET-FILE-HANDOFF.md) covers the 6 GHz preference, limits and short cellular test.
+
+### Resume a transfer or pair without NFC
+
+If a transfer stops, open **Share → Transfers**, select it, choose **Resume transfer** and pick the same receiver. If the file picker opens, choose the original file. Both devices verify the final SHA-256. **Skip identical files already received** is on by default.
+
+On Android, photos go to **DCIM**, office and text files to **Documents**, videos to **Movies**, and audio to **Music**. Unknown extensions go to **Downloads**. Unfinished transfers stay under **Downloads/PhoneBridge**. Open **Share → Settings → Receiving folders** to change a rule or grant access to another folder. Desktop users can set extension rules in a [local configuration file](phonebridge/FILE-SHARING.md#resume-duplicates-and-receiving-folders).
+
+To save a phone without an NFC tap, open **Devices → Pair a phone with QR** on both phones. Show an invitation, scan the reply, confirm the device name and scan the final confirmation. No file is sent by pairing.
+
+### Receive on a saved phone without opening Share
+
+Update both phones. On the receiving phone, open **Share → Settings → Background receiving**, enable **Receive from saved phones**, and allow Nearby devices and notifications. It starts off. A saved phone can now send while you use other apps. The live notification shows progress and speed, offers **Cancel**, and confirms when the file has been saved to its receiving folder.
+
+Turn on **Verify each background transfer** if you want to tap a notification and use the system biometric sheet before any file is accepted. Your global receive-verification setting also applies. See the [background transfer guide](docs/background-phone-transfers.md) for the device checks.
+
+To keep your Wi-Fi connection while transferring, choose **Phone-to-phone transport → Bluetooth for background transfers**. Choose **Bluetooth for all phone transfers** if you also want it while Share is open. Either phone can request Bluetooth. It is slower, needs no router, and leaves each phone’s Wi-Fi connection alone. PC transfers start on Wi-Fi Direct and can continue over the internet when both ends allow it.
 
 ## Location, contact cards and clipboard
 
@@ -73,7 +105,7 @@ On each phone, enable **Contact card**, fill in just the fields you want to shar
 
 ### Share clipboard text
 
-Enable **Clipboard**, choose **Send latest clipboard**, then choose one saved phone or the connected, paired PC. For a PC, first open the desktop connection panel and turn on **Allow clipboard with this phone**. For automatic updates choose **Start two-way auto-sync** and select that one recipient. A receiving phone must accept. Both phones must have Share open for phone-to-phone sync.
+Enable **Clipboard**, choose **Send latest clipboard**, then choose one saved phone or the connected, paired PC. For a PC, open the desktop popup and choose **Sharing → Clipboard → Allow clipboard**. For automatic updates choose **Start two-way auto-sync** and select that one recipient. A receiving phone must accept. Both phones must have Share open for phone-to-phone sync.
 
 Your keyboard stays unchanged. Android sends and accepts clipboard changes while the Share window has focus. PC sync can resume when you return to Share if that PC is still connected and no biometric confirmation is required. If you copied new text on the phone while away, it goes to the PC on return. Otherwise the PC can supply its current shareable text. With biometrics enabled, start a new approved session. The PC uses Wayland and `wl-clipboard`. Select **Turn off auto-sync** in Share or disable the desktop allowance at any time. Sync supports plain text up to 24 KiB and skips copies marked sensitive by Android or the desktop clipboard provider. Apps that do not mark a secret as sensitive cannot be detected reliably.
 
@@ -118,14 +150,14 @@ ctest --test-dir build/native --output-on-failure
 
 ## Android signing
 
-The initial preview contains Phone 1.2, Companion 1.2 and Share 1.1. All three are non-debuggable release builds signed with the same **development certificate** as the existing test installations. Its SHA-256 fingerprint is `c9b6d4c8f9de816c5446a1174a0564c7ed4ef7bed239c14d02f23a3b7fe086d7`. For a stable public release, sign all three with the same long-term key and keep it for updates. Switching from this preview to an unrelated signing key requires uninstalling the preview apps, which removes their local data.
+The initial preview contains Phone 1.2, Companion 1.5 and Share 1.4. All three are non-debuggable release builds signed with the same **development certificate** as the existing test installations. Its SHA-256 fingerprint is `c9b6d4c8f9de816c5446a1174a0564c7ed4ef7bed239c14d02f23a3b7fe086d7`. For a stable public release, sign all three with the same long-term key and keep it for updates. Switching from this preview to an unrelated signing key requires uninstalling the preview apps, which removes their local data.
 
 ## Desktop build and verification
 
 The exported bar uses bundled helper paths and a configurable weather location. Its ringing and in-call layouts match the installed bar. The packaged QML selects controls from the current call session when switching between previews and a carrier call. [Original call-card bindings](source-history/quickshell-original-call-bindings.patch)
 
-The [verification report](docs/personal-sharing-verification.md) records eight passing native desktop tests and the phone-to-phone sharing checks. On an isolated Wayland desktop, the installed bar acknowledged an incoming test call. Clicking **Answer** and **End call** on its rendered cards delivered both commands to the simulated handset over the authenticated connection.
+The [personal sharing report](docs/personal-sharing-verification.md) covers the earlier phone and desktop checks. See the [transfer tests](phonebridge/RELIABLE-FILES-TESTS.md) and [internet handoff tests](phonebridge/INTERNET-FILE-HANDOFF.md#verification-on-december-2-2026) for the later builds. On an isolated Wayland desktop, the installed bar acknowledged an incoming test call. Clicking **Answer** and **End call** on its rendered cards delivered both commands to the simulated handset over the authenticated connection.
 
 To check a download, compare its `sha256sum` with the value in that version’s release notes. Maintainers can follow the [publishing guide](RELEASING.md) to prepare the four downloads for a new release.
 
-Companion and Share include WebRTC. The [dependency notices](phonebridge/third-party/webrtc/README.md) identify the version, license and patent grant.
+Companion and Share include [WebRTC](phonebridge/third-party/webrtc/README.md) for internet transfers and [ZXing](phonebridge/third-party/zxing/README.md) for QR pairing. Their notices are included in the repository.

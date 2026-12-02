@@ -36,7 +36,7 @@ class ShareCardService:HostApduService() {
             command.contentEquals(selectAid) || command.contentEquals(selectAid+byteArrayOf(0)) -> {
                 personal=false;selected=share.canTapReceive()
                 incoming.reset()
-                if(selected) wire.encodeToString(share.me()).toByteArray()+ok else unavailable
+                if(selected) JsonObject(wire.encodeToJsonElement(share.me()).jsonObject+("fileRadio" to JsonPrimitive("3."+ShareRadio.capabilities(app)))+("fileBluetooth" to JsonPrimitive(if(app.prefs.value.phoneFileTransport==PhoneFileTransport.ALWAYS)"required" else if(share.canTapBluetooth())"available" else "unavailable"))).toString().toByteArray()+ok else unavailable
             }
             !selected || (if(personal) !app.personal.tapVisible() else !share.canTapReceive()) || command.size<5 || command[0]!=0x80.toByte() ||
                     (command[4].toInt() and 255)!=command.size-5 || incoming.size()+command.size>1800 -> unavailable
@@ -48,13 +48,15 @@ class ShareCardService:HostApduService() {
                 val sender=wire.decodeFromJsonElement<ShareContact>(message.getValue("from"))
                 val id=message.s("id"); val pin=message.s("pin")
                 val mode=if(personal) PersonalMode.valueOf(message.s("mode")) else null
-                val label=(mode?.let { "personal/${it.name}/" } ?: "")+handshake(sender,id,pin)
+                val bt=mode==null && message.b("fileBluetooth")
+                val label=(mode?.let { "personal/${it.name}/" } ?: if(bt)"bluetooth-tap/" else "")+handshake(sender,id,pin)
                 val key=ShareKeys.pair(sender.key)
                 require(sender.name.isNotBlank() && sender.name.toByteArray().size<=48 &&
                     ShareKeys.matches(message.s("proof"),ShareKeys.proof(key,label)))
-                val grant=ShareKeys.grant(key,id,pin)
+                val grant=ShareKeys.grant(key,id,pin).copy(version=message.l("fileVersion").toInt().coerceIn(1,3),bands=message.l("fileBands").toInt() and ShareRadio.capabilities(app))
                 if(mode!=null) { if(app.personal.beginPhone(sender,grant,mode,false,true)) ok else unavailable }
-                else if(share.receivePhone(sender,grant,"NFC")) ok else unavailable
+                else if(bt){if(share.acceptBluetoothTap(sender,grant,key))ok else unavailable}
+                else if(app.prefs.value.phoneFileTransport!=PhoneFileTransport.ALWAYS && share.receivePhone(sender,grant,"NFC")) ok else unavailable
             }
             else -> unavailable
         }
@@ -93,13 +95,19 @@ class ShareNfc(private val activity:androidx.activity.ComponentActivity) {
                 require(reply.size>=2 && reply.takeLast(2).toByteArray().contentEquals(ok))
                 return reply.copyOf(reply.size-2)
             }
-            val peer=wire.decodeFromString<ShareContact>(ask(if(personalMode!=null) personalAid else selectAid).decodeToString())
+            val identity=packet(ask(if(personalMode!=null) personalAid else selectAid))
+            val peer=wire.decodeFromJsonElement<ShareContact>(identity)
+            val bt=personalMode==null && (app.prefs.value.phoneFileTransport==PhoneFileTransport.ALWAYS || identity.s("fileBluetooth")=="required")
+            if(bt && (!share.canTapBluetooth() || identity.s("fileBluetooth") !in setOf("available","required"))){
+                app.scope.launch { share.ui.value=share.ui.value.copy(status="Both phones need Bluetooth file access. Wi-Fi was left alone.") };return
+            }
             require(peer.name.isNotBlank() && peer.name.toByteArray().size<=48)
             val key=ShareKeys.pair(peer.key)
-            val grant=ShareKeys.grant(key)
+            val caps=identity.s("fileRadio").split(".");val v=if(personalMode==null && caps.firstOrNull()=="3")3 else 2
+            val grant=ShareKeys.grant(key).copy(version=v,bands=if(v==3)ShareRadio.capabilities(app) and (caps.getOrNull(1)?.toIntOrNull() ?: 0) else 0)
             val me=share.me()
-            val label=(personalMode?.let { "personal/${it.name}/" } ?: "")+handshake(me,grant.id,grant.pin)
-            val body=obj("from" to wire.encodeToJsonElement(me),"id" to grant.id,"pin" to grant.pin,"mode" to personalMode?.name,
+            val label=(personalMode?.let { "personal/${it.name}/" } ?: if(bt)"bluetooth-tap/" else "")+handshake(me,grant.id,grant.pin)
+            val body=obj("from" to wire.encodeToJsonElement(me),"id" to grant.id,"pin" to grant.pin,"mode" to personalMode?.name,"fileBluetooth" to bt,"fileVersion" to grant.version,"fileBands" to grant.bands,
                 "proof" to ShareKeys.proof(key,label)).toString().toByteArray()
             val size=minOf(174,tag.maxTransceiveLength-5)
             require(size>=32)
@@ -109,7 +117,7 @@ class ShareNfc(private val activity:androidx.activity.ComponentActivity) {
                 ask(byteArrayOf(0x80.toByte(),if(end==body.size)0x32 else 0x31,0,0,(end-offset).toByte())+body.copyOfRange(offset,end))
                 offset=end
             }
-            app.scope.launch { if(personalMode!=null) app.personal.beginPhone(peer,grant,personalMode,true,true) else share.sendPhone(peer,grant,"NFC") }
+            app.scope.launch { if(personalMode!=null) app.personal.beginPhone(peer,grant,personalMode,true,true) else if(bt)share.sendBluetoothTap(peer,grant,key) else share.sendPhone(peer,grant,"NFC") }
         }
     }
 }

@@ -20,6 +20,8 @@ dependencies {
     implementation(libs.okhttp.core)
     implementation(libs.webrtc)
     implementation(libs.json)
+    implementation(libs.zxing.core)
+    implementation(libs.zxing.embedded)
     implementation(libs.coroutines)
     testImplementation(libs.test.junit)
 }

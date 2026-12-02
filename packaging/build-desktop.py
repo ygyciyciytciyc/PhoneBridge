@@ -24,6 +24,8 @@ def archive(build, output):
             "companionctl": build / "companionctl",
             "wifi_p2p.py": BACKEND / "wifi/wifi_p2p.py",
             "receive_share.py": BACKEND / "wifi/receive_share.py",
+            "file_rtc.py": BACKEND / "wifi/file_rtc.py",
+            "file_web.py": BACKEND / "wifi/file_web.py",
             "voice_routes.py": BACKEND / "voice_routes.py",
             "share_bluetooth.py": BACKEND / "share_bluetooth.py",
             "clipboard_wayland.py": BACKEND / "clipboard_wayland.py",

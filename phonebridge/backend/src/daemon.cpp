@@ -392,7 +392,7 @@ void Daemon::refresh(bool force) {
   voice = voiceInfo;
   audio.select(bound, settings["input"].toString(), settings["output"].toString());
   auto route = audio.routes();
-  Obj next = {{"shareName",store.get("sharingName").isEmpty() ? QString("CachyOS") : store.get("sharingName")},{"transport", "wifi-p2p"},
+  Obj next = {{"fileBands",files.fileBands},{"shareName",store.get("sharingName").isEmpty() ? QString("CachyOS") : store.get("sharingName")},{"transport", "wifi-p2p"},
               {"awake", platform.awake()},
               {"unlocked", platform.unlocked()},
               {"notifications", !presenters.empty()},
@@ -772,7 +772,11 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
     auto name=p["name"].toString().trimmed();if(name.isEmpty() || name.toUtf8().size()>48){reply(outcome(false,"Invalid sharing name"));return;}
     store.set("sharingName",name);refresh(true);reply(outcome(true));return;
   }
+  if(op=="files.network.set"){reply(files.setNetworkPolicy(p));return;}
+  if(op=="files.network"){reply(files.networkPolicy());return;}
   if(op=="files.pick") {reply(files.pick());return;}
+  if(op=="files.folder") {reply(files.openFolder());return;}
+  if(op=="files.cancelSend") {reply(files.cancelSend());return;}
   if(op=="files.status") {reply(files.state());return;}
   if(op=="files.send") {
     QStringList paths;for(auto item:p["paths"].toArray())paths<<item.toString();

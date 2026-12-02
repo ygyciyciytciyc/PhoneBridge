@@ -17,7 +17,12 @@ coroutines = "1.11.0"
 libphone = "9.0.44"
 webrtc = "150.7871.09"
 
+zxingCore = "3.5.4"
+zxingEmbedded = "4.3.0"
+
 [libraries]
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxingCore" }
+zxing-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxingEmbedded" }
 webrtc = { module = "io.github.webrtc-sdk:android", version.ref = "webrtc" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }

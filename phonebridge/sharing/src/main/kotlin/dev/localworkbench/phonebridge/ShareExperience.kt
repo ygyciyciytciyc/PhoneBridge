@@ -31,6 +31,7 @@ private fun topIcon(page: Page) = when(page) {
 
 @Composable fun ShareExperience(a: ShareExperienceActivity) {
     val app = a.app
+    FileCostDialog(app)
     val share = app.sharing
     val ui by share.ui.collectAsState()
     val prefs by app.prefs.collectAsState()
@@ -39,6 +40,7 @@ private fun topIcon(page: Page) = when(page) {
     val history by share.transfers.recent.collectAsState()
     val online by share.reachable.collectAsState()
     val bluetooth by share.bluetoothNearby.collectAsState()
+    val bluetoothCandidates by share.bluetoothCandidates.collectAsState()
     val notice by app.notice.collectAsState()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var detail by rememberSaveable { mutableStateOf("") }
@@ -55,6 +57,11 @@ private fun topIcon(page: Page) = when(page) {
     LaunchedEffect(a.personalPage,personalNav) { (a.personalPage ?: personalNav)?.let { page=personalPage(it);a.personalPage=null;app.personal.navigate.value=null } }
     val active = current?.takeIf { it.finishedAt == 0L }
     val nearby = share.nearby()
+    val fileNearby = nearby || (share.fileAccess && prefs.phoneFileTransport!=PhoneFileTransport.DIRECT)
+    fun requestPickerAccess(){
+        if(prefs.phoneFileTransport!=PhoneFileTransport.DIRECT){if(!share.fileAccess)a.requestFileAccess(false)}
+        else if(!nearby || (prefs.hasSharePeers && !share.fileAccess && prefs.bluetoothDiscovery!=BluetoothDiscovery.OFF))a.requestDiscovery(prefs.bluetoothDiscovery)
+    }
     val back: () -> Unit = {
         if (page == Page.NEARBY && ui.connectingDesktop) share.cancelDesktopWait()
         page = when(page) {
@@ -65,6 +72,7 @@ private fun topIcon(page: Page) = when(page) {
         detail=""
     }
     LaunchedEffect(a.settingsRequested) { if(a.settingsRequested) { page=Page.SETTINGS; a.settingsRequested=false } }
+    LaunchedEffect(a.transfersRequested) { if(a.transfersRequested){page=if(current?.finishedAt==0L)Page.TRANSFER else Page.HISTORY;a.transfersRequested=false} }
     BackHandler(enabled=page != Page.HOME, onBack=back)
     LaunchedEffect(ui.sequence,ui.preparing,ui.files.isEmpty()) {
         if(ui.sequence != selectionSeen && (ui.files.isNotEmpty() || ui.preparing)) {
@@ -88,7 +96,7 @@ private fun topIcon(page: Page) = when(page) {
             while(true) { a.nfc.update(1);kotlinx.coroutines.delay(kotlin.random.Random.nextLong(800,1500));a.nfc.update(3);kotlinx.coroutines.delay(kotlin.random.Random.nextLong(550,1100)) }
         }
         a.nfc.update(when {
-            !nearby || prefs.shareName.isBlank() || ui.busy -> 0
+            (!fileNearby || (mode!=null && !nearby)) || prefs.shareName.isBlank() || ui.busy -> 0
             personalBusy -> 0
             mode!=null && armed in listOf(PersonalMode.LOCATION,PersonalMode.PIN) -> 3
             mode==PersonalMode.LOCATION -> 1
@@ -126,8 +134,7 @@ private fun topIcon(page: Page) = when(page) {
                             ShareButton("Receive files",R.drawable.share_receive,false,enabled=active==null) {
                                 if(ui.files.isNotEmpty() || ui.preparing) share.clear()
                                 page=Page.RECEIVE
-                                if(!nearby || (prefs.hasSharePeers && !share.bluetoothPermitted && prefs.bluetoothDiscovery != BluetoothDiscovery.OFF))
-                                    a.requestDiscovery(prefs.bluetoothDiscovery)
+                                requestPickerAccess()
                             }
                             Spacer(Modifier.height(10.dp))
                             PersonalHome { page=personalPage(it) }
@@ -137,22 +144,21 @@ private fun topIcon(page: Page) = when(page) {
                         Page.LOCATION,Page.CONTACT,Page.CLIPBOARD -> PersonalPage(a,requireNotNull(mode))
                         Page.PICK -> PickFiles(a,ui) {
                             page=Page.NEARBY
-                            if(!nearby || (prefs.hasSharePeers && !share.bluetoothPermitted && prefs.bluetoothDiscovery != BluetoothDiscovery.OFF))
-                                a.requestDiscovery(prefs.bluetoothDiscovery)
+                            requestPickerAccess()
                         }
                         Page.RECEIVE, Page.NEARBY -> {
                             val sending=page==Page.NEARBY
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally) {
                                 Spacer(Modifier.height(18.dp))
                                 Radar(Modifier.width(184.dp))
-                                Text(if(sending) "Choose a receiver" else if(nearby) "Ready to receive" else "Allow nearby access",Modifier.padding(top=16.dp),
+                                Text(if(sending) "Choose a receiver" else if(fileNearby) "Ready to receive" else "Allow nearby access",Modifier.padding(top=16.dp),
                                     fontSize=23.sp,fontWeight=FontWeight.SemiBold)
                                 Text(if(sending)"Choose a nearby saved device or tap phones with NFC."
-                                    else if(nearby) "Choose this phone on a saved device, or tap phones with NFC." else "Allow nearby Wi-Fi to receive files from another device.",
+                                    else if(fileNearby) "Choose this phone on a saved device, or tap phones with NFC." else "Allow nearby Wi-Fi to receive files from another device.",
                                     Modifier.padding(horizontal=14.dp,vertical=10.dp),textAlign=TextAlign.Center,color=ShareMuted)
-                                if(!nearby)ShareButton("Allow nearby Wi-Fi",R.drawable.share_devices,click=a::requestNearby)
-                                else if(prefs.hasSharePeers && prefs.bluetoothDiscovery != BluetoothDiscovery.OFF && !share.bluetoothPermitted)
-                                    ShareButton("Allow Bluetooth discovery",R.drawable.share_devices,primary=false) { a.requestDiscovery(prefs.bluetoothDiscovery) }
+                                if(!fileNearby)ShareButton("Allow nearby access",R.drawable.share_devices,click=::requestPickerAccess)
+                                else if(prefs.hasSharePeers && !share.fileAccess && (prefs.bluetoothDiscovery!=BluetoothDiscovery.OFF || prefs.phoneFileTransport!=PhoneFileTransport.DIRECT))
+                                    ShareButton("Allow Bluetooth phone transfers",R.drawable.share_devices,primary=false) { a.requestFileAccess(false) }
                                 if(sending) {
                                     Spacer(Modifier.height(15.dp))
                                     Panel {
@@ -163,12 +169,12 @@ private fun topIcon(page: Page) = when(page) {
                                             ItemLine(R.drawable.share_laptop,pc.name,"Nearby · Bluetooth",
                                                 if(nearby) ({share.sendToDesktop(pc)}) else null)
                                         }
-                                        prefs.shareContacts.filter { it.key in online }.forEach { contact ->
-                                            ItemLine(R.drawable.share_phone,contact.name,if(contact.key in bluetooth)"Nearby · Bluetooth" else "Nearby",
-                                                if(nearby) ({share.sendSaved(contact)}) else null)
+                                        prefs.shareContacts.filter { it.key in online || bluetoothCandidates }.forEach { contact ->
+                                            ItemLine(R.drawable.share_phone,contact.name,if(contact.key in bluetooth)"Nearby · Bluetooth" else if(contact.key in online)"Nearby" else "Saved phone · tap to check",
+                                                if(nearby || share.bluetoothReachable(contact.key) || bluetoothCandidates) ({share.sendSaved(contact)}) else null)
                                         }
                                     }
-                                    if(!link.authenticated && online.isEmpty())Text("Looking for saved devices…",Modifier.padding(18.dp),color=ShareMuted)
+                                    if(!link.authenticated && online.isEmpty() && !bluetoothCandidates)Text("Looking for saved devices…",Modifier.padding(18.dp),color=ShareMuted)
                                     if(ui.retryNfc)TextButton(onClick=share::retryNfc){Text("Try NFC again")}
                                 }
                                 if(ui.status.isNotBlank() && !ui.busy && ui.status!="Ready to share")Text(ui.status,Modifier.padding(10.dp),color=ShareMuted)
@@ -179,6 +185,7 @@ private fun topIcon(page: Page) = when(page) {
                         Page.TRANSFER -> {
                             val record=if(detail.isEmpty()) current else history.firstOrNull { it.id==detail }
                             if(record!=null)TransferView(a,record,share::cancel,
+                                retry={detail="";if(share.retrySelection(record.files)){page=Page.NEARBY;requestPickerAccess()}else{page=Page.PICK;a.pick()}},
                                 more={share.clear();detail="";page=Page.PICK;a.pick()},done={detail="";page=Page.HOME})
                             else Text("No transfer in progress.",color=ShareMuted)
                         }

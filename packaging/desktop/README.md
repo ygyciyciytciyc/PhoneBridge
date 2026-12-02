@@ -2,7 +2,13 @@
 
 This package includes the native Linux companion, its command-line client, the radio and audio helpers, and the complete custom Quickshell bar. The bar displays incoming and active SIM calls and sends your answer or decline back to the handset. Install it in the graphical account that owns your audio devices.
 
-For clipboard sharing, pair the phone and turn on **Allow clipboard with this phone** in the connection panel. Then open **Clipboard** in PhoneBridge Share. The desktop does not watch the clipboard until an authorized phone starts a two-way session.
+Open the phone/battery popup and choose **Sharing** below **Settings**. Use **Files** to send files, see transfer speed or open your received folder. Under **Devices**, turn Bluetooth discovery on or off, connect to a nearby saved phone over Wi-Fi Direct, or set your PC’s sharing name.
+
+Under **Sharing → Files → When devices move apart**, choose whether a nearby transfer can resume over the internet and how this PC handles metered connections. Internet continuation starts on and asks before using metered data. Calls stay on their existing connection.
+
+For clipboard sharing, pair the phone and choose **Sharing → Clipboard → Allow clipboard**. Start two-way auto-sync from Share on the phone. The PC does not watch the clipboard until an authorized phone starts a session. Choose **Turn off** in the popup to revoke access.
+
+You can also open the panel with `phonebridge-bar ipc call phone-companion sharing` when the packaged bar is running.
 
 ## Install on CachyOS or Arch Linux
 
@@ -12,9 +18,9 @@ Use an x86-64 Hyprland session with Wayland, a Wi-Fi Direct capable adapter mana
 
    ```sh
    sudo pacman -S --needed quickshell qt6-base qt6-declarative qt6-wayland qt6-svg qt6-5compat qt6-multimedia \
-     libsoup3 libphonenumber openssl sqlite libpipewire libpulse gstreamer libsndfile \
+     libdatachannel libsoup3 libphonenumber openssl sqlite libpipewire libpulse gstreamer libsndfile \
      pipewire pipewire-pulse wireplumber bluez bluez-utils networkmanager wpa_supplicant dnsmasq iw iproute2 \
-     wl-clipboard python python-gobject python-dbus python-cryptography qrencode zenity mpv ffmpeg gst-plugins-good
+     xdg-utils xdg-user-dirs wl-clipboard python python-gobject python-dbus python-cryptography qrencode zenity mpv ffmpeg gst-plugins-good
    ```
 
    On a fresh system where NetworkManager will manage Wi-Fi, enable the radio services with `sudo systemctl enable --now NetworkManager.service bluetooth.service`.

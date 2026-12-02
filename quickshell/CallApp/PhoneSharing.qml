@@ -1,0 +1,301 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import qs.StatusbarApp.BarTheme
+
+ColumnLayout {
+    id: view
+    required property LivePhoneBridge live
+    property string section: "Files"
+    readonly property var transfer: live.shareState
+    readonly property var discovery: live.shareDiscovery
+    readonly property var clip: live.clipboardState
+    readonly property bool serviceReady: !!transfer.phase
+    readonly property bool online: serviceReady && live.connected
+    readonly property string handset: online ? (live.status.model || "Connected phone") : "Phone offline"
+    readonly property bool sending: transfer.phase === "Sending"
+    readonly property bool receiving: transfer.phase === "Receiving"
+    readonly property bool busy: sending || receiving
+    readonly property bool finished: ["Sent","Received","Failed","Cancelled","Unavailable"].includes(transfer.phase)
+    readonly property var nearby: discovery.nearby || []
+    readonly property bool canConnect: serviceReady && !online && !busy && !live.calls.length
+    readonly property real doneBytes: Math.max(0,Number(transfer.transferredBytes ?? transfer.bytes ?? 0))
+    readonly property real totalBytes: Number(transfer.totalBytes ?? -1)
+    readonly property int percent: totalBytes > 0 ? Math.min(100,Math.floor(100*doneBytes/totalBytes)) : 0
+    property string connectingId: ""
+    spacing: 9
+
+    function measure(value: real, units: var): string {
+        let n = Math.max(0,value), i = 0
+        while (n >= 1000 && i < units.length-1) { n /= 1000; ++i }
+        return n.toLocaleString(Qt.locale(),"f",i > 0 && n < 100 ? 1 : 0) + " " + units[i]
+    }
+    function sizeText(n: real): string { return measure(n,["B","kB","MB","GB"]) }
+    function rateText(n: real): string { return measure(n,["bit/s","kbit/s","Mbit/s","Gbit/s"]) }
+    function nameBytes(s: string): int {
+        let length=0
+        for (const c of s) { const cp=c.codePointAt(0); length+=cp<128?1:cp<2048?2:cp<65536?3:4 }
+        return length
+    }
+    function command(op: string, payload: var): void {
+        if (!serviceReady) return
+        live.sharingNotice = ""
+        live.send({op:op,payload:payload || {}})
+    }
+    function selectSection(next: string): void {
+        section=next
+        scroller.contentY=0
+        live.sharingNotice=""
+    }
+    onOnlineChanged: if (online) connectingId=""
+    Connections {
+        target: view.live
+        function onSharingNoticeChanged() { if (view.live.sharingNotice && view.connectingId) view.connectingId="" }
+    }
+    Timer { id: connectionWait; interval: 18000; onTriggered: view.connectingId="" }
+
+    component Card: Rectangle {
+        id: card
+        default property alias items: block.data
+        implicitHeight: block.implicitHeight + 22
+        Layout.fillWidth: true
+        color: "#29283b"; border.color: "#484259"; radius: 11
+        ColumnLayout {
+            id: block
+            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+            anchors.leftMargin: 13; anchors.rightMargin: 13; anchors.topMargin: 11
+            spacing: 8
+        }
+    }
+    component Caption: PhoneText {
+        Layout.fillWidth: true; color: Theme.muted; font.pixelSize: 12
+        wrapMode: Text.WordWrap; elide: Text.ElideNone
+    }
+    component Title: PhoneText { Layout.fillWidth: true; font.pixelSize: 15; font.weight: Font.DemiBold }
+    component Mark: Rectangle {
+        required property string glyph
+        implicitWidth: 31; implicitHeight: 31; radius: 9; color: "#42364f"
+        CallIcon { anchors.centerIn: parent; width: 18; height: width; symbol: parent.glyph; ink: "#d9c0ff" }
+    }
+    RowLayout {
+        Layout.fillWidth: true; spacing: 9
+        PhoneText { text: "Sharing"; Layout.fillWidth:true; font.pixelSize: 21; font.weight: Font.DemiBold }
+        Rectangle {
+            implicitWidth: badge.implicitWidth+18; implicitHeight: 23; radius: 12
+            Layout.maximumWidth: Math.max(96,view.width*0.52)
+            color: view.online ? "#253f38" : "#343143"
+            RowLayout {
+                id: badge; anchors.fill: parent; anchors.leftMargin:9; anchors.rightMargin:9; spacing:6
+                Rectangle { implicitWidth:6; implicitHeight:6; radius:3; color:view.online?"#83d8aa":"#afa6be" }
+                PhoneText { Layout.fillWidth:true; text:view.online?view.handset:view.receiving?"Direct transfer":view.serviceReady?"Phone offline":"Service offline"; color:view.online?"#b6e7c9":"#d4cddd"; font.pixelSize:11 }
+            }
+        }
+    }
+    Rectangle {
+        Layout.fillWidth: true; implicitHeight: 34; color: "#222132"; radius: 9
+        RowLayout {
+            anchors.fill: parent; anchors.margins:3; spacing:3
+            Repeater {
+                model: ["Files","Clipboard","Devices"]
+                delegate: AbstractButton {
+                    id: tab
+                    required property string modelData
+                    Layout.fillWidth:true; Layout.preferredWidth:1; Layout.fillHeight:true
+                    Accessible.role:Accessible.PageTab; Accessible.name:modelData
+                    objectName:"sharing-tab-"+modelData.toLowerCase(); hoverEnabled:true
+                    focusPolicy:Qt.StrongFocus
+                    onClicked:view.selectSection(modelData)
+                    background: Rectangle {
+                        radius:7; color:view.section===tab.modelData?"#53425f":tab.hovered?"#343043":"transparent"
+                        border.width:tab.visualFocus || view.section===tab.modelData?1:0
+                        border.color:tab.visualFocus?Theme.primary:"#735b80"
+                    }
+                    contentItem: PhoneText {
+                        horizontalAlignment:Text.AlignHCenter; text:tab.modelData; font.pixelSize:12
+                        font.weight:view.section===tab.modelData?Font.DemiBold:Font.Normal
+                        color:view.section===tab.modelData?"#f5eafa":Theme.muted
+                    }
+                    HoverHandler { cursorShape:Qt.PointingHandCursor }
+                }
+            }
+        }
+    }
+    Flickable {
+        id: scroller; Layout.fillWidth:true; Layout.fillHeight:true
+        clip:true; boundsBehavior:Flickable.StopAtBounds; flickableDirection:Flickable.VerticalFlick
+        contentWidth:width; contentHeight: stack.implicitHeight
+        ScrollBar.vertical: ScrollBar { policy:scroller.contentHeight>scroller.height?ScrollBar.AsNeeded:ScrollBar.AlwaysOff }
+        ColumnLayout {
+            id: stack
+            width: scroller.width - (scroller.contentHeight>scroller.height?10:0); spacing:8
+            Card {
+                visible:view.section==="Files"
+                RowLayout {
+                    Layout.fillWidth:true; spacing:9
+                    Mark { glyph:view.receiving?"received":"sent" }
+                    ColumnLayout {
+                        Layout.fillWidth:true; spacing:2
+                        Title { text:view.sending?"Sending files":view.receiving?"Receiving files":"Send files" }
+                        Caption { text:view.busy?(view.transfer.method || "Wi-Fi Direct"):view.online?"Choose files for "+view.handset+".":"Connect a saved phone over Wi-Fi Direct." }
+                    }
+                    CallButton {
+                        objectName:"sharing-send"; visible:view.online && !view.busy
+                        text:"Choose files…"; fill:"#644c7b"; onClicked:view.command("files.pick",{})
+                    }
+                    CallButton {
+                        objectName:"sharing-find-phone"; visible:!view.online && !view.busy
+                        text:"Find a phone"; enabled:view.serviceReady; fill:"#644c7b"; onClicked:view.selectSection("Devices")
+                    }
+                    CallButton {
+                        objectName:"sharing-cancel-send"; visible:view.sending && view.transfer.canCancel===true
+                        text:"Cancel"; onClicked:view.command("files.cancelSend",{})
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth:true; visible:view.busy; spacing:5
+                    Rectangle {
+                        Layout.fillWidth:true; implicitHeight:5; color:"#191925"; radius:3
+                        Rectangle { height:parent.height; width:parent.width*view.percent/100; radius:3; color:"#c4a4e5" }
+                    }
+                    RowLayout {
+                        Layout.fillWidth:true
+                        Caption { text:view.totalBytes>=0 ? view.percent+"%  ·  "+view.sizeText(view.doneBytes)+" / "+view.sizeText(view.totalBytes) : "Waiting for file details…" }
+                        PhoneText { text:view.rateText(Number(view.transfer.bitsPerSecond||0)); color:"#d9c0ff"; font.pixelSize:12 }
+                    }
+                }
+                Caption {
+                    visible:view.finished
+                    text:(view.transfer.phase==="Failed"?"Transfer failed · ":"") + (view.transfer.message || view.transfer.phase || "")
+                          + (["Sent","Received"].includes(view.transfer.phase)?"  ·  "+view.sizeText(view.doneBytes):"")
+                }
+            }
+            Card {
+                visible:view.section==="Files"
+                Title { text:"When devices move apart" }
+                RowLayout { Layout.fillWidth:true
+                    Caption { text:"Continue over a direct internet connection" }
+                    CallButton { id:networkSwitch; objectName:"sharing-network-switch"; enabled:view.serviceReady
+                        property bool selected:view.transfer.network?.enabled ?? true
+                        text:selected?"On":"Off";active:selected;fill:selected?"#644c7b":"#373344";implicitHeight:29
+                        accessibleLabel:"Continue files over the internet";Accessible.role:Accessible.CheckBox;Accessible.checkable:true;Accessible.checked:selected
+                        onClicked:view.command("files.network.set",{enabled:!selected,mobile:view.transfer.network?.mobile || "ask"}) }
+                }
+                RowLayout { objectName:"sharing-data-policy";Layout.fillWidth:true;visible:view.transfer.network?.enabled ?? true;spacing:5
+                    Caption { text:"Mobile or metered data" }
+                    Repeater {
+                        model:[{k:"ask",label:"Ask each time"},{k:"always",label:"Always"},{k:"block",label:"Never"}]
+                        delegate:CallButton {
+                            required property var modelData
+                            objectName:"sharing-data-"+modelData.k;text:modelData.label;accessibleLabel:"Mobile data: "+modelData.label
+                            active:(view.transfer.network?.mobile || "ask")===modelData.k
+                            fill:active?"#594365":"#373344";implicitHeight:29;enabled:view.serviceReady
+                            Accessible.role:Accessible.RadioButton;Accessible.checkable:true;Accessible.checked:active
+                            onClicked:view.command("files.network.set",{enabled:true,mobile:modelData.k})
+                        }
+                    }
+                }
+            }
+            Card {
+                visible:view.section==="Files"
+                RowLayout {
+                    Layout.fillWidth:true; spacing:9
+                    Mark { glyph:"folder" }
+                    ColumnLayout { Layout.fillWidth:true; spacing:2
+                        Title { text:"Received files" }
+                        Caption { text:"Files go to their normal folders by type. Unfinished transfers stay in Downloads/PhoneBridge." } }
+                    CallButton { objectName:"sharing-open-folder"; text:"Open folder"; enabled:view.serviceReady; onClicked:view.command("files.folder",{}) }
+                }
+            }
+            Card {
+                visible:view.section==="Clipboard"
+                RowLayout {
+                    Layout.fillWidth:true; spacing:9
+                    Mark { glyph:"switch" }
+                    ColumnLayout {
+                        Layout.fillWidth:true; spacing:2
+                        Title { text:"Clipboard access" }
+                        Caption { text:!view.online?"Connect a saved phone to set its permission.":view.clip.allowed?"Allowed for "+view.handset+".":"Off for "+view.handset+"." }
+                    }
+                    CallButton {
+                        objectName:"sharing-clipboard-allow"; text:view.clip.allowed?"Turn off":"Allow clipboard"
+                        fill:view.clip.allowed?Theme.surface_container_high:"#644c7b"; enabled:view.online
+                        onClicked:view.command("clipboard.allow",{enabled:!view.clip.allowed})
+                    }
+                }
+            }
+            Card {
+                visible:view.section==="Clipboard"
+                Title { text:view.clip.sync && view.online?"Two-way sync is active":"Two-way sync" }
+                Caption { text:view.clip.sync && view.online ? "Copied text syncs while Share has focus on your phone." : "After allowing access here, open Share → Clipboard on the phone and start two-way auto-sync with this PC." }
+                CallButton {
+                    objectName:"sharing-clipboard-send"; text:"Send PC clipboard now"; symbol:"sent"
+                    enabled:view.online && view.clip.sync===true && view.clip.allowed===true
+                    onClicked:view.command("clipboard.push",{})
+                }
+            }
+            Card {
+                visible:view.section==="Devices"
+                RowLayout {
+                    Layout.fillWidth:true; spacing:9
+                    Mark { glyph:"device" }
+                    ColumnLayout {
+                        Layout.fillWidth:true; spacing:2
+                        Title { text:"Saved phones nearby" }
+                        Caption { text:!view.serviceReady?"Desktop service unavailable":view.discovery.enabled?
+                            (view.discovery.scanning?"Bluetooth discovery is on":"Waiting for Bluetooth discovery"):"Bluetooth discovery is off" }
+                    }
+                    CallButton {
+                        objectName:"sharing-discovery"; text:view.discovery.enabled?"Turn off":"Turn on"
+                        accessibleLabel:text+" Bluetooth discovery for saved phones"; enabled:view.serviceReady
+                        onClicked:view.command("files.discovery.set",{enabled:!view.discovery.enabled})
+                    }
+                }
+                Repeater {
+                    model:view.nearby
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth:true
+                        PhoneText { Layout.fillWidth:true; text:modelData.name || "Saved phone"; font.pixelSize:13 }
+                        CallButton {
+                            objectName:"sharing-connect"; visible:!view.online; enabled:view.canConnect && view.connectingId===""
+                            text:view.connectingId===modelData.id?"Connecting…":"Connect"; accessibleLabel:text+" to "+modelData.name+" over Wi-Fi Direct"
+                            onClicked:{ view.connectingId=modelData.id; connectionWait.restart(); view.command("files.connect",{id:modelData.id}) }
+                        }
+                    }
+                }
+                Caption {
+                    visible:!view.nearby.length
+                    text:view.discovery.enabled ? "No saved phones nearby. Open Share on your phone or use the Wi-Fi Direct picker." : "Turn discovery on to find a saved phone without an NFC tap."
+                }
+                CallButton {
+                    objectName:"sharing-wifi-picker"; text:"Wi-Fi Direct…"; symbol:"device"; enabled:view.canConnect && !view.connectingId
+                    onClicked:view.command("p2p.choose",{})
+                }
+            }
+            Card {
+                visible:view.section==="Devices"
+                Title { text:"This PC" }
+                RowLayout {
+                    Layout.fillWidth:true; spacing:6
+                    PhoneField {
+                        id: nameField; Layout.fillWidth:true; Layout.minimumWidth:45; maximumLength:48
+                        objectName:"sharing-name"; Accessible.name:"PC sharing name"
+                        placeholderText:view.live.desktop.shareName || "PC sharing name"
+                        onAccepted:if(saveName.enabled)saveName.clicked()
+                    }
+                    CallButton {
+                        id: saveName; objectName:"sharing-save-name"; text:"Save name"
+                        enabled:view.serviceReady && !!nameField.text.trim() && view.nameBytes(nameField.text.trim())<=48 && nameField.text.trim()!==view.live.desktop.shareName
+                        onClicked:view.command("files.name",{name:nameField.text.trim()})
+                    }
+                }
+                Connections {
+                    target:view.live
+                    function onDesktopChanged() { if(nameField.text.trim()===view.live.desktop.shareName)nameField.clear() }
+                }
+            }
+            Caption { visible:view.section==="Devices"; text:"Live location and NFC contact cards are shared between phones." }
+            Caption { visible:!!view.live.sharingNotice; text:view.live.sharingNotice; color:"#e4c9f4"; Accessible.role:Accessible.StaticText }
+        }
+    }
+}

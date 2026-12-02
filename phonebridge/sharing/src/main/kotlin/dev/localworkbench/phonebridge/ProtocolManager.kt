@@ -45,7 +45,7 @@ object ProtocolManager {
 }
 
 @Serializable enum class Route { DISCONNECTED, CONNECTED, NEARBY, DESKTOP_READY, DESKTOP_UNAVAILABLE, DESKTOP_EXCLUSIVE, PHONE_FALLBACK }
-@Serializable data class DesktopStatus(val shareName:String="", val clipboardAllowed:Boolean=false, val awake: Boolean = false, val unlocked: Boolean = false,
+@Serializable data class DesktopStatus(val shareName:String="",val fileBands:Int=0, val clipboardAllowed:Boolean=false, val awake: Boolean = false, val unlocked: Boolean = false,
     val notifications: Boolean = false, val input: Boolean = false, val output: Boolean = false,
     val capabilities: List<String> = emptyList(), val hfp: Boolean = false,
     val voiceActive: Boolean = false, val voiceEndpointName: String = "")

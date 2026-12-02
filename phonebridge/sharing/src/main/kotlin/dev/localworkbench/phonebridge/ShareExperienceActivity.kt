@@ -13,6 +13,7 @@ class ShareExperienceActivity : ComponentActivity() {
     companion object { const val OPEN_SETTINGS = "dev.localworkbench.phonebridge.OPEN_SHARE_SETTINGS" }
     var personalPage by mutableStateOf<PersonalMode?>(null)
     var settingsRequested by mutableStateOf(false)
+    var transfersRequested by mutableStateOf(false)
     val app get() = application as SharingApplication
     val nfc by lazy { ShareNfc(this) }
     var resumed by mutableStateOf(false); private set
@@ -36,14 +37,20 @@ class ShareExperienceActivity : ComponentActivity() {
     fun requestDiscovery(mode: BluetoothDiscovery) {
         val needed = (listOf(Manifest.permission.NEARBY_WIFI_DEVICES) +
             (if (Build.VERSION.SDK_INT >= 37) listOf("android.permission.ACCESS_LOCAL_NETWORK") else emptyList()) +
-            (if (mode != BluetoothDiscovery.OFF) ShareBluetooth.permissions else emptyList()) +
+            (if (mode != BluetoothDiscovery.OFF) BluetoothFileRadio.permissions else emptyList()) +
             (if (mode == BluetoothDiscovery.BACKGROUND) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()))
             .filterNot(app::hasPermission)
         if (needed.isNotEmpty()) access.launch(needed.toTypedArray())
     }
+    fun requestFileAccess(background:Boolean) {
+        val names=BluetoothFileRadio.permissions + if(background)listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
+        val missing=names.filterNot(app::hasPermission)
+        if(missing.isNotEmpty())access.launch(missing.toTypedArray())
+    }
     fun requestLocation() { access.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.POST_NOTIFICATIONS)) }
     private fun consume(i: Intent) {
         if(i.getBooleanExtra("dev.localworkbench.phonebridge.share.CONSUMED",false))return
+        if(i.action=="dev.localworkbench.phonebridge.TRANSFERS")transfersRequested=true
         if(i.getStringExtra("personalPage")=="LOCATION")personalPage=PersonalMode.LOCATION
         if (i.getBooleanExtra(OPEN_SETTINGS, false)) { settingsRequested=true; i.removeExtra(OPEN_SETTINGS) }
         when (i.action) {

@@ -1,5 +1,7 @@
 # PhoneBridge file sharing
 
+[Internet file handoff](INTERNET-FILE-HANDOFF.md) covers the 6 GHz preference, automatic resume when devices move apart, mobile-data controls and the physical Galaxy and Linux verification.
+
 ## PhoneBridge Share
 
 Install the **PhoneBridge Share** APK to use the file picker, nearby devices, NFC transfers, biometric approval and transfer history on their own. Its **Devices** screen accepts the desktop widget’s pairing link. With the matching signed Companion installed, launching Share or choosing it in Android’s Sharesheet opens the same sharing engine used by Companion, including its trusted devices, file identity, verification preferences and desktop call group. An existing standalone installation keeps its own private data if Companion is later removed.
@@ -12,11 +14,29 @@ Build both from the project root using `./gradlew :app:assembleDebug :share:asse
 
 On first launch, give each phone a sharing name. You can rename it later under **File sharing → Sharing profile**. An unfamiliar phone cannot discover your PhoneBridge name through a nearby-device search.
 
-- On Android, choose **Share → PhoneBridge** in a sending app or use **File sharing → Choose files**. A selection can contain 1–32 files with a combined size up to 8 GiB. A shared text selection is delivered as a text file.
-- For a first phone-to-phone transfer, unlock both phones, leave the receiver on the PhoneBridge home or File sharing screen, and hold their NFC antennas together briefly. After the handoff the phones can be separated. File data travels over the sending phone’s Wi-Fi Direct group.
+- On Android, choose **Share → PhoneBridge** in a sending app or use **File sharing → Choose files**. A selection can contain 1–32 files with a combined size up to 64 GiB. A shared text selection is delivered as a text file.
+- For a first phone-to-phone transfer, unlock both phones, leave the receiver on the PhoneBridge home or File sharing screen, and hold their NFC antennas together briefly. After the handoff the phones can be separated. By default, file data travels over the sending phone’s Wi-Fi Direct group. The optional Bluetooth mode also supports an NFC introduction.
 - To send to a saved phone without tapping, choose **Always** on both phones at their first NFC introduction. Next time, pick your files, open **Choose a receiver**, and select the phone marked **Nearby · Bluetooth**. NFC also works for later transfers.
-- To send from the PC, open the top-bar phone/battery widget, open its connection page and choose **Send files**. The currently authenticated phone receives the selection. You can change the PC’s sharing name on that page.
+- To send from the PC, open the top-bar phone/battery widget and choose **Sharing → Files → Choose files…**. Files go to the authenticated phone shown in the panel. You can cancel an outgoing transfer before the files are committed. Both directions show bytes transferred and speed in bits per second. **Open folder** opens the PC’s received files.
 - To send to the PC, select its name on the phone. A nearby paired PC can also appear before Wi-Fi Direct is connected. Selecting it asks Companion to reconnect. With Desktop Mode and Cellular calls enabled, the paired PC pulls the selection from the phone’s file server on the existing call group. Both ends keep their call sockets open. When a desktop is paired exclusively for files, the phone offers a sender-hosted group.
+
+## Receive while Share is closed
+
+Update both phones. On the receiver, open the gear in **PhoneBridge Share** or the **Share** screen in Companion. Under **Background receiving**, turn on **Receive from saved phones** and allow **Nearby devices** and **Notifications**. This option starts off, including on upgrades. Only phones previously saved by choosing **Always** can deliver unattended. Background discovery on its own does not authorize file delivery. An Android force-stop or disabling the needed notification channel makes the receiver unavailable.
+
+Choose **Verify each background transfer** to require a strong biometric just for this feature. **Verify before receiving** also applies if it is enabled. Tap the approval notification to show the system biometric sheet. Verification never opens the Share home screen. Until it succeeds, the sender waits and no download is created. Cancelling or letting the prompt expire rejects the transfer. Without a biometric requirement, an authorized transfer starts automatically. The live notification shows progress and speed, lets you cancel and reports completion. Finished files appear in **Downloads/PhoneBridge**.
+
+### Keep using Wi-Fi while files transfer
+
+Under **Phone-to-phone transport** select the behavior you want.
+
+| Setting | What happens |
+| --- | --- |
+| **Wi-Fi Direct by default** | The usual fast transfer. The sending phone owns the Wi-Fi Direct group. |
+| **Bluetooth for background transfers** | File data travels over Bluetooth when the receiving phone has left Share. A foreground transfer still uses Wi-Fi Direct unless the other phone has requested Bluetooth for all transfers. |
+| **Bluetooth for all phone transfers** | File data travels directly over Bluetooth for saved phones and compatible NFC taps. The phones do not need a router, internet access or Android Bluetooth pairing. |
+
+Either phone can request Bluetooth. Both must run a compatible release and grant Nearby devices access. If that path is unavailable, a transfer that requires Bluetooth stops. It never silently switches to Wi-Fi Direct. This choice leaves desktop transfers, calls, location, contact cards and clipboard behavior unchanged.
 
 ## Find saved devices with Bluetooth
 
@@ -28,17 +48,41 @@ Open the gear in **PhoneBridge Share → Sharing settings → Find saved devices
 | While Share is open | The phone is available on Share’s Home, Devices, Transfers and Receive screens. This is the default. |
 | Also in the background | Saved devices can find the phone after you leave Share. Android shows an ongoing discovery notification. |
 
-Allow **Nearby devices** when prompted. On the PC, open the desktop widget’s connection page and enable **Bluetooth discovery for saved phones**. A previously paired PC and phone need to reconnect once over Wi-Fi Direct after updating to exchange their discovery key. The PC can then find the phone and offer **Connect over Wi-Fi Direct**. Share recognizes devices saved in PhoneBridge through an NFC introduction or the desktop widget’s pairing invitation.
+Allow **Nearby devices** when prompted. On the PC, open **Sharing → Devices** in the desktop popup. Turn on discovery under **Saved phones nearby**. You can also change the PC’s sharing name here. A previously paired PC and phone need to reconnect once over Wi-Fi Direct after updating to exchange their discovery key. The PC can then find the phone and offer **Connect**. Share recognizes devices saved in PhoneBridge through an NFC introduction or the desktop widget’s pairing invitation.
 
-Bluetooth broadcasts rotating, pair-specific presence proofs. File names, transfer offers, approvals, and file contents travel over Wi-Fi Direct. The receiver’s usual approval settings apply in the background too.
+Bluetooth broadcasts rotating, pair-specific presence proofs. For updated phones, a short authenticated Bluetooth connection can negotiate the transfer and wait for approval. Wi-Fi Direct is the default for file contents. The Bluetooth file option uses the same direct Bluetooth connection for the contents and does not create, join or remove a Wi-Fi group.
 
-Files arrive in **Downloads/PhoneBridge** on the receiving device. Transfers stream through pinned TLS, verify the SHA-256 digest of each file and require a receiver acknowledgement. Duplicate filenames get distinct names. Incomplete files are staged privately on CachyOS and through pending MediaStore entries on Android.
+Wi-Fi Direct transfers use pinned TLS. The optional phone-to-phone Bluetooth transport authenticates the saved devices and encrypts each record with AES-GCM. Both transports verify file contents with SHA-256. The sender reports completion after the receiver confirms that it has saved the files.
+
+## Resume, duplicates and receiving folders
+
+Update both devices for resumable transfers. If a transfer stops, open **Transfers**, select the stopped outgoing transfer, then choose **Resume transfer** and the same receiver. If Android has cleared the temporary selection, pick the original file again. The receiver requests the missing bytes and verifies the entire file before making it available. A full file with a different name can still be a duplicate. Two files with the same name and different contents are both kept.
+
+**Skip identical files already received** is on by default under **Share → Settings**. Share rechecks the saved file's SHA-256 before skipping it. If you have edited or deleted your copy, Share can receive the original again. Turn this setting off if you want distinct copies. An unfinished Android transfer stays pending in **Downloads/PhoneBridge**. Android can eventually expire pending files. Retry before clearing the app's data or cleaning storage.
+
+| Type | Default Android folder |
+| --- | --- |
+| Photos and camera images | DCIM |
+| PDF, text, spreadsheets, presentations and OpenDocument files | Documents |
+| Video | Movies |
+| Audio | Music |
+| Other extensions or no extension | Downloads |
+
+Open **Share → Settings → Receiving folders**, enter an extension and choose a destination. **Choose another folder** opens Android's folder picker. Android may require you to grant access to unusual file type and folder combinations. **Reset** beside a rule restores its default. Rules apply to future receipts and leave existing files where they are.
+
+On Linux, current peers use your XDG Pictures, Documents, Videos, Music and Downloads folders. To override a desktop extension, create `~/.config/phonebridge/receiving-folders.json`. Use lowercase extensions without a dot and absolute folder paths. For example, `{"csv":"/home/yourname/Documents/Reports"}` sends CSV files to Reports. The next transfer reads the new rules. Unfinished desktop transfers remain under Downloads/PhoneBridge.
+
+## Pair two phones without NFC
+
+Open **Share → Devices → Pair a phone with QR** on both phones. On the first phone choose **Show my code**. On the second choose **Scan a phone**, check the name and show the reply. Scan the reply on the first phone, confirm the second phone's name and have the second phone scan the final confirmation. Each code exchange expires after five minutes. The camera is used only when you choose to scan. Once saved, the phones use the same discovery, biometric preferences and transfer settings as an NFC pair.
 
 With both debug APKs for Companion installed on the selected USB Galaxy and the desktop paired, run `python3 -B backend/tests/direct_files.py`. The test generates a unique file, checks both copies, and checks that the same desktop call session and group remained connected throughout. Pass `--during-call` to start the round trip after answering a real SIM call and verify that the same call stays active in both directions. If a direction uses biometric approval, approve it on the phone as usual.
 
+For the two-phone hardware check, install the current debug apps and their instrumentation APKs. Run `python3 -B tools/verify_background_files.py --receiver s26` with both saved phones unlocked and on USB. Add `--biometric` for a witnessed fingerprint check or `--wifi-direct` to exercise the default route. The fixture uses a generated file, compares SHA-256 on both ends and restores the original feature settings. It does not remove another app’s Wi-Fi Direct group.
+
 ## Samsung biometric verification
 
-Open **PhoneBridge → Settings → File sharing** or open **File sharing** directly from the dashboard. Each phone has two independently saved controls.
+Open **PhoneBridge → Settings → File sharing** or open **File sharing** directly from the dashboard. The global send and receive controls are saved independently. A third switch under **Background receiving** can require verification only when Share is closed.
 
 | Control | When the system asks |
 | --- | --- |
@@ -81,7 +125,7 @@ On each phone, enable **Contact card**, fill in just the fields you want to shar
 
 ### Share clipboard text
 
-Enable **Clipboard**, choose **Send latest clipboard**, then choose one saved phone or the connected, paired PC. For a PC, first open the desktop connection panel and turn on **Allow clipboard with this phone**. For automatic updates choose **Start two-way auto-sync** and select that one recipient. A receiving phone must accept. Both phones must have Share open for phone-to-phone sync.
+Enable **Clipboard**, choose **Send latest clipboard**, then choose one saved phone or the connected, paired PC. For a PC, open the desktop popup and choose **Sharing → Clipboard → Allow clipboard**. For automatic updates choose **Start two-way auto-sync** and select that one recipient. A receiving phone must accept. Both phones must have Share open for phone-to-phone sync.
 
 Your keyboard stays unchanged. Android sends and accepts clipboard changes while the Share window has focus. PC sync can resume when you return to Share if that PC is still connected and no biometric confirmation is required. If you copied new text on the phone while away, it goes to the PC on return. Otherwise the PC can supply its current shareable text. With biometrics enabled, start a new approved session. The PC uses Wayland and `wl-clipboard`. Select **Turn off auto-sync** in Share or disable the desktop allowance at any time. Sync supports plain text up to 24 KiB and skips copies marked sensitive by Android or the desktop clipboard provider. Apps that do not mark a secret as sensitive cannot be detected reliably.
 
@@ -122,7 +166,7 @@ The test-only APK contains an external content provider and sending activity for
 ```fish
 adb -s "$sender" shell am start -n dev.localworkbench.phonebridge.test/dev.localworkbench.phonebridge.fixture.ShareFixtureActivity --es label Example01 --ez multiple true --ez chooser true
 adb -s "$sender" shell run-as dev.localworkbench.phonebridge.test sha256sum cache/PB-fixture-Example01.bin
-adb -s "$receiver" shell sha256sum /sdcard/Download/PhoneBridge/PB-fixture-Example01.bin
+adb -s "$receiver" shell sha256sum /sdcard/Download/PB-fixture-Example01.bin
 ```
 
 The pre-sharing Android source checkpoint is `92679d4`. Its signed APK and the desktop rollback archive are under `verification/file-sharing`. The desktop restore command checks the installed files before applying the snapshot.

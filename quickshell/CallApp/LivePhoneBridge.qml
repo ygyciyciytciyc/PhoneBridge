@@ -21,6 +21,7 @@ Scope {
     property var voice: ({})
     property var shareDiscovery: ({})
     property var clipboardState: ({})
+    property string sharingNotice: ""
     property string message: ""
     property string qr: ""
     property double expires: 0
@@ -56,7 +57,7 @@ Scope {
     Process {
         id: bridge; running: true; stdinEnabled:true
         command:["python3","-B",Quickshell.shellPath("CallApp/phonebridge_client.py"),"widget"]
-        onExited: { live.connected=false; live.calls=[]; restart.start() }
+        onExited: { live.connected=false; live.calls=[]; live.shareState={}; live.shareDiscovery={}; live.clipboardState={}; live.sharingNotice=""; restart.start() }
         stdout: SplitParser { onRead: line=>{
             let m;try{m=JSON.parse(line)}catch(e){return}
             const d=m.data || {}
@@ -76,7 +77,14 @@ Scope {
             else if(m.event==="preferences.changed")live.preferencesChanged(d.name || "")
             else if(m.event==="present")live.presentationRequested(d.id)
             else if(m.event==="pairing"){live.qr=""; live.expires=d.expires;live.qr="file://"+d.path+"?t="+Date.now()}
-            else if(m.event==="result")live.message=d.ok ? "" : (d.reason || "This action is unavailable on the connected phone.")
+            else if(m.event==="result"){
+                const op=d.operation || ""
+                if (op.startsWith("files.") || op.startsWith("clipboard.") || op==="p2p.choose") {
+                    live.sharingNotice=d.ok ? (op==="clipboard.push"?"Clipboard sent.":op==="files.name"?"PC sharing name saved.":"")
+                                             : (d.reason || "The sharing action could not be completed.")
+                    if(op==="p2p.choose")live.message=d.ok?"":live.sharingNotice
+                } else live.message=d.ok ? "" : (d.reason || "This action is unavailable on the connected phone.")
+            }
         } }
     }
     Timer {id:restart;interval:2000;onTriggered:bridge.running=true}

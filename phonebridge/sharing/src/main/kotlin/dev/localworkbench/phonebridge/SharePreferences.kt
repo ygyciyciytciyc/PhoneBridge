@@ -22,6 +22,43 @@ import dev.localworkbench.sharing.R
     val available=app.transferApproval.available()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
         Panel { ItemLine(R.drawable.share_phone,prefs.shareName,"Device name", {edit=true}) }
+        ReceiveSettings(a,prefs)
+        FileInternetPreferences(app,prefs)
+        Text("Background receiving",fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+        Panel {
+            Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text("Receive from saved phones",Modifier.weight(1f))
+                Switch(prefs.backgroundFiles,onCheckedChange={ wanted->
+                    app.set { it.copy(backgroundFiles=wanted) }; if(wanted)a.requestFileAccess(true)
+                })
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text("Verify each background transfer",Modifier.weight(1f))
+                Switch(prefs.verifyBackgroundFiles,onCheckedChange=s::setBackgroundVerification,
+                    enabled=prefs.backgroundFiles && available && pending==null && !state.busy)
+            }
+        }
+        Text("Saved phones can send while Share is closed. A notification shows progress and lets you cancel. If verification is on, tap the notification before any files are received.",color=ShareMuted)
+        if(prefs.backgroundFiles && prefs.shareContacts.isEmpty())Text("Save a phone with an NFC tap to start background receiving.",color=ShareMuted)
+        val missingBluetooth=!BluetoothFileRadio.permissions.all(app::hasPermission)
+        if((prefs.backgroundFiles || prefs.phoneFileTransport!=PhoneFileTransport.DIRECT) && (missingBluetooth || (prefs.backgroundFiles && !BackgroundFileNotices.visible(app)))) {
+            ShareButton("Allow background transfer access",R.drawable.share_devices,primary=false){a.requestFileAccess(prefs.backgroundFiles)}
+            if(prefs.backgroundFiles && !BackgroundFileNotices.visible(app))Text("Allow notifications for background file transfers in Android settings.",color=ShareMuted)
+        }
+        Text("Phone-to-phone transport",fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+        Panel {
+            Column(Modifier.selectableGroup()){
+                PhoneFileTransport.entries.forEach { mode->
+                    val selected=prefs.phoneFileTransport==mode
+                    Row(Modifier.fillMaxWidth().selectable(selected,enabled=!state.busy,role=Role.RadioButton){
+                        app.set{it.copy(phoneFileTransport=mode)};if(mode!=PhoneFileTransport.DIRECT)a.requestFileAccess(prefs.backgroundFiles)
+                    }.padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+                        RadioButton(selected,onClick=null);Text(mode.label,Modifier.padding(start=12.dp))
+                    }
+                }
+            }
+        }
+        Text("Bluetooth is slower and leaves your Wi-Fi connected. Either phone can request it. Background means the receiving phone has left Share. Desktop transfers keep using Wi-Fi Direct.",color=ShareMuted)
         Text("Find saved devices with Bluetooth",fontSize=18.sp,fontWeight=FontWeight.SemiBold)
         Panel {
             Column(Modifier.selectableGroup()) {
@@ -38,7 +75,7 @@ import dev.localworkbench.sharing.R
             }
         }
         if (prefs.bluetoothDiscovery == BluetoothDiscovery.BACKGROUND)
-            Text("An ongoing notification keeps this phone available to saved devices. Files travel over Wi-Fi Direct.",color=ShareMuted)
+            Text("An ongoing notification keeps this phone visible to saved devices. Enable background receiving separately to accept files.",color=ShareMuted)
         if (prefs.bluetoothDiscovery != BluetoothDiscovery.OFF && !s.bluetoothPermitted)
             ShareButton("Allow Bluetooth discovery",R.drawable.share_devices,primary=false) { a.requestDiscovery(prefs.bluetoothDiscovery) }
         Text("Transfer approval",fontSize=18.sp,fontWeight=FontWeight.SemiBold)
@@ -63,6 +100,7 @@ import dev.localworkbench.sharing.R
 @Composable internal fun ShareDevices(a: ShareExperienceActivity, prefs: Prefs, link: Link, online: Set<String>) {
     val app=a.app
     val bluetooth by app.sharing.bluetoothNearby.collectAsState()
+    var phoneQr by rememberSaveable { mutableStateOf(false) }
     var pairing by rememberSaveable { mutableStateOf(false) }
     var inviteText by remember { mutableStateOf("") }
     var invalid by remember { mutableStateOf(false) }
@@ -71,6 +109,7 @@ import dev.localworkbench.sharing.R
     val radioDevices by app.link.wifi.peers.collectAsState()
     val radioStatus by app.link.wifi.message.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        ShareButton("Pair a phone with QR",R.drawable.share_plus,primary=false) { phoneQr=true }
         if(link.authenticated || prefs.peers.isNotEmpty())Panel {
             prefs.peers.forEach { pc ->
                 ItemLine(R.drawable.share_laptop,pc.name,when {
@@ -84,7 +123,7 @@ import dev.localworkbench.sharing.R
         if(prefs.shareContacts.isNotEmpty())Panel {
             prefs.shareContacts.forEach { c->ItemLine(R.drawable.share_phone,c.name,
                 if(c.key in bluetooth)"Nearby · Bluetooth" else if(c.key in online)"Nearby" else "Saved device") { TextButton(onClick={forget=c}){Text("Forget")} } }
-        } else Text("Tap phones during a transfer to save a nearby device.",color=ShareMuted)
+        } else Text("Pair using QR or tap phones during a transfer to save a nearby device.",color=ShareMuted)
         if (prefs.hasSharePeers && prefs.bluetoothDiscovery != BluetoothDiscovery.OFF && !app.sharing.bluetoothPermitted)
             ShareButton("Allow Bluetooth discovery",R.drawable.share_devices,primary=false) { a.requestDiscovery(prefs.bluetoothDiscovery) }
         if(!link.authenticated) {
@@ -99,6 +138,7 @@ import dev.localworkbench.sharing.R
             ShareButton("Use desktop invitation",R.drawable.share_plus,primary=false) { pairing=true }
         }
     }
+    if(phoneQr)PhoneQrDialog(app){phoneQr=false}
     if(pairing) AlertDialog(onDismissRequest={pairing=false},title={Text("Pair a desktop")},text={Column {
         Text("Paste the pairing link from the PhoneBridge desktop widget.")
         OutlinedTextField(inviteText,{inviteText=it;invalid=false},label={Text("Pairing link")},isError=invalid,

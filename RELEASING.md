@@ -37,16 +37,16 @@ For a stable release, sign all three APKs with one production key you control. K
 
 ## Create the release
 
-1. In GitHub, open **Releases → Draft a new release**. Select the tag for the source commit that produced the builds, or create one at that commit. For the existing files, `v1.2.0-preview.1` is a suggested tag.
+1. In GitHub, open **Releases → Draft a new release**. Select the tag for the source commit that produced the builds, or create one at that commit. For the existing files, `v1.5.0-preview.1` is a suggested tag.
 2. For the first preview, paste the [prepared release notes](docs/releases/initial-preview.md) and select **Set as a pre-release**. For later builds, describe the changes, signing identity and checksums for that version.
 3. Attach the three APKs and the desktop archive from the prepared `assets/` directory. Save the draft, check the tag and filenames, then publish when ready. GitHub also supplies source ZIP and tarball links for the tag automatically. [About GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
 
 If you use the GitHub CLI, these commands create the same initial draft after the source has been pushed. Run them at the matching source commit. The explicit filenames keep the checksum list and archives of previous builds out of the upload.
 
 ```sh
-git tag -a v1.2.0-preview.1 -m "PhoneBridge developer preview"
-git push origin refs/tags/v1.2.0-preview.1
-gh release create v1.2.0-preview.1 --verify-tag --draft --prerelease \
+git tag -a v1.5.0-preview.1 -m "PhoneBridge developer preview"
+git push origin refs/tags/v1.5.0-preview.1
+gh release create v1.5.0-preview.1 --verify-tag --draft --prerelease \
   --title "PhoneBridge developer preview" --notes-file docs/releases/initial-preview.md \
   dist/github-release/assets/PhoneBridge-Phone.apk \
   dist/github-release/assets/PhoneBridge-Companion.apk \

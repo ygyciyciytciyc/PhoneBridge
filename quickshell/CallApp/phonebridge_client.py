@@ -54,16 +54,18 @@ async def widget():
     w=asyncio.create_task(watch())
     try:
         while line:=await asyncio.to_thread(sys.stdin.readline):
+            operation=""
             try:
                 msg=json.loads(line)
+                operation=str(msg.get("op",""))
                 if msg.get("op")=="action":msg.setdefault("id",str(uuid.uuid4()))
                 if msg.get("op")=="invite":emit({"event":"pairing","data":await qr()})
                 else:
                     response=await call(msg)
                     if str(msg.get("op","")).startswith("pear."):
                         emit({"event":"pear","data":{"operation":msg["op"],**response}})
-                    elif msg.get("op")!="presented":emit({"event":"result","data":response})
-            except (OSError,ValueError,KeyError,TimeoutError):emit({"event":"result","data":{"ok":False}})
+                    elif msg.get("op")!="presented":emit({"event":"result","data":{**response,"operation":operation}})
+            except (OSError,ValueError,KeyError,TimeoutError):emit({"event":"result","data":{"ok":False,"operation":operation}})
     finally:w.cancel()
 
 async def main():

@@ -9,7 +9,27 @@
      property string page: "keypad"
      property string selectedNumber: ""
      property string selectedName: ""
-@@ -204,6 +204,7 @@
+@@ -97,7 +97,7 @@
+                 width: phone.narrow ? 36 : 131; spacing: 4
+                 Repeater {
+                     model: [{key:"recents",label:"Recents",icon:"history"},{key:"contacts",label:"Contacts",icon:"contacts"},
+-                            {key:"keypad",label:"Keypad",icon:"keypad"},{key:"voicemail",label:"Voicemail",icon:"voicemail"},{key:"messages",label:"Messages",icon:"chat"},{key:"settings",label:"Settings",icon:"settings"}]
++                            {key:"keypad",label:"Keypad",icon:"keypad"},{key:"voicemail",label:"Voicemail",icon:"voicemail"},{key:"messages",label:"Messages",icon:"chat"},{key:"settings",label:"Settings",icon:"settings"},{key:"sharing",label:"Sharing",icon:"switch"}]
+                     delegate: AbstractButton {
+                         id: nav
+                         required property var modelData
+@@ -135,8 +135,8 @@
+                     }
+                     ColumnLayout {
+                         visible: !phone.narrow; Layout.fillWidth: true; spacing: 1
+-                        PhoneText { text: "Galaxy S26 Ultra"; font.pixelSize: 12; font.weight: Font.Medium }
+-                        PhoneText { text: "Local preview"; font.pixelSize: 11; color: Theme.primary }
++                        PhoneText { text: phone.live.connected ? (phone.live.status.model || "Connected phone") : (phone.page==="sharing" ? "Phone companion" : "Galaxy S26 Ultra"); font.pixelSize: 12; font.weight: Font.Medium }
++                        PhoneText { text: phone.live.connected ? "Wi-Fi Direct" : (phone.page==="sharing" ? "Phone offline" : "Local preview"); font.pixelSize: 11; color: Theme.primary }
+                     }
+                 }
+             }
+@@ -204,27 +204,49 @@
                  }
                  PhoneDialPad {
                      id: keypad; anchors.fill: parent; visible: phone.page === "keypad"
@@ -17,7 +37,10 @@
                      prefix: "keypad"; book: phone.book; available: !phone.session.hasCard
                      onDial: (mode,number) => phone.dial(mode,number)
                      onAddRequested: number => phone.startAdd(number)
-@@ -213,18 +214,68 @@
+                 }
++                PhoneSharing { anchors.fill:parent; visible:phone.page==="sharing"; live:phone.live }
+                 BridgeMessages { anchors.fill:parent; visible:phone.page==="messages"; live:phone.live }
+                 BridgeMailbox { anchors.fill:parent; visible:phone.page==="voicemail" && (phone.live.connected || phone.live.mailbox.length>0); live:phone.live }
                  ColumnLayout {
                      anchors.fill:parent;visible:phone.page==="bridge"
                      PhoneText {text:phone.live.connected?"PhoneBridge connected":"Pair PhoneBridge";font.pixelSize:20;font.weight:Font.DemiBold}
@@ -38,7 +61,7 @@
 +                        : "Find nearby desktops in Companion, then choose the phone here. A new phone also needs the pairing code.";color:Theme.muted}
 +                    Image {Layout.alignment:Qt.AlignHCenter;Layout.fillHeight:true;Layout.fillWidth:true;visible:!!phone.live.qr;source:phone.live.qr;fillMode:Image.PreserveAspectFit;cache:false}
 +                    RowLayout {
-+                        CallButton {text:"Send files";visible:phone.live.connected;onClicked:phone.live.send({op:"files.pick"})}
++                        CallButton {text:"Sharing";symbol:"switch";onClicked:phone.page="sharing"}
 +                        CallButton {text:"Wi-Fi Direct";onClicked:phone.live.send({op:"p2p.choose"})}
 +                        CallButton {text:"Pairing code";onClicked:phone.live.pair()}
 +                        CallButton {visible:!!phone.live.qr;text:"Hide";onClicked:phone.live.qr=""}
@@ -64,36 +87,6 @@
 +                        text: phone.live.desktop.voiceActive ? "Bluetooth call audio active" :
 +                              phone.live.desktop.hfp ? "Bluetooth hands-free connected" : "Waiting for Bluetooth hands-free"
 +                        color: Theme.muted
-+                    }
-+                    CheckBox {
-+                        visible: phone.live.connected
-+                        text: "Allow clipboard with this phone"
-+                        checked: phone.live.clipboardState.allowed === true
-+                        onClicked: phone.live.send({op:"clipboard.allow",payload:{enabled:checked}})
-+                    }
-+                    CallButton {
-+                        visible: phone.live.clipboardState.sync === true
-+                        text: "Send PC clipboard now"
-+                        onClicked: phone.live.send({op:"clipboard.push"})
-+                    }
-+                    CheckBox {
-+                        text: "Bluetooth discovery for saved phones"
-+                        checked: phone.live.shareDiscovery.enabled === true
-+                        onClicked: phone.live.send({op:"files.discovery.set",payload:{enabled:checked}})
-+                    }
-+                    Repeater {
-+                        model: phone.live.shareDiscovery.nearby || []
-+                        delegate: RowLayout {
-+                            required property var modelData
-+                            PhoneText { Layout.fillWidth:true; text:modelData.name + " · Nearby over Bluetooth"; color:Theme.muted }
-+                            CallButton { visible:!phone.live.connected; text:"Connect over Wi-Fi Direct"
-+                                onClicked:phone.live.send({op:"files.connect",payload:{id:modelData.id}}) }
-+                        }
-+                    }
-+                    PhoneText {Layout.fillWidth:true;visible:!!phone.live.shareState.message;text:phone.live.shareState.message || "";color:Theme.muted}
-+                    RowLayout {
-+                        TextField {id:shareName;Layout.fillWidth:true;placeholderText:phone.live.desktop.shareName || "CachyOS";maximumLength:48}
-+                        CallButton {text:"Save sharing name";enabled:shareName.text.trim().length>0;onClicked:{phone.live.send({op:"files.name",payload:{name:shareName.text.trim()}});shareName.clear()}}
 +                    }
                      PhoneText {Layout.fillWidth:true;text:phone.live.message;color:Theme.muted}
                  }
@@ -414,9 +407,16 @@
          if (PanelState.current) PanelState.dismiss(PanelState.current)
          return true
      }
-@@ -21,7 +21,7 @@
+@@ -20,8 +20,14 @@
+         onDialRequested: (mode,party) => { if (liveBridge.action("call.dial",{number:directory.key(party.number),video:mode==="video"})) companion.close() }
          onRingRequested: party => { if (!call.hasCard) hub.play("incoming-voice",party) }
      }
++    IpcHandler {
++        target: "phone-companion"
++        function open(): void { companion.open() }
++        function sharing(): void { companion.page="sharing"; companion.open() }
++        function page(): string { return companion.isOpen ? companion.page : "closed" }
++    }
      CallPicker { session: call; onChosen: key => hub.play(key) }
 -    CallCard { session: call }
 +    CallCard { preview: call; bridge: carrier }
@@ -631,7 +631,7 @@
          onClicked: live.session.endCall()
 --- a/LivePhoneBridge.qml
 +++ b/LivePhoneBridge.qml
-@@ -15,8 +15,12 @@
+@@ -15,8 +15,13 @@
      property alias voicemailDelay: preferences.voicemailDelay
      Settings { id: preferences; location: StandardPaths.writableLocation(StandardPaths.GenericDataLocation)+"/quickshell/phonebridge.ini"; property int voicemailDelay: 0 }
      property var status: ({})
@@ -641,10 +641,11 @@
 +    property var voice: ({})
 +    property var shareDiscovery: ({})
 +    property var clipboardState: ({})
++    property string sharingNotice: ""
      property string message: ""
      property string qr: ""
      property double expires: 0
-@@ -28,9 +32,12 @@
+@@ -28,9 +33,12 @@
      readonly property var current: calls.find(c=>c.id === selectedId) || calls.find(c=>c.state === "INCOMING") || calls[0] || null
      readonly property bool incoming: !!current && ["INCOMING","RINGING"].includes(current.state) && current.direction !== "outgoing"
      signal presentationRequested(string callId)
@@ -657,7 +658,13 @@
          message=""; send({op:"action",type:type,payload:payload || {}}); return true
      }
      function control(type, extra) { return current && action("call."+type,Object.assign({callId:current.id},extra || {})) }
-@@ -54,19 +61,22 @@
+@@ -49,24 +57,34 @@
+     Process {
+         id: bridge; running: true; stdinEnabled:true
+         command:["python3","-B",Quickshell.shellPath("CallApp/phonebridge_client.py"),"widget"]
+-        onExited: { live.connected=false; live.calls=[]; restart.start() }
++        onExited: { live.connected=false; live.calls=[]; live.shareState={}; live.shareDiscovery={}; live.clipboardState={}; live.sharingNotice=""; restart.start() }
+         stdout: SplitParser { onRead: line=>{
              let m;try{m=JSON.parse(line)}catch(e){return}
              const d=m.data || {}
              if(m.event==="state"){
@@ -680,7 +687,14 @@
              else if(m.event==="present")live.presentationRequested(d.id)
              else if(m.event==="pairing"){live.qr=""; live.expires=d.expires;live.qr="file://"+d.path+"?t="+Date.now()}
 -            else if(m.event==="result")live.message=d.ok ? "" : "This action is unavailable on the connected phone."
-+            else if(m.event==="result")live.message=d.ok ? "" : (d.reason || "This action is unavailable on the connected phone.")
++            else if(m.event==="result"){
++                const op=d.operation || ""
++                if (op.startsWith("files.") || op.startsWith("clipboard.") || op==="p2p.choose") {
++                    live.sharingNotice=d.ok ? (op==="clipboard.push"?"Clipboard sent.":op==="files.name"?"PC sharing name saved.":"")
++                                             : (d.reason || "The sharing action could not be completed.")
++                    if(op==="p2p.choose")live.message=d.ok?"":live.sharingNotice
++                } else live.message=d.ok ? "" : (d.reason || "This action is unavailable on the connected phone.")
++            }
          } }
      }
      Timer {id:restart;interval:2000;onTriggered:bridge.running=true}
@@ -805,21 +819,27 @@
                  try:
                      previous=None
                      while line:=await reader.readline():
-@@ -55,10 +56,13 @@
+@@ -53,13 +54,18 @@
+     w=asyncio.create_task(watch())
+     try:
          while line:=await asyncio.to_thread(sys.stdin.readline):
++            operation=""
              try:
                  msg=json.loads(line)
++                operation=str(msg.get("op",""))
 +                if msg.get("op")=="action":msg.setdefault("id",str(uuid.uuid4()))
                  if msg.get("op")=="invite":emit({"event":"pairing","data":await qr()})
                  else:
                      response=await call(msg)
 -                    if msg.get("op")!="presented":emit({"event":"result","data":response})
+-            except (OSError,ValueError,KeyError,TimeoutError):emit({"event":"result","data":{"ok":False}})
 +                    if str(msg.get("op","")).startswith("pear."):
 +                        emit({"event":"pear","data":{"operation":msg["op"],**response}})
-+                    elif msg.get("op")!="presented":emit({"event":"result","data":response})
-             except (OSError,ValueError,KeyError,TimeoutError):emit({"event":"result","data":{"ok":False}})
++                    elif msg.get("op")!="presented":emit({"event":"result","data":{**response,"operation":operation}})
++            except (OSError,ValueError,KeyError,TimeoutError):emit({"event":"result","data":{"ok":False,"operation":operation}})
      finally:w.cancel()
  
+ async def main():
 --- a/ringtone_audio.py
 +++ b/ringtone_audio.py
 @@ -12,6 +12,7 @@

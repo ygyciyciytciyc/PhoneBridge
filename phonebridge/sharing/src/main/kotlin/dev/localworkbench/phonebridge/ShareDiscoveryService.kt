@@ -10,9 +10,10 @@ import kotlinx.coroutines.launch
 class ShareDiscoveryService : Service() {
     companion object {
         internal fun eligible(app: SharingApplication, prefs: Prefs) =
-            prefs.bluetoothDiscovery == BluetoothDiscovery.BACKGROUND && prefs.hasSharePeers &&
-                prefs.shareName.isNotBlank() && app.ownsShareDiscovery && app.localNetworkAllowed &&
-                app.hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES) && ShareBluetooth.permissions.all(app::hasPermission)
+            prefs.shareName.isNotBlank() && app.ownsShareDiscovery && (
+                (prefs.bluetoothDiscovery == BluetoothDiscovery.BACKGROUND && prefs.hasSharePeers && app.localNetworkAllowed &&
+                    app.hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES) && ShareBluetooth.permissions.all(app::hasPermission)) ||
+                (prefs.backgroundFiles && prefs.shareContacts.isNotEmpty() && BackgroundFileNotices.visible(app) && BluetoothFileRadio.permissions.all(app::hasPermission)))
 
         internal fun start(app: SharingApplication) = try {
             app.startForegroundService(Intent(app, ShareDiscoveryService::class.java)) != null
@@ -28,7 +29,7 @@ class ShareDiscoveryService : Service() {
         val intent = Intent(this, ShareExperienceActivity::class.java).putExtra(ShareExperienceActivity.OPEN_SETTINGS, true)
         val open = PendingIntent.getActivity(this, 113, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notice = Notification.Builder(this, channel).setSmallIcon(dev.localworkbench.sharing.R.drawable.share_devices)
-            .setContentTitle("PhoneBridge Share").setContentText("Available to saved devices over Bluetooth")
+            .setContentTitle("PhoneBridge Share").setContentText(if(app.prefs.value.backgroundFiles)"Listening for files from saved phones" else "Available to saved devices over Bluetooth")
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build()
         startForeground(113, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
     }

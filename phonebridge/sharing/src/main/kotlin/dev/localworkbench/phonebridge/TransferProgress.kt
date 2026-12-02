@@ -11,7 +11,7 @@ import java.util.Locale
 @Serializable data class TransferDetails(
     val id: String, val peer: String, val sending: Boolean, val files: List<FileMeta>,
     val stage: TransferStage = TransferStage.CONNECTING, val bytes: Long = 0,
-    val bitsPerSecond: Long = 0, val finishedAt: Long = 0, val message: String = ""
+    val reusedBytes:Long=0, val skippedFiles:Int=0, val bitsPerSecond: Long = 0, val finishedAt: Long = 0, val message: String = ""
 ) {
     val total get() = files.sumOf { it.size }
 }
@@ -55,6 +55,7 @@ class TransferProgress(private val app: SharingApplication) {
     }
     fun data(files: List<FileMeta>) {
         val start = SystemClock.elapsedRealtime()
+        counted = 0L // Each transport starts at its newly verified receiver offset.
         rate = PayloadRate(start)
         current.update { it?.copy(files = files, stage = TransferStage.TRANSFERRING) }
         ticker?.cancel()
@@ -63,16 +64,17 @@ class TransferProgress(private val app: SharingApplication) {
                 delay(500)
                 val bytes = counted
                 val speed = rate?.sample(bytes, SystemClock.elapsedRealtime()) ?: 0
-                current.update { it?.copy(bytes = bytes, bitsPerSecond = speed) }
+                current.update { it?.copy(bytes = bytes + it.reusedBytes, bitsPerSecond = speed) }
             }
         }
     }
+    fun reuse(plan:List<FileCursor>) { current.update { it?.copy(reusedBytes=plan.sumOf{c->c.offset},skippedFiles=plan.count{c->c.skip}) } }
     fun count(bytes: Long) { counted = bytes }
     fun finish(success: Boolean, message: String) {
         ticker?.cancel(); ticker = null
         val before = current.value ?: return
         val result = before.copy(stage = if (success) TransferStage.COMPLETE else TransferStage.STOPPED,
-            bytes = counted, bitsPerSecond = rate?.average(counted, SystemClock.elapsedRealtime()) ?: 0L,
+            bytes = counted + before.reusedBytes, bitsPerSecond = rate?.average(counted, SystemClock.elapsedRealtime()) ?: 0L,
             finishedAt = System.currentTimeMillis(), message = message)
         current.value = result
         val rows = (listOf(result) + recent.value.filterNot { it.id == result.id }).take(24)

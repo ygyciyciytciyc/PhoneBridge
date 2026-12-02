@@ -46,6 +46,6 @@ object ShareKeys {
         require(UUID.fromString(id).toString()==id)
         val slug=mac(key,"ssid/$id").hexShare().take(10).uppercase()
         return ShareGrant(id,"DIRECT-"+slug.take(2)+"-PB"+slug.drop(2),b64(mac(key,"psk/$id")).take(32),
-            b64(mac(key,"token/$id")),pin).also { it.check() }
+            b64(mac(key,"token/$id")),pin,version=2).also { it.check() }
     }
 }

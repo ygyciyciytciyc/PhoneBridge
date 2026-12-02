@@ -5,8 +5,13 @@ class FileShares : public QObject {
 public:
   FileShares(Link &link, bool isolated);
   Obj state() const;
+  int fileBands=0;
+  Obj networkPolicy() const;
+  Obj setNetworkPolicy(const Obj &value);
   Obj send(const QStringList &paths);
   Obj pick();
+  Obj openFolder();
+  Obj cancelSend();
   bool receive(const Obj &grant, bool useCallLink);
   std::function<void()> changed;
 private:
@@ -14,13 +19,26 @@ private:
   bool isolated;
   QString phase = "Idle", detail, id, phone;
   QStringList paths;
-  Arr metadata;
+  Arr metadata, cursors;
+  void prepareFile(const QString &transfer);
   Obj route;
   qsizetype index=0;
-  qint64 offset=0, verifiedBytes=0;
+  qint64 offset=0, verifiedBytes=0, reused=0;
   QFile file;
   QCryptographicHash sha{QCryptographicHash::Sha256};
-  QProcess worker, picker;
+  QProcess worker, picker, radioProbe;
+  QString pickerPhone;
+  QElapsedTimer clock;
+  QTimer meter;
+  qint64 transferBytes = 0, totalBytes = -1, sampleAt = 0, sampleBytes = 0, speed = 0;
+  int fileCount = 0;
+  bool committing = false, workerSending = false, workerCancelled = false;
+  QString method = "Wi-Fi Direct";
+  Obj testPolicy{{"enabled",true},{"mobile","ask"}};
+  void startWorker(const Obj &request,bool sending);
+  static bool validGrant(const Obj &grant);
+  void startProgress(qint64 total, int count);
+  void sampleProgress();
   bool busy() const;
   void publish(QString next, QString text);
   void fail(const QString &reason);

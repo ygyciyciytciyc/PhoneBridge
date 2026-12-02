@@ -31,7 +31,7 @@ def verify(during_call=False):
     downloads = Path(command("xdg-user-dir", "DOWNLOAD").strip())
     if not downloads.is_absolute() or downloads == Path.home():
         downloads = Path.home() / "Downloads"
-    received = downloads / "PhoneBridge" / name
+    received = downloads / name
     assert not received.exists()
     with tempfile.TemporaryDirectory(prefix="phonebridge-test-") as work:
         source = Path(work) / name

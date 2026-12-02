@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.*
 import dev.localworkbench.sharing.R
 import kotlin.math.ceil
 
-@Composable internal fun ColumnScope.TransferView(a: ShareExperienceActivity, r: TransferDetails, cancel: () -> Unit, more: () -> Unit, done: () -> Unit) {
+@Composable internal fun ColumnScope.TransferView(a: ShareExperienceActivity, r: TransferDetails, cancel: () -> Unit, retry: () -> Unit, more: () -> Unit, done: () -> Unit) {
     val finished=r.finishedAt!=0L
     val complete=r.stage==TransferStage.COMPLETE
     val color=if(complete) ShareGreen else ShareLavender
@@ -38,8 +38,10 @@ import kotlin.math.ceil
         Text(if(count>0) "$count "+(if(count==1)"file" else "files")+" · "+total else "Waiting for file details…",
             Modifier.padding(top=8.dp),color=ShareMuted)
         Spacer(Modifier.height(32.dp))
+        if(r.skippedFiles>0)Text("Identical files skipped · "+r.skippedFiles,color=ShareMuted)
+        if(r.reusedBytes>0)Text("Already on receiver · "+Formatter.formatShortFileSize(a,r.reusedBytes),color=ShareMuted)
         if(finished) {
-            if(r.stage==TransferStage.STOPPED)Text(r.message,Modifier.padding(bottom=15.dp),color=ShareMuted,textAlign=TextAlign.Center)
+            if(r.stage==TransferStage.STOPPED)Text(r.message+" Choose the same files and receiver to resume.",Modifier.padding(bottom=15.dp),color=ShareMuted,textAlign=TextAlign.Center)
             if(r.files.isNotEmpty())Panel {
                 r.files.forEach { f->ItemLine(mimeIcon(f.mime),f.name,Formatter.formatShortFileSize(a,f.size)) {
                     if(complete)ShareIcon(R.drawable.share_check,"Verified",18,ShareGreen)
@@ -63,6 +65,7 @@ import kotlin.math.ceil
         }
     }
     if(finished) {
+        if(r.sending && !complete){ShareButton("Resume transfer",R.drawable.share_send,click=retry);Spacer(Modifier.height(9.dp))}
         ShareButton("Send more",R.drawable.share_send,click=more);Spacer(Modifier.height(9.dp))
         ShareButton("Done",primary=false,click=done)
     } else ShareButton("Cancel transfer",primary=false,click=cancel)

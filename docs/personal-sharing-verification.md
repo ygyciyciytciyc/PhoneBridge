@@ -22,6 +22,10 @@ The desktop passed all eight native regression tests. An orderly shutdown test k
 
 The S26 passed 22 instrumentation tests and the S24 FE passed four. The two-phone and fingerprint checks above ran separately. The Android unit suite, release builds and lint completed. The two updated release APKs match the certificate of the preceding releases. The source export was compared byte for byte with Git. Both Linux archives passed their internal checksums and a repeated installation into a temporary user profile.
 
+### Live desktop connection after the phone tests
+
+The production bar reconnected to the restarted desktop service. The S26 and PC discovered and selected their saved Wi-Fi Direct identities. NetworkManager timed out before it established the PC-owned group, so the handset could not acknowledge the final desktop call-control probe. The user-approved recovery returned the S26 Bluetooth hands-free transport to idle. Neither pairing was erased, and the regular Wi-Fi settings were left in place. Desktop SIM call popups, controls and live PC clipboard sync require the authenticated phone connection. Their fixture results above do not establish that the handset link is currently online.
+
 ## Using the new features
 
 See the [setup guide](../README.md#location-contact-cards-and-clipboard) for permission choices, direct Internet invitations, stopping a location session, contact cards, and clipboard sync.
