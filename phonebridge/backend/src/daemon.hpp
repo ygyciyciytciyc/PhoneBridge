@@ -36,7 +36,7 @@ private:
   Obj shareRadioConfig, shareDiscovery;
   qint64 nextShareRadio = 0;
   QString automaticWifiProfile;
-  QSet<QString> readyWifiProfiles;
+  QSet<QString> readyWifiProfiles, joiningWifiProfiles;
   QString requestedWifiProfile;
   qint64 nextReadyWifiAttempt=0;
   void updateShareRadio();

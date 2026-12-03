@@ -28,6 +28,8 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
     companion object {
         const val HOST = "10.77.42.1"
         const val PREFIX = 29
+        const val PHONE_OWNER = "192.168.49.1"
+        const val DESKTOP_STATION = "192.168.49.250"
         fun clientAddress(address: String, prefix: Int) =
             prefix == PREFIX && address in (2..6).map { "10.77.42.$it" }
         fun generation(standard: Int, mhz: Int) = when (standard) {
@@ -55,8 +57,17 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
     private var attempt = 0
     private var authorizedUntil = 0L
     private var inviteUntil = 0L
-    val authorizedDesktop get() = if (registered && !fileGroup && route==null && peerKey.isNotEmpty() &&
-        ((negotiating && SystemClock.elapsedRealtime()<authorizedUntil) || SystemClock.elapsedRealtime()<inviteUntil)) "pc/"+peerKey else null
+    private var waitingOnly=false
+    private var lastRecoveryState=""
+    var ownerAcknowledgment:ByteArray?=null;private set
+    private var nextOwnerJoin=0L
+    private var provisionedUntil=0L
+    private var nextHostAttempt=0L
+    private var hostLastUsed=0L
+    val joiningProvisioned get()=(negotiating && SystemClock.elapsedRealtime()<provisionedUntil) || (route?.owner==true && !app.link.authenticated)
+    val authorizedDesktop get() = if (registered && !fileGroup && peerKey.isNotEmpty() && (
+        (route?.owner==true && !app.link.authenticated) || (route==null && ((negotiating && SystemClock.elapsedRealtime()<authorizedUntil) ||
+        SystemClock.elapsedRealtime()<inviteUntil)))) "pc/"+peerKey else null
     private var fileGroup = false
     private val choices = app.getSharedPreferences("desktop-p2p", Context.MODE_PRIVATE)
     val peers = MutableStateFlow<List<WifiP2pDevice>>(emptyList())
@@ -107,7 +118,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         registered = false
         channel?.close()
         channel = null
-        peerKey = ""; target = ""; nextTry = 0; nextDiscovery = 0; negotiating = false; authorizedUntil=0; inviteUntil=0; attempt=0
+        peerKey = ""; target = ""; nextTry = 0; nextDiscovery = 0; negotiating = false; authorizedUntil=0; inviteUntil=0; provisionedUntil=0; attempt=0
         peers.value = emptyList()
         publish(null, 0)
     }
@@ -189,6 +200,105 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         schedule(100)
     }
 
+    private fun groupName(key:ByteArray,phone:Boolean):String {
+        val path=if(phone)"desktop/phone-group/" else "desktop/group/"
+        val slug=ShareKeys.mac(key,path+"ssid").hexShare().take(14).uppercase()
+        return "DIRECT-"+slug.take(2)+(if(phone)"-PBPH" else "-PBPC")+slug.drop(2)
+    }
+    private fun savedGroupName():String?=app.prefs.value.peers.find{it.id==peerKey}?.let{p->
+        runCatching{ShareKeys.raw(p.discoveryKey).takeIf{it.size==32}?.let{groupName(it,true)}}.getOrNull()
+    }
+    private fun groupConfig(key:ByteArray,frequency:Int,phone:Boolean=false):WifiP2pConfig {
+        val path=if(phone)"desktop/phone-group/" else "desktop/group/"
+        // BSSID and P2P device addresses may differ. The unique SSID and key
+        // select the intended group. inspect() still checks its owner and subnet.
+        return WifiP2pConfig.Builder().setNetworkName(groupName(key,phone))
+            .setPassphrase(b64(ShareKeys.mac(key,path+"psk"))).enablePersistentMode(false)
+            .apply{if(frequency>0)setGroupOperatingFrequency(frequency)}.build()
+    }
+
+    private fun canHost(peer:String)=registered && peer=="pc/"+peerKey && peer==app.prefs.value.peer?.discoveryId &&
+        app.prefs.value.enabled && app.sharing.desktopBeaconAllowed && !fileGroup && !app.sharing.fileRadioInUse &&
+        (route==null || route?.owner==true) && !app.personalCallInProgress
+
+    /** Ordinary paired PC beacons also wake a handset that has already accepted the phone-owner role. */
+    internal fun savedDesktopSeen(peer:String){
+        if(!canHost(peer) || route!=null || choices.getLong("host/"+peerKey,0L)<=0L)return
+        val frequency=choices.getInt("hostChannel/"+peerKey,0)
+        hostForDesktop(peer,frequency)
+    }
+
+    private fun hostForDesktop(peer:String,frequency:Int){
+        fun allowed()=canHost(peer)
+        if(!allowed())return
+        val c=currentChannel() ?: return
+        val saved=app.prefs.value.peers.find{it.discoveryId==peer} ?: return
+        val key=runCatching{ShareKeys.raw(saved.discoveryKey)}.getOrNull()?.takeIf{it.size==32} ?: return
+        val now=SystemClock.elapsedRealtime()
+        if(route?.owner==true){
+            hostLastUsed=now
+            if(!app.link.authenticated && now>=nextHostAttempt){nextHostAttempt=now+3500;app.link.start(peerKey)}
+            return
+        }
+        if(now<nextHostAttempt)return
+        nextHostAttempt=now+3500
+        manager.requestGroupInfo(c){group->
+            if(channel!==c || !allowed() || group!=null)return@requestGroupInfo
+            fun host(){
+                if(channel!==c || !allowed())return
+                waitingOnly=true;negotiating=true;authorizedUntil=now+50_000;provisionedUntil=authorizedUntil;nextTry=authorizedUntil
+                manager.createGroup(c,groupConfig(key,frequency,true),object:WifiP2pManager.ActionListener{
+                    override fun onSuccess(){hostLastUsed=SystemClock.elapsedRealtime();nextHostAttempt=hostLastUsed+10_000;schedule(250);android.util.Log.i("PhoneBridgeP2p","Hosting the saved desktop group")}
+                    override fun onFailure(reason:Int){android.util.Log.i("PhoneBridgeP2p","Phone-owned group request result $reason")}
+                })
+            }
+            if(negotiating && !waitingOnly)manager.cancelConnect(c,object:WifiP2pManager.ActionListener{
+                override fun onSuccess()=host()
+                override fun onFailure(reason:Int)=host()
+            }) else host()
+        }
+    }
+
+    internal fun ownerReady(peer:String,window:BluetoothPresence.OwnerWindow,announcement:ByteArray) {
+        if(window.phoneHosts){
+            if(!canHost(peer))return
+            if(choices.getLong("host/"+peerKey,0L)==0L || choices.getInt("hostChannel/"+peerKey,-1)!=window.frequency)
+                choices.edit().putLong("host/"+peerKey,1L).putInt("hostChannel/"+peerKey,window.frequency).apply()
+            hostForDesktop(peer,window.frequency);return
+        }
+        fun allowed()=peer==authorizedDesktop && joiningProvisioned && !fileGroup &&
+            !app.sharing.fileRadioInUse && !app.personalCallInProgress
+        if(!allowed())return
+        val c=currentChannel() ?: return
+        val saved=app.prefs.value.peers.find{it.discoveryId==peer} ?: return
+        val key=runCatching{ShareKeys.raw(saved.discoveryKey)}.getOrNull()?.takeIf{it.size==32} ?: return
+        fun join() {
+            val now=SystemClock.elapsedRealtime()
+            if(channel!==c || !allowed() || now<nextOwnerJoin)return
+            nextOwnerJoin=now+1500
+            manager.requestGroupInfo(c){ group->
+                if(group!=null || channel!==c || !allowed())return@requestGroupInfo
+                waitingOnly=false
+                manager.connect(c,groupConfig(key,window.frequency),object:WifiP2pManager.ActionListener{
+                    override fun onSuccess(){
+                        nextOwnerJoin=SystemClock.elapsedRealtime()+12_000
+                        android.util.Log.i("PhoneBridgeP2p","Joining advertised desktop group at ${window.frequency} MHz")
+                    }
+                    override fun onFailure(reason:Int){android.util.Log.i("PhoneBridgeP2p","Advertised group join result $reason")}
+                })
+            }
+        }
+        if(window.live){join();return}
+        val ack=BluetoothPresence.ownerAck(key,announcement)
+        if(ownerAcknowledgment?.contentEquals(ack)==true)return
+        choices.edit().putLong("fast/"+peerKey,System.currentTimeMillis()).remove("host/"+peerKey).apply()
+        ownerAcknowledgment=ack;app.sharing.refresh()
+        val wait=window.slot*BluetoothPresence.READY_SLOT_MS+2600-System.currentTimeMillis()
+        // A live announcement can start the join sooner. The clocked attempt also
+        // works when Bluetooth scanning misses the short-lived group-start packet.
+        main.postDelayed({if(ownerAcknowledgment?.contentEquals(ack)==true)join()},wait.coerceIn(0,24_000))
+    }
+
     private fun negotiate() {
         val c = currentChannel() ?: return
         val now = SystemClock.elapsedRealtime()
@@ -197,6 +307,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
             // Only expire our own outstanding request, after inspect confirmed there is no group.
             negotiating = false
             nextTry = now + 1200
+            if(waitingOnly){waitingOnly=false;schedule(1300);return}
             manager.cancelConnect(c, object : WifiP2pManager.ActionListener {
                 override fun onSuccess() { schedule(1300) }
                 override fun onFailure(reason: Int) { schedule(1300) }
@@ -206,30 +317,35 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         val saved = app.prefs.value.peers.firstOrNull { it.id == peerKey }
         authorizedUntil=0
         val key = saved?.let { runCatching { ShareKeys.raw(it.discoveryKey) }.getOrNull() }?.takeIf { it.size == 32 }
+        waitingOnly=false
         val mode=attempt
         attempt=(attempt+1)%3
-        val provisioned = key!=null && mode==2
+        val seenOwner=System.currentTimeMillis()-choices.getLong("fast/"+peerKey,0L) in 0L..1_800_000L
+        val provisioned = key!=null && (mode==0 || (seenOwner && app.sharing.desktopBeaconAllowed))
         val passive = mode==1 && Build.VERSION.SDK_INT>=36
-        nextTry = now + if (provisioned) 22_000 else 45_000
+        nextTry = now + if (provisioned) 45_000 else 35_000
+        provisionedUntil=if(provisioned) nextTry-3000 else 0
         negotiating = true
+        if(provisioned && app.sharing.bluetoothPermitted && app.prefs.value.bluetoothDiscovery!=BluetoothDiscovery.OFF){
+            // Stay discoverable while NM looks up its saved peer. Start the fast join
+            // only once the owner reports its group and channel over authenticated BLE.
+            waitingOnly=true;nextOwnerJoin=0;ownerAcknowledgment=null;authorizedUntil=provisionedUntil
+            manager.discoverPeers(c,listener("Waiting for the paired desktop group"){readPeers()});app.sharing.refresh()
+            android.util.Log.i("PhoneBridgeP2p","Waiting for saved desktop owner announcement")
+            return
+        }
         @Suppress("DEPRECATION")
-        val base = if (provisioned) {
-            val secret = requireNotNull(key)
-            val slug = ShareKeys.mac(secret,"desktop/group/ssid").hexShare().take(14).uppercase()
-            WifiP2pConfig.Builder().setDeviceAddress(MacAddress.fromString(target))
-                .setNetworkName("DIRECT-"+slug.take(2)+"-PBPC"+slug.drop(2))
-                .setPassphrase(b64(ShareKeys.mac(secret,"desktop/group/psk"))).enablePersistentMode(false).build()
-        } else if (passive && Build.VERSION.SDK_INT>=36) WifiP2pConfig.Builder()
+        val base = if (provisioned) groupConfig(requireNotNull(key),0) else if (passive && Build.VERSION.SDK_INT>=36) WifiP2pConfig.Builder()
             .setDeviceAddress(MacAddress.fromString(target)).setAuthorizeConnectionFromPeerEnabled(true).enablePersistentMode(false).build()
             else WifiP2pConfig.Builder().setDeviceAddress(MacAddress.fromString(target)).enablePersistentMode(false).build()
-        val config = base.apply {
+        val config = if(provisioned)base else base.apply {
             deviceAddress = target
             groupOwnerIntent = 0
             wps.setup = WpsInfo.PBC
         }
         manager.connect(c, config, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
-                if (!provisioned && saved!=null && peerKey==saved.id && channel===c) {
+                if (saved!=null && peerKey==saved.id && channel===c) {
                     authorizedUntil=nextTry-5000
                     app.sharing.refresh()
                 }
@@ -263,8 +379,8 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         revision++
         val c = currentChannel() ?: return
         val current = group(c)
-        val ourGroup = current != null && !current.isGroupOwner && target.isNotBlank() &&
-            target.equals(current.owner?.deviceAddress, true)
+        val ourGroup = current != null && (if(current.isGroupOwner)current.networkName==savedGroupName()
+            else target.isNotBlank() && target.equals(current.owner?.deviceAddress, true))
         val pending = current == null && negotiating
         if (!ourGroup && !pending) return
         val result = withTimeout(4000) {
@@ -279,7 +395,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         negotiating = false
         if (ourGroup) {
             check(result || group(c) == null) { "Could not release the desktop Wi-Fi Direct group" }
-            withTimeout(7000) { while (group(c)?.owner?.deviceAddress.equals(target, true)) delay(150) }
+            withTimeout(7000) { while (group(c)?.networkName==current?.networkName && current!=null) delay(150) }
             publish(null, 0)
         }
     }
@@ -300,12 +416,36 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         val stamp = ++revision
         manager.requestGroupInfo(c) { group ->
             if (channel !== c || stamp != revision) return@requestGroupInfo
+            val state="group="+(group!=null)+" target="+target.isNotEmpty()+" reserved="+app.sharing.fileRadioInUse+" waiting="+negotiating
+            if(state!=lastRecoveryState){lastRecoveryState=state;android.util.Log.i("PhoneBridgeP2p","Desktop recovery "+state)}
+            if(group!=null && group.isGroupOwner && group.networkName==savedGroupName()){
+                val now=SystemClock.elapsedRealtime()
+                if(app.link.authenticated || app.sharing.ui.value.busy || app.personalCallInProgress || hostLastUsed==0L)hostLastUsed=now
+                if(now-hostLastUsed>90_000){
+                    hostLastUsed=now;manager.removeGroup(c,listener("Waiting for the saved desktop"){schedule(400)});publish(null,0);return@requestGroupInfo
+                }
+                manager.requestConnectionInfo(c){info->
+                    if(channel!==c || stamp!=revision)return@requestConnectionInfo
+                    val local=(info?.groupOwnerAddress as? Inet4Address)?.takeIf{it.hostAddress==PHONE_OWNER}
+                    val iface=group.`interface`
+                    val owns=local!=null && runCatching{NetworkInterface.getByName(iface)?.inetAddresses?.toList()?.contains(local)}.getOrDefault(false)==true
+                    val link=if(info?.groupFormed==true && info.isGroupOwner && owns)
+                        ShareRoute(true,iface,requireNotNull(local),InetAddress.getByName(DESKTOP_STATION),group.frequency) else null
+                    publish(link,group.frequency)
+                }
+                return@requestGroupInfo
+            }
             if (group == null || group.isGroupOwner ||
                 (target.isNotEmpty() && !target.equals(group.owner?.deviceAddress, true))) {
                 publish(null, 0)
                 if (group == null && target.isNotEmpty() &&
                     SystemClock.elapsedRealtime() >= nextTry && !app.sharing.fileRadioInUse) {
-                    if (negotiating || peers.value.any { it.deviceAddress.equals(target, true) }) negotiate()
+                    val visible=peers.value.any{it.deviceAddress.equals(target,true)}
+                    val canAnnounce=app.sharing.desktopBeaconAllowed && app.prefs.value.peers.any{it.id==peerKey && it.discoveryKey.isNotEmpty()}
+                    // A returning desktop may hear BLE before a P2P scan reports it. Only announce
+                    // willingness to join our saved group in that window. Never send blind WPS.
+                    if(!visible && !negotiating && canAnnounce)attempt=0
+                    if (negotiating || visible || canAnnounce) negotiate()
                     else if (app.sharing.nearbyDiscovery) readPeers()
                     else if (SystemClock.elapsedRealtime() >= nextDiscovery) {
                         nextDiscovery = SystemClock.elapsedRealtime() + 12000
@@ -332,7 +472,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         val switched = route != selected
         if (!switched && frequency == mhz) return
         route = selected; frequency = mhz
-        if (selected != null) { negotiating = false; inviteUntil=0; message.value = "Connected over Wi-Fi Direct" }
+        if (selected != null) { negotiating = false; inviteUntil=0; provisionedUntil=0;attempt=0;nextTry=0; message.value = "Connected over Wi-Fi Direct" }
         changed(switched)
     }
 

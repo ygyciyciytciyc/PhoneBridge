@@ -27,6 +27,8 @@ public:
   explicit Audio(bool useHardware);
   ~Audio() override;
   void select(QString phone, QString input, QString output);
+  // A dedicated PipeWire client exists only while this handset has a desktop call.
+  void setCallOwner(QString address);
   Route routes() const;
   Arr devices() const;
   bool start(bool muted, double micGain, double outputGain, bool ns, bool aec);
@@ -43,6 +45,10 @@ private:
   pw_core *core = nullptr;
   pw_registry *registry = nullptr;
   pw_metadata *metadata = nullptr;
+  pw_core *callOwnerClient = nullptr;
+  QString callOwner;
+  void publishCallOwner();
+  void releaseCallOwner();
   spa_hook regHook{}, coreHook{}, metaHook{};
   QSocketNotifier *notifier = nullptr;
   QTimer refresh, retry;

@@ -38,6 +38,10 @@ def archive(build, output):
         support = payload / "support"
         support.mkdir()
         shutil.copy2(BACKEND / "wifi/firewall.fish", support)
+        shutil.copytree(BACKEND / "wireplumber", payload / "wireplumber")
+        for name in ("install-phone-client.sh", "phone_client.py", "phonebridge-client@.socket", "phonebridge-client@.service",
+                     "install-owner.sh", "group_owner.py", "phonebridge-p2p@.socket", "phonebridge-p2p@.service"):
+            shutil.copy2(BACKEND / "wifi" / name, support / name)
         entries = []
         for source in sorted(payload.rglob("*")):
             if source.is_symlink():

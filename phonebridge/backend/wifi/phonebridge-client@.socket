@@ -1,0 +1,11 @@
+[Unit]
+Description=PhoneBridge paired handset station request for user %i
+
+[Socket]
+ListenStream=/run/phonebridge-client-%i.sock
+SocketUser=%i
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

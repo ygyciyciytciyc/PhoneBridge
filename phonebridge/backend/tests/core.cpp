@@ -84,6 +84,11 @@ int main(int argc, char **argv) {
                        {}, {});
   verify(r.conversation() && r.out == "headset" && r.rx == "remote-in",
          "route and headphone preference");
+  auto competing = nodes;
+  competing.append({"second-phone-in", "Other phone", "Audio/Source", "02:00:00:00:00:02", "headset-audio-gateway", false, true, 9999});
+  competing.append({"second-phone-out", "Other phone", "Audio/Sink", "02:00:00:00:00:02", "headset-audio-gateway", true, true, 9999});
+  verify(selectRoute(competing, "00:01:02:03:04:05", "", "", "second-phone-in", "second-phone-out") == r,
+         "another phone gateway is never a PC microphone or speaker");
   auto manual =
       selectRoute(nodes, "00:01:02:03:04:05", "", "", "", "alsa_output");
   verify(manual.out == "alsa_output", "manual output first");

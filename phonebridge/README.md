@@ -12,7 +12,7 @@ The [batch-transfer audit](../docs/sharing-batch-audit.md) records the hardware 
 
 PhoneBridge connects the Galaxy S26 Ultra to the phone widget in the CachyOS Quickshell bar. NetworkManager on CachyOS and WifiP2pManager on Android negotiate a Wi-Fi Direct group. CachyOS owns the group. Companion binds its pinned TLS connection to the Galaxy’s group interface and checks the saved desktop identity. The Galaxy’s selected phone app and Android Telecom handle cellular calls and audio. [Direct Wi-Fi verification and rollback](DIRECT-WIFI.md)
 
-Phone-to-phone transfers use the sender’s Wi-Fi Direct group. Transfers to the connected call desktop reuse the PC-owned group. The sending Galaxy serves the selected file and applies its per-direction biometric settings. [File sharing, settings and rollback](FILE-SHARING.md)
+Phone-to-phone transfers use the sender’s Wi-Fi Direct group. Transfers to the connected desktop reuse the authenticated control group. The S26 can host this group on a supported PC with the [dedicated station helper](DIRECT-WIFI.md#phone-owned-group-on-cachyos). The sending Galaxy serves the selected file and applies its per-direction biometric settings. [File sharing, settings and rollback](FILE-SHARING.md)
 
 [Internet file handoff](INTERNET-FILE-HANDOFF.md) lets a nearby transfer resume directly between the original devices when Wi-Fi Direct disconnects. Both Android apps and the Linux desktop include a switch for this feature and separate metered-data consent. New file groups prefer a mutually supported 6 GHz band and fall back to 5 GHz.
 
@@ -44,6 +44,8 @@ The desktop retains the eight call previews, its dial pad and per-number prefere
 Install the PhoneBridge Phone APK signed with the same application signing key and choose it as Android’s default phone app. It works without Companion. Desktop Mode, pairing, direct Wi-Fi and call-sharing preferences stay in Companion. **Settings → Calls** reports the local dialer connection and offers per-call sharing for a supported incoming video stream. The trusted desktop can run `companionctl device.dialer.probe` to verify its route through Companion to the default dialer. [PhoneBridge Phone](../phonebridge-phone/README.md)
 
 ### Choosing PC call audio devices
+
+Select the phone you want under **Call audio**. During its desktop cellular call, the installed WirePlumber policy pauses other phones’ hands-free links to the PC speakers and microphone. You can leave a second phone paired for file transfers. Its call audio works normally again when the selected call ends or Companion disconnects. The policy leaves headset profiles, media playback, volume settings and the desktop ringtone unchanged.
 
 The Galaxy and PC negotiate a Bluetooth Hands-Free Profile voice stream. WirePlumber connects its two directions to the PC microphone and playback device. This workstation was tested with a RØDE NT-USB Mini microphone and Technics EAH-AZ100 earbuds in stereo playback. Using the earbud microphone as well required a second Bluetooth hands-free stream and the adapter dropped one of the two links.
 

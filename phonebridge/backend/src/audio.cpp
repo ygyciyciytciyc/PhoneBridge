@@ -34,7 +34,7 @@ Route selectRoute(const QList<Endpoint> &nodes, const QString &phone,
       (input ? rx : tx).append(n.name);
       continue;
     }
-    if (!n.physical)
+    if (!n.physical || n.profile.contains("audio-gateway", Qt::CaseInsensitive))
       continue;
     qint64 rank = qMin(n.priority, 9999u);
     if (n.name == (input ? prefMic : prefOut))
@@ -212,6 +212,7 @@ void Audio::open() {
     return e;
   }();
   pw_registry_add_listener(registry, &regHook, &re, this);
+  publishCallOwner();
   notifier =
       new QSocketNotifier(pw_loop_get_fd(l), QSocketNotifier::Read, this);
   connect(notifier, &QSocketNotifier::activated, this, [this, l] {
@@ -223,6 +224,7 @@ void Audio::open() {
 void Audio::close() {
   delete notifier;
   notifier = nullptr;
+  releaseCallOwner();
   if (metadata) {
     spa_hook_remove(&metaHook);
     pw_proxy_destroy(reinterpret_cast<pw_proxy *>(metadata));
@@ -325,6 +327,26 @@ void Audio::select(QString a, QString i, QString o) {
   preferredMic = i;
   preferredOutput = o;
   schedule();
+}
+void Audio::setCallOwner(QString address) {
+  static const QRegularExpression mac("^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$");
+  address = address.toUpper();
+  if (!mac.match(address).hasMatch()) address.clear();
+  if (address != callOwner) {
+    releaseCallOwner();
+    callOwner = address;
+  }
+  publishCallOwner();
+}
+void Audio::publishCallOwner() {
+  if (!core || callOwner.isEmpty() || callOwnerClient) return;
+  const auto name = "phonebridge.call-owner." + callOwner.toLatin1().replace(":", "");
+  callOwnerClient = pw_context_connect(ctx, pw_properties_new(PW_KEY_APP_NAME, name.constData(),
+      PW_KEY_APP_ID, "dev.localworkbench.PhoneBridge.CallOwner", nullptr), 0);
+  if (!callOwnerClient) qWarning("Cannot reserve the selected phone's audio (%d)", errno);
+}
+void Audio::releaseCallOwner() {
+  if (callOwnerClient) pw_core_disconnect(std::exchange(callOwnerClient, nullptr));
 }
 Route Audio::routes() const {
   return selectRoute(inventory(), phone, defaultMic, defaultOutput,

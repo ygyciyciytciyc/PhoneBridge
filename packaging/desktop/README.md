@@ -31,6 +31,7 @@ Use an x86-64 Hyprland session with Wayland, a Wi-Fi Direct capable adapter mana
    sha256sum -c FILES.sha256
    python3 install.py
    systemctl --user daemon-reload
+   systemctl --user try-restart wireplumber.service
    systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE
    systemctl --user enable --now phonebridge.service
    ```
@@ -79,6 +80,8 @@ These are the two call cards rendered by the packaged bar with a test caller.
 ## Hear and speak through the PC
 
 Pair the handset with the PC under Android’s **Bluetooth** settings and enable **Calls** for the paired PC. In the desktop companion panel under **Call audio**, select the handset. With the phone connected over Wi-Fi Direct, the panel should show **Bluetooth hands-free connected**. If your PC uses wireless stereo earbuds, a separate USB or wired microphone lets the earbuds stay in stereo playback. A RØDE microphone and Technics earbuds were used for the two-way voice test.
+
+The installed WirePlumber policy reserves the PC microphone and playback for the phone selected under **Call audio** during its desktop cellular call. A second phone can stay paired for Bluetooth sharing. Its normal call routes return after the selected call ends. Install or restart the audio policy between calls.
 
 To pin the microphone and speakers on a system with several audio devices, find their names with `pactl list short sources` and `pactl list short sinks`. Find the paired phone address with `bluetoothctl devices Paired`. Substitute your own values below. The helper restarts WirePlumber, so run it between calls.
 

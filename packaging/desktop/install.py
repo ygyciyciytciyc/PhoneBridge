@@ -60,6 +60,7 @@ def main():
     args = parser.parse_args()
     home = (args.user_home or Path.home()).expanduser().resolve()
     config = home / ".config" if args.user_home else Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    data = home / ".local/share" if args.user_home else Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")
     base = home / ".local/lib/phonebridge"
     current = base / "current"
     version, entries = read_manifest()
@@ -87,6 +88,8 @@ def main():
         home / ".local/bin/phonebridge-bar": current / "bin/phonebridge-bar",
         config / "systemd/user/phonebridge.service": current / "systemd/phonebridge.service",
         config / "systemd/user/phonebridge-bar.service": current / "systemd/phonebridge-bar.service",
+        config / "wireplumber/wireplumber.conf.d/91-phonebridge-call-owner.conf": current / "wireplumber/91-phonebridge-call-owner.conf",
+        data / "wireplumber/scripts/phonebridge-call-owner.lua": current / "wireplumber/phonebridge-call-owner.lua",
         current: Path("releases") / release.name,
     }
     # The native daemon also opens its audio workers at this Quickshell path.

@@ -84,6 +84,8 @@ Update both phones. On the receiving phone, open **Share → Settings → Backgr
 
 Turn on **Verify each background transfer** if you want to tap a notification and use the system biometric sheet before any file is accepted. Your global receive-verification setting also applies. See the [background transfer guide](docs/background-phone-transfers.md) for the device checks.
 
+On a previously paired S26 and a compatible CachyOS adapter, the [phone-owned connection](phonebridge/DIRECT-WIFI.md#phone-owned-group-on-cachyos) can carry files, contacts, notifications and call signaling while the PC stays on regular Wi-Fi. Cellular voice continues to use Bluetooth.
+
 To keep your Wi-Fi connection while transferring, choose **Phone-to-phone transport → Bluetooth for background transfers**. Choose **Bluetooth for all phone transfers** if you also want it while Share is open. Either phone can request Bluetooth. It is slower, needs no router, and leaves each phone’s Wi-Fi connection alone. PC transfers start on Wi-Fi Direct and can continue over the internet when both ends allow it.
 
 ## Location, contact cards and clipboard

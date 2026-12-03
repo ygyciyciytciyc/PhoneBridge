@@ -141,7 +141,7 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
       requestedWifiProfile.clear();
       if (!readyWifiProfiles.isEmpty() || requested)nextReadyWifiAttempt=elapsed()+30000;
       if (QUuid(automaticWifiProfile).isNull())args<<"resume";
-      else args<<(requested || authorized ? "resume-requested":"resume-selected")<<automaticWifiProfile;
+      else args<<(authorized && joiningWifiProfiles.contains(automaticWifiProfile) ? "resume-provisioned" : requested || authorized ? "resume-requested":"resume-selected")<<automaticWifiProfile;
       wifiReconnect.start("/usr/bin/python3", args);
     }
   });
@@ -191,6 +191,7 @@ void Daemon::shutdown() {
     if (!shareRadio.waitForFinished(700)) { shareRadio.kill(); shareRadio.waitForFinished(500); }
   }
   audio.stop();
+  audio.setCallOwner({});
   media.stopRing();
   media.conversation(false, {});
   if (playback.state() != QProcess::NotRunning) {
@@ -332,7 +333,7 @@ void Daemon::rememberShareProfile(const QString &phone) {
 void Daemon::shareRadioState(const Obj &state) {
   const bool enabled = store.get("shareBluetooth") != "off";
   Arr nearby;
-  readyWifiProfiles.clear();
+  readyWifiProfiles.clear();joiningWifiProfiles.clear();
   if (enabled) {
     const auto heard = state["nearby"].toArray();
     for (const auto &peer : store.devices()) {
@@ -340,7 +341,10 @@ void Daemon::shareRadioState(const Obj &state) {
       if (heard.contains(row["id"])) nearby.append(Obj{{"id",row["id"]},{"name",row["label"]}});
       if (heard.contains(row["id"]) && state["ready"].toArray().contains(row["id"])) {
         const auto profile=store.get("shareProfile/"+store.resolveDevice(row["id"].toString()));
-        if(!QUuid(profile).isNull())readyWifiProfiles.insert(profile);
+        if(!QUuid(profile).isNull()){
+          readyWifiProfiles.insert(profile);
+          if(state["joining"].toArray().contains(row["id"]))joiningWifiProfiles.insert(profile);
+        }
       }
     }
   }
@@ -439,6 +443,7 @@ void Daemon::refresh(bool force) {
     processCalls();
 }
 void Daemon::remoteGone() {
+  audio.setCallOwner({});
   clipboard.reset();
   media.stopRing();
   media.conversation(false, {});
@@ -469,6 +474,13 @@ void Daemon::processCalls() {
   bool enabled = fresh && !presenters.empty() && !link.phone.isEmpty() &&
                  status["desktopMode"].toBool() && platform.awake() &&
                  platform.unlocked();
+  // Only an authenticated cellular call on the user-bound handset may take the PC audio route.
+  const bool cellular = std::any_of(calls.cbegin(), calls.cend(), [](const Obj &c) {
+    return c["provider"] == "cellular" && !c["protected"].toBool() &&
+           c["state"] != "DISCONNECTED" && c["state"] != "DISCONNECTING";
+  });
+  const bool inVoice = fresh && status["desktopMode"].toBool() && desktop["voiceActive"].toBool();
+  audio.setCallOwner(cellular && (enabled || inVoice) ? voiceBinding : QString{});
   if (!enabled)
     next = {};
   auto p = isolated ? Obj{} : preferences("phone-ringtone");

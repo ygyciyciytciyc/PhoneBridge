@@ -96,7 +96,11 @@ class ConnectionManager(private val app: SharingApplication) {
         fun fail(label: String) {
             if (gen!=generation) return
             clear(); ui.update { it.copy(state="Disconnected",authenticated=false,latency=null,error=label) }
-            if (running) { schedule(delayMs); delayMs=(delayMs*2).coerceAtMost(60_000) }
+            if (running) {
+                // A paired station can finish associating just after the phone's last TLS attempt.
+                val maximum=if(wifi.route?.owner==true)5_000L else 60_000L
+                schedule(delayMs.coerceAtMost(maximum));delayMs=(delayMs*2).coerceAtMost(maximum)
+            }
         }
         socket=http.newWebSocket(Request.Builder().url(url).build(),object: WebSocketListener() {
             private var challenged=false

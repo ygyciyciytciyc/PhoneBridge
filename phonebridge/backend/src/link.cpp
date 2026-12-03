@@ -42,7 +42,7 @@ Link::Link(Store &s, bool isolated, int requested)
             soup_message_headers_get_one(
                 soup_server_message_get_request_headers(msg), "Origin") ||
             !(self.interfaceName.isEmpty() ? QHostAddress(remote).isLoopback()
-                                           : directClient(remote)) ||
+               : self.interfaceName == "pb-share0" ? remote == "192.168.49.1" : directClient(remote)) ||
             self.clients.size() >= 8) {
           closeWs(c);
           return;
@@ -148,18 +148,21 @@ bool Link::listenOn(const QString &iface) {
 }
 
 void Link::radioChanged(const QByteArray &report) {
-  QString candidate, wireless;
+  QString candidate, wireless, address;
   int index = 0;
   for (const auto &raw : report.split('\n')) {
     const auto line = raw.trimmed();
     if (line.startsWith("phy#") || line.startsWith("Unnamed/")) wireless.clear();
     if (line.startsWith("Interface ")) wireless = QString::fromUtf8(line.mid(10));
-    if (line != "type P2P-GO" || wireless.isEmpty()) continue;
+    const bool station = wireless == "pb-share0" && line == "type managed";
+    if ((!station && line != "type P2P-GO") || wireless.isEmpty()) continue;
+    const auto expected = station ? QStringLiteral("192.168.49.250") : QStringLiteral("10.77.42.1");
     const auto iface = QNetworkInterface::interfaceFromName(wireless);
     if (!iface.flags().testFlag(QNetworkInterface::IsUp)) continue;
     for (const auto &entry : iface.addressEntries()) {
-      if (entry.ip() == QHostAddress(host) && entry.prefixLength() == 29) {
-        candidate = wireless; index = iface.index();
+      if (entry.ip() == QHostAddress(expected) && entry.prefixLength() == (station ? 32 : 29) &&
+          (candidate.isEmpty() || wireless == interfaceName || (station && candidate!=interfaceName))) {
+        candidate = wireless; index = iface.index(); address = expected;
       }
     }
   }
@@ -170,6 +173,7 @@ void Link::radioChanged(const QByteArray &report) {
   }
   soup_server_disconnect(server);
   interfaceName.clear(); groupIndex = 0;
+  host = address.isEmpty() ? QStringLiteral("10.77.42.1") : address;
   if (!candidate.isEmpty() && listenOn(candidate)) {
     interfaceName = candidate; groupIndex = index;
   }
@@ -243,8 +247,10 @@ void Link::receive(SoupWebsocketConnection *c, int kind, const QByteArray &v) {
       throw std::runtime_error("Session unavailable");
     if (store.get("connectionPaused") == "true")
       throw std::runtime_error("Connection is paused");
-    auto candidate = store.prove(p, clients[c].nonce);
     auto selected = store.get("selectedPhone");
+    if (interfaceName=="pb-share0" && (selected.isEmpty() || p["publicKey"].toString()!=selected || !p["invite"].toString().isEmpty()))
+      throw std::runtime_error("The phone-owned group requires the selected saved phone");
+    auto candidate = store.prove(p, clients[c].nonce);
     if (!selected.isEmpty() && candidate != selected)
       throw std::runtime_error("Another desktop device is selected");
     phone = candidate;

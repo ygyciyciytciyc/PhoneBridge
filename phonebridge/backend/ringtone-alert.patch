@@ -1,0 +1,86 @@
+--- a/ringtone_audio.py
++++ b/ringtone_audio.py
+@@ -1,5 +1,7 @@
+ """Private, stdin-owned audio worker for the Quickshell phone companion."""
+ import asyncio
++import array
++import sys
+ import contextlib
+ import hashlib
+ import json
+@@ -167,6 +169,57 @@
+     for old in sorted(CACHE.glob("*.ogg"),key=lambda p:p.stat().st_mtime,reverse=True)[4:]:
+         old.unlink(missing_ok=True)
+     return path
++
++
++ALERT_ID = "dev.localworkbench.PhoneBridge.Ringtone"
++
++
++def alert_pcm(data, percent, fade, frame):
++    """Apply the alert gain to stereo PCM itself. The audio session never starts muted."""
++    samples = array.array("h"); samples.frombytes(data)
++    if sys.byteorder != "little": samples.byteswap()
++    gain = (max(0, min(100, percent)) / 100) ** 3
++    fade_frames = 110400  # 2.3 seconds at 48 kHz
++    if fade and frame < fade_frames:
++        samples = array.array("h", (round(v * gain * min(1, (frame + i//2) / fade_frames)) for i,v in enumerate(samples)))
++    elif gain != 1:
++        samples = array.array("h", (round(v * gain) for v in samples))
++    if sys.byteorder != "little": samples.byteswap()
++    return samples.tobytes()
++
++
++async def alert_player(path, sink, volume, fade, announce):
++    """The incoming alert is an event stream, independent of media-player pause and volume commands."""
++    decoder = output = None
++    try:
++        args = ["pacat", "--playback", "--raw", "--format=s16le", "--channels=2", "--rate=48000", "--latency-msec=80",
++                "--client-name=Phone Companion", "--stream-name=PhoneBridge incoming ringtone", "--property=media.role=event",
++                "--property=application.id="+ALERT_ID]
++        if sink: args.append("--device="+sink)
++        output = await asyncio.create_subprocess_exec(*args,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.DEVNULL,
++            stderr=asyncio.subprocess.DEVNULL,start_new_session=True)
++        decoder = await asyncio.create_subprocess_exec("ffmpeg","-nostdin","-hide_banner","-loglevel","error","-stream_loop","-1",
++            "-i",str(path),"-vn","-ac","2","-ar","48000","-f","s16le","pipe:1",stdin=asyncio.subprocess.DEVNULL,
++            stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,start_new_session=True)
++        frame = 0; ready = False
++        while True:
++            raw = await decoder.stdout.readexactly(7680)
++            pcm = alert_pcm(raw,volume(),fade,frame);frame += len(raw)//4
++            output.stdin.write(pcm);await output.stdin.drain()
++            if output.returncode is not None: return False
++            if not ready and frame >= 7680:
++                announce();ready = True
++    except (OSError,ValueError,asyncio.IncompleteReadError):
++        return False
++    finally:
++        if output: await stop_process(output)
++        if decoder:
++            if decoder.returncode is None:
++                with contextlib.suppress(ProcessLookupError): decoder.terminate()
++            try: await asyncio.wait_for(decoder.communicate(),1)
++            except TimeoutError:
++                with contextlib.suppress(ProcessLookupError): decoder.kill()
++                await decoder.communicate()
+ 
+ 
+ async def player(path, sink, loop, limit, volume, fade, announce):
+@@ -290,7 +343,7 @@
+                     url = song_url(cfg.get("pearUrl",""))
+                     start = pear_start_seconds(cfg)
+                     path = clip_path(url,start) if url else None
+-                    if url and not path.is_file() and cfg.get("output","auto") == "auto":
++                    if mode == "preview" and url and not path.is_file() and cfg.get("output","auto") == "auto":
+                         if await pear_audition(url,start,lambda:self.volume,cfg.get("fade",True),mode,PREVIEW_SECONDS,
+                                                lambda:status("playing","Pear Desktop")):
+                             return
+@@ -319,6 +372,8 @@
+                 if not ready:
+                     status("playing",label+routing);ready=True
+             async def play_to_sinks(file, repeating, fade_in):
++                if mode == "ring":
++                    return await asyncio.gather(*(alert_player(file,s,lambda:self.volume,fade_in,announce) for s in sinks))
+                 return await asyncio.gather(*(player(file,s,repeating,limit,lambda:self.volume,fade_in,announce) for s in sinks))
+             played = await play_to_sinks(path, ringtone or mode == "ringback", ringtone and cfg.get("fade",True))
+             if greeting_preview and not any(played) and path != asset_path("preset:generic"):

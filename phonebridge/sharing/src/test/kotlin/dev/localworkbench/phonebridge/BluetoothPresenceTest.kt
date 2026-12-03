@@ -40,6 +40,15 @@ class BluetoothPresenceTest {
 
     @Test fun desktopAuthorizationHasItsOwnKeyedTenSecondBeacon() {
         val key=ByteArray(32){it.toByte()}
+        assertEquals("0300ce72f3ef8fe8058a",BluetoothPresence.desktopJoin(key,123456).hexShare())
+        val owner="899e1d8f66bc82f37ae1".chunked(2).map{it.toInt(16).toByte()}.toByteArray()
+        assertEquals("05002ca80c74cd654446",BluetoothPresence.ownerAck(key,owner).hexShare())
+        assertEquals(BluetoothPresence.OwnerWindow(2462,123456,false),BluetoothPresence.ownerWindow(key,owner,123454))
+        assertNull(BluetoothPresence.ownerWindow(other,owner,123456));assertNull(BluetoothPresence.ownerWindow(key,owner,123459))
+        assertNull(BluetoothPresence.ownerWindow(key,owner.copyOf().apply{this[1]=(this[1]+1).toByte()},123456))
+        val live="a99e7b351c9b00642e82".chunked(2).map{it.toInt(16).toByte()}.toByteArray()
+        assertEquals(BluetoothPresence.OwnerWindow(2462,123456,true),BluetoothPresence.ownerWindow(key,live,123456))
+        assertNull(BluetoothPresence.ownerWindow(key,owner.copyOf().apply{this[0]=live[0]},123456))
         assertEquals("0200d3100cf0e3b442a7",BluetoothPresence.desktopReady(key,123456).hexShare())
         assertFalse(BluetoothPresence.desktopReady(key,123455).contentEquals(BluetoothPresence.desktopReady(key,123456)))
         assertNull(BluetoothPresence.recognize(BluetoothPresence.desktopReady(key,123456), mapOf("paired-phone" to key),123456))

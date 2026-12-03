@@ -325,8 +325,10 @@ def pull(g,iface,dest,paired_client=None,progress=None,release_nearby=lambda:Non
     subnet=ipaddress.ip_interface(f"{local['local']}/{local['prefixlen']}").network
     if paired_client is not None:
         host=ipaddress.ip_address(paired_client)
-        if (str(subnet)!="10.77.42.0/29" or local["local"]!="10.77.42.1" or
-                str(host) not in {f"10.77.42.{i}" for i in range(2,7)}):
+        phone_owner=(iface=="pb-share0" and str(subnet)=="192.168.49.250/32" and str(host)=="192.168.49.1")
+        pc_owner=(iface!="pb-share0" and str(subnet)=="10.77.42.0/29" and local["local"]=="10.77.42.1" and
+                  str(host) in {f"10.77.42.{i}" for i in range(2,7)})
+        if not (phone_owner or pc_owner):
             raise ValueError("The paired phone is outside the desktop call group")
     else:
         opts=cli("nmcli","-g","DHCP4.OPTION","device","show",iface,check=False)
@@ -380,6 +382,10 @@ def receive(g,progress=None):
     group_iface=g.get("interface","")
     root=cli("xdg-user-dir","DOWNLOAD",check=False)
     dest=(Path(root) if root and Path(root).is_absolute() and Path(root)!=Path.home() else Path.home()/"Downloads")/"PhoneBridge"
+    if group_iface=="pb-share0":
+        if g.get("pairedClient")!="192.168.49.1" or not re.search(r"^\s*type managed$",cli("iw","dev",group_iface,"info"),re.M):
+            raise ValueError("Missing authenticated phone-owned group")
+        return pull(g,group_iface,dest,paired_client=g["pairedClient"],progress=progress)
     if not re.fullmatch(r"p2p-[a-zA-Z0-9_.-]+",group_iface):
         raise ValueError("Missing authenticated Wi-Fi Direct interface")
     if "pairedClient" in g:

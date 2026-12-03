@@ -156,46 +156,165 @@ def prepare(iface, ident):
         else:raise ValueError("The previous Wi-Fi Direct group has not finished disconnecting.")
     return False
 
-def owner_credentials(secret):
+def owner_credentials(secret,phone=False):
     if len(secret)!=32: raise ValueError("Invalid saved device key")
     def derive(label):
-        return hmac.digest(secret,("PhoneBridge files v1\ndesktop/group/"+label).encode(),hashlib.sha256)
+        path="desktop/phone-group/" if phone else "desktop/group/"
+        return hmac.digest(secret,("PhoneBridge files v1\n"+path+label).encode(),hashlib.sha256)
     slug=derive("ssid").hex()[:14].upper()
-    return {"ssid":"DIRECT-"+slug[:2]+"-PBPC"+slug[2:],
+    return {"ssid":"DIRECT-"+slug[:2]+("-PBPH" if phone else "-PBPC")+slug[2:],
             "passphrase":base64.urlsafe_b64encode(derive("psk")).rstrip(b"=").decode()}
 
-def owner_session(ident):
+def owner_announcement(secret,frequency,slot,live=False,phone=False):
+    if frequency and not 2412<=frequency<=7125:raise ValueError("Invalid owner frequency")
+    phase="phone-host" if phone else "desktop-on-air" if live else "desktop-owner"
+    tag=hmac.digest(secret,f"PhoneBridge files v1\nble/{phase}/{slot}/{frequency}".encode(),hashlib.sha256)[:8]
+    return ((0xc000 if phone else 0xa000 if live else 0x8000) | frequency).to_bytes(2,"big")+tag
+
+def announce_owner(secret,frequency,slot,live=False,phone=False):
+    marker=Path(os.environ['XDG_RUNTIME_DIR'])/'phonebridge/owner-announcement'
+    data=owner_announcement(secret,frequency,slot,live,phone)
+    temp=marker.with_suffix(".tmp");temp.write_text(str(time.monotonic()+(5 if live else 19))+" "+data.hex());temp.replace(marker)
+    return data
+
+def group_frequency(iface):
+    match=re.search(r"^\s*channel \d+ \((\d+) MHz\)",command("iw","dev",iface,"info",check=False),re.M)
+    return int(match[1]) if match and 2412<=int(match[1])<=7125 else 0
+
+def saved_secret(ident):
+    with sqlite3.connect((STATE/"bridge.sqlite").as_uri()+"?mode=ro",uri=True) as db:
+        rows=db.execute("SELECT secret FROM share_discovery d JOIN config c ON c.k='shareProfile/'||d.pub WHERE c.v=?",(ident,)).fetchall()
+    return base64.urlsafe_b64decode(rows[0][0]+"=") if len(rows)==1 else None
+
+def phone_owner_enabled(ident):
+    try:return (STATE/"p2p-phone-owner").read_text().strip()==ident
+    except OSError:return False
+
+def phone_owner_session(iface,ident):
+    endpoint=Path("/run/phonebridge-client-"+str(os.getuid())+".sock")
+    if not endpoint.is_socket():return False
+    secret=saved_secret(ident)
+    if secret is None:return False
+    import select
+    mhz=group_frequency(iface.removeprefix("p2p-dev-"))
+    try:
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(4);conn.connect(str(endpoint))
+            conn.sendall(json.dumps(owner_credentials(secret,phone=True)).encode()+b"\n")
+            until=time.monotonic()+52
+            while time.monotonic()<until:
+                announce_owner(secret,mhz,int(time.time())//10,phone=True)
+                if select.select([conn],[],[],2)[0]:break
+            else:return False
+            with conn.makefile("rb") as stream:
+                if stream.readline(32)!=b"READY\n":return False
+                # The station now has its direct address. Wake a handset that was
+                # backing off its TLS connection while the workstation was absent.
+                announce_owner(secret,mhz,int(time.time())//10,phone=True)
+                conn.settimeout(None);stream.read(1)
+            return True
+    except (OSError,ValueError,sqlite3.Error):return False
+
+def phone_owner_visible(iface,ident):
+    """Invite the saved phone on BLE, then look only for its private group name.
+
+    A screen-off phone may still scan BLE while its return advertisements do not
+    reach BlueZ. Do not start a dedicated station for every absent phone.
+    """
+    secret=saved_secret(ident)
+    if secret is None:return False
+    station=iface.removeprefix("p2p-dev-")
+    mhz=group_frequency(station);ssid=owner_credentials(secret,phone=True)["ssid"]
+    announce_owner(secret,mhz,int(time.time())//10,phone=True)
+    for mode in ("no","yes","yes"):
+        if mode=="yes":time.sleep(2)
+        if ssid in command("nmcli","--escape","no","-g","SSID","dev","wifi","list","ifname",station,"--rescan",mode,check=False,timeout=14).splitlines():
+            return True
+    return False
+
+def wait_owner_ack(secret,frequency):
+    # Announce the next join window before requesting an NM group. The Android
+    # peer remains discoverable while the desktop prepares its owner interface.
+    now=time.time();slot=int((now+17)//10)
+    announced=announce_owner(secret,frequency,slot)
+    expected=(b"\x05\x00"+hmac.digest(secret,b"PhoneBridge files v1\nble/desktop-owner-ack/"+
+        base64.urlsafe_b64encode(announced).rstrip(b"="),hashlib.sha256)[:8]).hex()
+    until=time.monotonic()+max(0,slot*10-now); marker=Path(os.environ['XDG_RUNTIME_DIR'])/'phonebridge/owner-ack'
+    while time.monotonic()<until:
+        try:
+            if hmac.compare_digest(marker.read_text(),expected) and 0<=time.time()-marker.stat().st_mtime<3:
+                time.sleep(max(0,until-time.monotonic()))
+                return True
+        except OSError:pass
+        time.sleep(.15)
+    return False
+
+def owner_session(ident, managed_peer=None, frequency=0):
     """None means an older setup needs WPS. False means the paired owner helper refused."""
     endpoint=Path("/run/phonebridge-p2p-"+str(os.getuid())+".sock")
     if not endpoint.is_socket():return None
     try:
         # Only a successfully authenticated phone can own a profile mapping.
-        with sqlite3.connect((STATE/"bridge.sqlite").as_uri()+"?mode=ro",uri=True) as db:
-            rows=db.execute("SELECT secret FROM share_discovery d JOIN config c ON c.k='shareProfile/'||d.pub WHERE c.v=?",(ident,)).fetchall()
-        if len(rows)!=1:return None
-        credentials=owner_credentials(base64.urlsafe_b64decode(rows[0][0]+"="))
+        secret=saved_secret(ident)
+        if secret is None:return None
+        credentials=owner_credentials(secret)
+        if managed_peer:credentials["managedPeer"]=managed_peer
         with socket.socket(socket.AF_UNIX) as conn:
             conn.settimeout(16);conn.connect(str(endpoint))
             conn.sendall(json.dumps(credentials).encode()+b"\n")
             with conn.makefile("rb") as stream:
                 if stream.readline(32)!=b"READY\n":return False
+                if managed_peer:announce_owner(secret,frequency,int(time.time())//10,True)
                 conn.settimeout(None)
                 stream.read(1)   # keep the owner lease until the last station leaves
         return True
     except (OSError,ValueError,sqlite3.Error):return False
 
-def connect(iface, address, *, discover=False, requested=False):
+def managed_owner(iface,address,ident):
+    # Arm the profile first so NetworkManager accepts the group-start event.
+    # No private DHCP service, Wi-Fi reset, or desktop/phone pairing dialog.
+    if not (Path("/run/phonebridge-p2p-"+str(os.getuid())+".sock")).is_socket():return False
+    if ident not in command("nmcli","-g","UUID","connection","show").splitlines():return False
+    secret=saved_secret(ident)
+    if secret is None:return False
+    scan(iface,0,20)  # cache the exact P2P peer before its credentialed join stops discovery
+    frequency=group_frequency(iface.removeprefix("p2p-dev-"))
+    if not wait_owner_ack(secret,frequency):return False
+    nm=subprocess.Popen(["nmcli","--wait","52","connection","up","uuid",ident,"ifname",iface],
+                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    try:
+        deadline=time.monotonic()+22
+        while time.monotonic()<deadline and nm.poll() is None:
+            if (command("nmcli","-g","GENERAL.CON-UUID","device","show",iface)==ident and
+                command("nmcli","-g","GENERAL.STATE","device","show",iface).split()[0]=="50"):
+                return owner_session(ident,address,frequency) is True
+            time.sleep(.15)
+        return False
+    finally:
+        if nm.poll() is None:
+            try:nm.wait(timeout=1)
+            except subprocess.TimeoutExpired:nm.terminate();nm.wait(timeout=3)
+
+def connect(iface, address, *, discover=False, requested=False, provisioned=False):
     if not MAC.fullmatch(address):
         raise ValueError("Choose a phone by its Wi-Fi Direct device address")
     ident = profile_id(iface, address)
     with adapter_lock(iface):
         if prepare(iface, ident): return
+        if (provisioned or requested or discover) and phone_owner_enabled(ident) and (Path("/run/phonebridge-client-"+str(os.getuid())+".sock")).is_socket():
+            # Only the selected, enrolled phone is permitted to host. Never borrow the primary WLAN.
+            if provisioned or requested or phone_owner_visible(iface,ident):phone_owner_session(iface,ident)
+            return
         if discover and not any(any(p["address"] == address.upper() for p in scan(iface,3,12)) for _ in range(3)):
             raise ValueError("The saved phone was not found. Open Companion on the phone and check Wi-Fi Direct.")
         if command("nmcli","-g","GENERAL.NM-MANAGED","device","show",iface,check=False)=="yes":
             # NetworkManager tears down supplicant groups it did not initiate. Scan
             # while idle; only invite on a user action or the saved phone's readiness signal.
-            if not discover or requested:
+            if provisioned:
+                # The authenticated phone has already started a credentialed join;
+                # WPS is a separate smartphone negotiation, tried on a later window.
+                managed_owner(iface,address,ident)
+            elif not discover or requested:
                 try:activate(iface,address,ident)
                 except PhoneOwnsGroup:
                     if prepare(iface,ident):return
@@ -230,13 +349,22 @@ def activate(iface,address,ident):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=("scan","choose","connect","resume","resume-selected","resume-requested"))
+    parser.add_argument("action",choices=("scan","choose","connect","resume","resume-selected","resume-requested","resume-provisioned","prefer-phone-owner","prefer-desktop-owner"))
     parser.add_argument("address",nargs="?")
     args = parser.parse_args()
     iface = p2p_device()
-    if args.action in ("resume-selected","resume-requested"):
+    if args.action in ("prefer-phone-owner","prefer-desktop-owner"):
+        ident,_=saved_peer(iface,args.address)
+        marker=STATE/"p2p-phone-owner"
+        if args.action=="prefer-phone-owner":
+            if saved_secret(ident) is None or not Path("/run/phonebridge-client-"+str(os.getuid())+".sock").is_socket():
+                raise ValueError("Install the dedicated phone station and pair the device first")
+            marker.write_text(ident+"\n")
+        elif phone_owner_enabled(ident):marker.unlink()
+        return
+    if args.action in ("resume-selected","resume-requested","resume-provisioned"):
         _, peer = saved_peer(iface,args.address)
-        connect(iface,peer,discover=args.action=="resume-selected",requested=args.action=="resume-requested")
+        connect(iface,peer,discover=args.action=="resume-selected",requested=args.action=="resume-requested",provisioned=args.action=="resume-provisioned")
         return
     if args.action=="resume":
         saved=STATE/"p2p-profile"

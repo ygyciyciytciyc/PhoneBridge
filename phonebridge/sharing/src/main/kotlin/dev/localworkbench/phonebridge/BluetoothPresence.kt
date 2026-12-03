@@ -12,6 +12,28 @@ internal object BluetoothPresence {
     fun desktopReady(key: ByteArray, slot: Long): ByteArray =
         byteArrayOf(2, 0) + ShareKeys.mac(key, "ble/desktop-ready/$slot").copyOf(8)
 
+    fun desktopJoin(key:ByteArray,slot:Long):ByteArray =
+        byteArrayOf(3,0) + ShareKeys.mac(key,"ble/desktop-join/$slot").copyOf(8)
+
+    fun ownerAck(key:ByteArray,announcement:ByteArray)=byteArrayOf(5,0)+
+        ShareKeys.mac(key,"ble/desktop-owner-ack/"+b64(announcement)).copyOf(8)
+    data class OwnerWindow(val frequency:Int,val slot:Long,val live:Boolean,val phoneHosts:Boolean=false)
+    fun ownerWindow(key:ByteArray,data:ByteArray,slot:Long):OwnerWindow? {
+        if(data.size!=10)return null
+        val kind=data[0].toInt() and 0xe0
+        if(kind!=0x80 && kind!=0xa0 && kind!=0xc0)return null
+        val live=kind==0xa0
+        val phoneHosts=kind==0xc0
+        val frequency=(data[0].toInt() and 0x1f)*256+(data[1].toInt() and 255)
+        if(frequency!=0 && frequency !in 2412..7125)return null
+        val phase=if(phoneHosts)"phone-host" else if(live)"desktop-on-air" else "desktop-owner"
+        val tag=data.copyOfRange(2,10)
+        val verified=(slot-1..slot+(if(live || phoneHosts)1 else 2)).firstOrNull { s->
+            MessageDigest.isEqual(tag,ShareKeys.mac(key,"ble/$phase/$s/$frequency").copyOf(8))
+        } ?: return null
+        return OwnerWindow(frequency,verified,live,phoneHosts)
+    }
+
     private fun hint(key: ByteArray, owner: String, flags: Int, slot: Long) =
         ShareKeys.mac(key, "ble/near/$owner/$flags/$slot").copyOf(8)
 

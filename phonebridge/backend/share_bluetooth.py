@@ -1,5 +1,7 @@
 """Recognize saved phones and announce the paired PC using non-connectable BLE advertisements."""
 import base64
+import os
+from pathlib import Path
 import hashlib
 import hmac
 import json
@@ -31,9 +33,28 @@ def packet(key, owner, flags, slot):
 def desktop_ready(key,slot):
     return b"\x02\x00"+hmac.digest(key,f"PhoneBridge files v1\nble/desktop-ready/{slot}".encode(),hashlib.sha256)[:8]
 
+def desktop_join(key,slot):
+    return b"\x03\x00"+hmac.digest(key,f"PhoneBridge files v1\nble/desktop-join/{slot}".encode(),hashlib.sha256)[:8]
+
 def ready_peer(data,keys,slot):
-    if len(data)!=10 or data[:2]!=b"\x02\x00":return None
-    return next((peer for peer,key in keys.items() if any(hmac.compare_digest(data,desktop_ready(key,s)) for s in (slot-1,slot,slot+1))),None)
+    if len(data)!=10 or data[:2] not in (b"\x02\x00",b"\x03\x00"):return None
+    expected=desktop_join if data[0]==3 else desktop_ready
+    return next((peer for peer,key in keys.items() if any(hmac.compare_digest(data,expected(key,s)) for s in (slot-1,slot,slot+1))),None)
+
+
+def owner_ack(key,announcement):
+    value=base64.urlsafe_b64encode(announcement).rstrip(b"=")
+    return b"\x05\x00"+hmac.digest(key,b"PhoneBridge files v1\nble/desktop-owner-ack/"+value,hashlib.sha256)[:8]
+
+def owner_packet(now):
+    # The per-user Wi-Fi worker writes only a short-lived authenticated radio
+    # announcement, never the group passphrase. Other phones cannot act on it.
+    try:
+        until,encoded=(Path(os.environ['XDG_RUNTIME_DIR'])/'phonebridge/owner-announcement').read_text().split()
+        data=bytes.fromhex(encoded)
+        if 0<float(until)-now<=20 and len(data)==10 and data[0]&0xe0 in (0x80,0xa0,0xc0):return data
+    except (OSError,ValueError,KeyError):pass
+    return None
 
 
 class Beacon(dbus.service.Object):
@@ -72,6 +93,7 @@ class Radio:
         self.index = 0
         self.seen = {}
         self.ready = {}
+        self.joining = {}
         self.last = None
         self.cache = {}
         self.slot = None
@@ -82,10 +104,10 @@ class Radio:
                                 dbus_interface="org.freedesktop.DBus", arg0=BLUEZ)
 
     def report(self):
-        state = (self.active, self.scanning, tuple(sorted(self.seen)), tuple(sorted(self.ready)))
+        state = (self.active, self.scanning, tuple(sorted(self.seen)), tuple(sorted(self.ready)), tuple(sorted(self.joining)))
         if self.last != state:
             self.last = state
-            print(json.dumps({"advertising": self.active, "scanning": self.scanning, "nearby": state[2], "ready":state[3]}), flush=True)
+            print(json.dumps({"advertising": self.active, "scanning": self.scanning, "nearby": state[2], "ready":state[3],"joining":state[4]}), flush=True)
 
     def bluez_changed(self, name, old, new):
         if old:
@@ -101,9 +123,17 @@ class Radio:
         if interface != DEVICE or not str(path).startswith(self.path + "/"):
             return
         data = bytes(properties.get("ServiceData", {}).get(SERVICE, ()))
-        if data[:2]==b"\x02\x00":
+        if len(data)==10 and data[:2]==b"\x05\x00":
+            announced=owner_packet(time.monotonic())
+            if announced and any(hmac.compare_digest(data,owner_ack(key,announced)) for key in self.keys.values()):
+                path=Path(os.environ['XDG_RUNTIME_DIR'])/'phonebridge/owner-ack';tmp=path.with_suffix('.tmp')
+                tmp.write_text(data.hex());tmp.replace(path)
+            return
+        if data[:2] in (b"\x02\x00",b"\x03\x00"):
             peer=ready_peer(data,self.keys,int(time.time())//10)
             if peer:
+                if data[0]==3:self.joining[peer]=time.monotonic()+7
+                else:self.joining.pop(peer,None)
                 self.ready[peer]=time.monotonic()+7
                 self.seen[peer]=time.monotonic()+24
                 self.report()
@@ -121,6 +151,7 @@ class Radio:
         peer = self.cache[data]
         if peer is not None:
             self.ready.pop(peer,None)
+            self.joining.pop(peer,None)
             self.seen[peer] = time.monotonic() + max(24, 2 * DWELL * (1 << (data[1] & 127)) + 6)
             self.report()
 
@@ -163,12 +194,14 @@ class Radio:
         now = time.monotonic()
         if not self.scanning and not self.starting and now >= self.retry_scan:
             self.start_scan()
-        if not self.changing and now >= self.next_adv:
+        owner=owner_packet(now)
+        if not self.changing and (now >= self.next_adv or (owner and owner!=self.beacon.data)):
             flags = (len(self.items) - 1).bit_length()
-            data = packet(self.items[self.index], self.owner, flags, int(time.time()) // 180)
+            data = owner or packet(self.items[self.index], self.owner, flags, int(time.time()) // 180)
             if not self.active or data != self.beacon.data:
                 self.advertise(data)
         self.seen = {key: expiry for key, expiry in self.seen.items() if expiry > now}
+        self.joining = {key: expiry for key, expiry in self.joining.items() if expiry > now}
         self.ready = {key: expiry for key, expiry in self.ready.items() if expiry > now}
         self.report()
         return True

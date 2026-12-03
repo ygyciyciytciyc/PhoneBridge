@@ -34,7 +34,9 @@ class DesktopBatchTest {
             app.settings.edit {it.copy(maxFiles=maxOf(count,p.fileLimit))}
             withContext(Dispatchers.Main){app.link.start(p.active);if(!app.link.authenticated)app.link.wifi.requestSavedDesktop(p.active)}
             withTimeout(150_000){app.link.ui.first{it.authenticated};while((app.link.desktop?.maxFiles ?: 0)<count)delay(100)}
-            val route=requireNotNull(app.link.wifi.route);check(!route.owner && route.iface.startsWith("p2p-"))
+            val route=requireNotNull(app.link.wifi.route)
+            check(route.iface.isNotEmpty() && (if(route.owner)route.host.hostAddress==DirectWifi.DESKTOP_STATION && route.local.hostAddress==DirectWifi.PHONE_OWNER
+                else route.host.hostAddress==DirectWifi.HOST))
             Log.i("PBBatchTest","Ready $tag")
             val rx=withTimeout(330_000){app.sharing.transfers.current.filterNotNull().first{!it.sending && it.finishedAt!=0L && it.files.firstOrNull()?.name in expected}}
             check(rx.stage==TransferStage.COMPLETE){rx.message};check(rx.files.size==count && rx.reusedBytes==0L)

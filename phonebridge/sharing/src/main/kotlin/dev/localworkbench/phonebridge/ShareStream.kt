@@ -86,7 +86,7 @@ object ShareStream {
             while(android.os.SystemClock.elapsedRealtime()<deadline){
                 currentCoroutineContext().ensureActive();val socket=try{it.accept() as SSLSocket}catch(_:SocketTimeoutException){continue}
                 socket.use{peer->
-                    if(!route.owner && peer.inetAddress!=route.host)return@use
+                    if((!route.owner || route.host!=route.local) && peer.inetAddress!=route.host)return@use
                     interrupt(peer);try{
                         peer.soTimeout=4000
                         val i=DataInputStream(BufferedInputStream(peer.inputStream,128*1024));val o=DataOutputStream(BufferedOutputStream(peer.outputStream,128*1024))

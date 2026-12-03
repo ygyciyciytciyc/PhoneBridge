@@ -1,6 +1,18 @@
 # PhoneBridge Wi-Fi Direct
 
-The current connection uses a Wi-Fi Direct group negotiated by NetworkManager on CachyOS and WifiP2pManager on the Galaxy. The PC acts as group owner. Its pinned TLS listener binds to `10.77.42.1:41846` on the generated P2P interface. The S26 uses an on-link address and the PC retains its Ethernet default route.
+A trusted Galaxy can host the direct group for files, contacts, notifications and call signaling. Bluetooth HFP still carries cellular voice. The existing PC-hosted connection remains available for initial enrollment, older builds and rollback. Neither mode listens on the regular Wi-Fi or Ethernet interface.
+
+## Phone-owned group on CachyOS
+
+The optional station helper creates `pb-share0` on the same adapter as the regular WLAN. The phone hosts its private WPA2 group at `192.168.49.1`. The desktop pins its TLS listener to `192.168.49.250%pb-share0:41846`, accepts only the selected saved phone, and installs one host route to that phone. Group credentials are derived from the existing pair key. No pairing secrets or contents go over Bluetooth advertisements. Another use of either direct address prevents activation. A radio that cannot run two stations simultaneously keeps its regular connection.
+
+After the existing PC/phone pairing and owner-helper installation, run `sudo sh backend/wifi/install-phone-client.sh (id -u)` in fish on the PC. In Bash use `$(id -u)`. To opt in for the selected saved phone, run `python3 -B backend/wifi/wifi_p2p.py prefer-phone-owner (cat ~/.local/state/phonebridge/p2p-profile)` in fish. To revert use `prefer-desktop-owner` in the same command and restart the user service when no calls or transfers are active. Switching roles preserves the trusted desktop identity. Background return uses the phone's **Bluetooth discovery → Also in the background** setting. The default route, regular Wi-Fi profile and audio volume are left alone.
+
+To disable the optional system component, revert the preference, then stop and disable `phonebridge-client@<uid>.socket` and stop its service. The one optional UFW rule can be removed with `sudo ufw delete allow in on pb-share0 proto tcp from 192.168.49.1 to 192.168.49.250 port 41846`. The udev rule applies only to `pb-share0`.
+
+## PC-owned group and initial pairing
+
+NetworkManager and Android's Wi-Fi Direct manager negotiate this group. Its pinned TLS listener binds to `10.77.42.1:41846` on the generated P2P interface.
 
 In the phone’s **Direct Wi-Fi** page select **Find nearby desktops**, then choose the PC. Select the phone under **Wi-Fi Direct** in the desktop widget. First-time pairing also requires accepting the desktop identity in Companion. To verify the actual group and a fresh signed reply, run `python3 -B backend/tests/direct_status.py` from the Companion project.
 
@@ -38,7 +50,7 @@ The access point starts with the enabled PhoneBridge service. The Galaxy has alr
 
 Android's **Direct Wi-Fi** page reports the negotiated generation and frequency. The app binds its WebSocket to the Wi-Fi network that owns an assigned address and a direct route to the desktop. The native server also restricts its listening interface, its address and its client subnet. Certificate pinning and Android Keystore challenge signing identify the trusted devices. The app does not open a parallel bridge on the household LAN or mobile data. Android chooses its own internet connection separately. [Android Network API](https://developer.android.com/reference/android/net/Network#getSocketFactory())
 
-Call events and authorized controls use this network. Android reserves access to the carrier call's audio for privileged applications. With Samsung Phone as the default dialer, PhoneBridge cannot stream that conversation to PC headphones or inject a voicemail greeting over Wi-Fi. Normal phone ringing stays enabled. Desktop ringtone previews, greeting settings and existing recordings remain available. No carrier call or handset audio was exercised. [Android call audio source](https://developer.android.com/reference/android/media/MediaRecorder.AudioSource#VOICE_CALL)
+Call events and authorized controls use this network. Android reserves access to the carrier call's audio for privileged applications. With Samsung Phone as the default dialer, PhoneBridge cannot stream that conversation to PC headphones or inject a voicemail greeting over Wi-Fi. Normal phone ringing stays enabled. Desktop ringtone previews, greeting settings and existing recordings remain available. The [later S26-owned tests](../docs/sharing-return-and-size.md) include a real incoming call and audible desktop ringing. [Android call audio source](https://developer.android.com/reference/android/media/MediaRecorder.AudioSource#VOICE_CALL)
 
 ## Replacement radio
 

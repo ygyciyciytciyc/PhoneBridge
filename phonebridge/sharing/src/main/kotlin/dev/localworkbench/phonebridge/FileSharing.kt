@@ -149,6 +149,9 @@ class FileSharing(private val app: SharingApplication) {
     private fun bluetoothReceiveWindow() = if (foreground) accepting else
         backgroundRunning && app.prefs.value.bluetoothDiscovery == BluetoothDiscovery.BACKGROUND
 
+    val desktopBeaconAllowed get()=app.ownsShareDiscovery && bluetooth.permitted && app.prefs.value.bluetoothDiscovery!=BluetoothDiscovery.OFF &&
+        (foreground || (backgroundRunning && app.prefs.value.bluetoothDiscovery==BluetoothDiscovery.BACKGROUND))
+
     fun refresh() {
         val p = app.prefs.value
         val background = ShareDiscoveryService.eligible(app, p)

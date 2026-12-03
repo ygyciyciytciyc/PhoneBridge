@@ -13,6 +13,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+import uuid
 
 SUBNET = ipaddress.ip_network("10.77.42.0/29")
 IFACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
@@ -125,18 +126,36 @@ def group_up(name):
     rows=json.loads(run("/usr/bin/ip","-j","link","show","dev",name))
     return len(rows)==1 and rows[0].get("ifname")==name and "UP" in rows[0].get("flags",[])
 
+def managed_request(row,iface):
+    """Only the fixed adapter's currently configuring PhoneBridge profile may adopt the group."""
+    if not isinstance(row,dict) or set(row)!={"ssid","passphrase","managedPeer"}:raise ValueError("Invalid managed group request")
+    peer=row["managedPeer"]
+    if not isinstance(peer,str) or not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}",peer):raise ValueError("Invalid managed peer")
+    dev="p2p-dev-"+iface
+    ident=str(uuid.uuid5(uuid.NAMESPACE_DNS,"PhoneBridge Wi-Fi Direct/"+dev+"/"+peer))
+    def nm(*args):return run("/usr/bin/nmcli","--escape","no","-g",*args)
+    if (nm("GENERAL.CON-UUID","device","show",dev)!=ident or
+        nm("GENERAL.STATE","device","show",dev).split()[0]!="50" or
+        nm("connection.type,wifi-p2p.peer,ipv4.method,ipv4.addresses","connection","show","uuid",ident).upper().splitlines()
+        !=["WIFI-P2P",peer,"SHARED",OWNER_ADDRESS]):
+        raise ValueError("The paired device is not being configured by NetworkManager")
+    return credentials({k:row[k] for k in ("ssid","passphrase")})
+
 def serve(client,iface,tmp):
     # SO_PEERCRED is checked by main before reading anything.
     client.settimeout(3)
     with client.makefile("rb",buffering=0) as stream:
         raw=stream.readline(220)
     if not raw.endswith(b"\n"):raise ValueError("Invalid group request")
-    ssid,psk=credentials(json.loads(raw))
+    row=json.loads(raw)
+    managed=isinstance(row,dict) and "managedPeer" in row
+    ssid,psk=managed_request(row,iface) if managed else credentials(row)
     phy=radios()[iface]["phy"]
     def named():
         return next((name for name,v in radios().items() if IFACE.fullmatch(name) and v.get("role")=="P2P-GO"
                      and v["phy"]==phy and (v.get("ssid")==ssid or supplicant_ssid(name)==ssid)),None)
     group=named()
+    if managed and group:raise RuntimeError("The paired group already exists")
     if group and (run("/usr/bin/iw","dev",group,"station","dump") or
                   any(row.get("addr_info") for row in json.loads(run("/usr/bin/ip","-j","-4","addr","show","dev",group)))):
         raise RuntimeError("The matching group is already in use")
@@ -160,6 +179,7 @@ def serve(client,iface,tmp):
             for key,value in (("ssid",ssid.encode().hex()),("psk",'"'+psk+'"'),("mode","3"),("key_mgmt","WPA-PSK"),
                               ("proto","RSN"),("pairwise","CCMP"),("group","CCMP"),("disabled","2")):
                 ctrl.ok("SET_NETWORK "+net+" "+key+" "+value)
+            if managed:managed_request(row,iface)
             ctrl.ok("P2P_GROUP_ADD persistent="+net);started=True
             deadline=time.monotonic()+9
             while time.monotonic()<deadline and not group:
@@ -169,6 +189,13 @@ def serve(client,iface,tmp):
         if not group:raise RuntimeError("The driver did not identify the requested Wi-Fi Direct group")
         index=socket.if_nametoindex(group)
         if not still_ours():raise RuntimeError("Wi-Fi Direct changed during group formation")
+        if managed:
+            # NetworkManager owns addressing, DHCP, group teardown and the station
+            # timeout for its active profile. A second DHCP server races it.
+            client.sendall(b"READY\n")
+            while still_ours() and group_up(group):
+                if select.select([client],[],[],1)[0]:break
+            return
         run("/usr/bin/ip","-4","address","add",OWNER_ADDRESS,"dev",group)
         address_added=True
         dhcp=sp.Popen(["/usr/bin/dnsmasq","--keep-in-foreground","--conf-file=/dev/null","--port=0","--no-hosts",
@@ -190,8 +217,8 @@ def serve(client,iface,tmp):
             # The driver can keep the virtual interface when the group disappears.
             if address_added and still_ours():run("/usr/bin/ip","-4","address","del",OWNER_ADDRESS,"dev",group)
         with contextlib.suppress(Exception):
-            if still_ours():ctrl.ok("P2P_GROUP_REMOVE "+group)
-            elif started and not index:
+            if still_ours() and not managed:ctrl.ok("P2P_GROUP_REMOVE "+group)
+            elif started and not index and not managed:
                 # The event can race a driver timeout. Never remove an unidentified interface.
                 late=named()
                 if late:ctrl.ok("P2P_GROUP_REMOVE "+late)

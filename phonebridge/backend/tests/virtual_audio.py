@@ -16,6 +16,7 @@ import wave
 from pathlib import Path
 
 from ringtone import check as check_ringtone
+from call_owner import check as check_call_owner
 
 
 def tone(path, hz, seconds):
@@ -42,6 +43,12 @@ def main():
         run.mkdir(mode=0o700)
         cfg = root / "config"
         (cfg / "pipewire/pipewire.conf.d").mkdir(parents=True)
+        if sys.argv[2:] == ["--call-owner"]:
+            policy = Path(__file__).resolve().parents[1] / "wireplumber"
+            for dest, name in ((cfg / "wireplumber/wireplumber.conf.d", "91-phonebridge-call-owner.conf"),
+                               (root / "data/wireplumber/scripts", "phonebridge-call-owner.lua")):
+                dest.mkdir(parents=True)
+                shutil.copyfile(policy / name, dest / name)
         sounds = cfg / "quickshell/CallApp/sounds"
         sounds.mkdir(parents=True)
         for name, f in (("beep.ogg", 1200), ("voicemail-generic.ogg", 800)):
@@ -88,6 +95,7 @@ def main():
             GST_REGISTRY_1_0=str(root / "gst-registry.bin"),
             DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + str(run / "no-system-bus"),
             PHONEBRIDGE_VIRTUAL_TEST="1",
+            QT_FORCE_STDERR_LOGGING="1",
         )
         host_registry = Path.home() / ".cache/gstreamer-1.0/registry.x86_64.bin"
         if host_registry.is_file():
@@ -119,8 +127,17 @@ def main():
             if pw.poll() is not None:
                 raise RuntimeError("Private PipeWire did not start")
             time.sleep(0.025)
+        if sys.argv[2:] == ["--call-owner"]: env["WIREPLUMBER_DEBUG"] = "3"
         start("policy", ["wireplumber", "--profile", "policy"])
         time.sleep(0.5)
+        if sys.argv[2:] == ["--call-owner"]:
+            try: check_call_owner(exe, env, stack, sinkNames[0], sourceNames[0])
+            except BaseException:
+                log = (root / "policy.log").read_text()
+                print("\n".join(l for l in log.splitlines() if "phonebridge-call" in l or "s-phonebridge-call" in l)[-2300:], file=sys.stderr)
+                print(log[-1300:], file=sys.stderr)
+                raise
+            return 0
         for i, n in enumerate(sourceNames):
             # The input side of these null adapters is fed explicitly by name.
             file = root / ("fixture" + str(i) + ".wav")
@@ -238,8 +255,9 @@ def main():
                     original / "sounds", target_is_directory=True
                 )
                 worker = stage / "ringtone_audio.py"
+                sp.run(["patch","-s","--batch","--forward","-p1","-i",project/"backend/ringtone-alert.patch"],cwd=stage,check=True)
             else:
-                worker = Path.home() / ".config/quickshell/CallApp/ringtone_audio.py"
+                worker = project.parent / "quickshell/CallApp/ringtone_audio.py"
             asyncio.run(check_ringtone(env, worker))
         if result.returncode:
             for n in ("tone0", "tone1", "policy", "pipewire"):

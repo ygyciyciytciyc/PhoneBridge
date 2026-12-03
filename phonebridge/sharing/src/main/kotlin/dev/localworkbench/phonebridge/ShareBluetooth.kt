@@ -81,7 +81,13 @@ internal class ShareBluetooth(private val app: SharingApplication) {
             override fun onScanFailed(errorCode: Int) { failed.complete(errorCode) }
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val data = result.scanRecord?.getServiceData(service) ?: return
-                if (!live || data.size != 10) return
+                if (!live) return
+                if(data.size==10 && (data[0].toInt() and 0x80)!=0){
+                    val pc=readyDesktop ?: app.prefs.value.peer?.discoveryId ?: return
+                    keys[pc]?.let { k->BluetoothPresence.ownerWindow(k,data,System.currentTimeMillis()/BluetoothPresence.READY_SLOT_MS)?.let{w->app.link.wifi.ownerReady(pc,w,data)} }
+                    return
+                }
+                if (data.size != 10) return
                 val slot = System.currentTimeMillis() / BluetoothPresence.SLOT_MS
                 if (cachedKeys !== keys || cachedSlot != slot || cache.size > 256) {
                     cache.clear(); cachedKeys = keys; cachedSlot = slot
@@ -89,6 +95,7 @@ internal class ShareBluetooth(private val app: SharingApplication) {
                 val id = b64(data)
                 if (id !in cache) cache[id] = BluetoothPresence.recognize(data, cachedKeys, slot)
                 val match = cache[id] ?: return
+                if(match.peer.startsWith("pc/"))app.link.wifi.savedDesktopSeen(match.peer)
                 val old = seen[match.peer]
                 seen[match.peer] = Presence(match, SystemClock.elapsedRealtime() + match.maxAgeMs)
                 if (old?.match?.looking != match.looking) {
@@ -98,10 +105,11 @@ internal class ShareBluetooth(private val app: SharingApplication) {
             }
         }
         val filter = ScanFilter.Builder().setServiceData(service, byteArrayOf(BluetoothPresence.VERSION)).build()
+        val ownerFilter=ScanFilter.Builder().setServiceData(service,byteArrayOf(0x80.toByte()),byteArrayOf(0x80.toByte())).build()
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
         nextScan = SystemClock.elapsedRealtime() + 7000
         try {
-            scanner.startScan(listOf(filter), settings, callback)
+            scanner.startScan(listOf(filter,ownerFilter), settings, callback)
             while (currentCoroutineContext().isActive && adapter?.bluetoothLeScanner != null) {
                 if (withTimeoutOrNull(3000) { failed.await() } != null) return
                 if (seen.entries.removeAll { it.value.expires <= SystemClock.elapsedRealtime() }) publish()
@@ -122,7 +130,8 @@ internal class ShareBluetooth(private val app: SharingApplication) {
             check(current.isNotEmpty())
             val (peer,key) = current[index % current.size]
             if (peer == readyDesktop && peer == app.link.wifi.authorizedDesktop && !app.sharing.fileRadioInUse)
-                return BluetoothPresence.desktopReady(key, System.currentTimeMillis() / BluetoothPresence.READY_SLOT_MS)
+                return if(app.link.wifi.joiningProvisioned) app.link.wifi.ownerAcknowledgment ?: BluetoothPresence.desktopJoin(key,System.currentTimeMillis()/BluetoothPresence.READY_SLOT_MS)
+                else BluetoothPresence.desktopReady(key, System.currentTimeMillis() / BluetoothPresence.READY_SLOT_MS)
             val owner = if (peer.startsWith("pc/")) "paired-phone" else ShareKeys.publicKey
             return BluetoothPresence.beacon(key, owner, current.size, sender,
                 System.currentTimeMillis() / BluetoothPresence.SLOT_MS)

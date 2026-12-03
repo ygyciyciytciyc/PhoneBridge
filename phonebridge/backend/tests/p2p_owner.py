@@ -11,6 +11,25 @@ import wifi_p2p as wifi
 import group_owner as group
 
 class OwnerTests(unittest.TestCase):
+    def test_managed_owner_only_provisions_the_current_saved_activating_profile(self):
+        iface="wlan9";mac="02:00:00:00:00:7A";ident=wifi.profile_id("p2p-dev-"+iface,mac)
+        c=wifi.owner_credentials(bytes(range(32)));row=dict(c,managedPeer=mac)
+        nm="wifi-p2p\n"+mac+"\nshared\n10.77.42.1/29"
+        with patch.object(group,"run",side_effect=[ident,"50 (configuring)",nm]):
+            self.assertEqual((c["ssid"],c["passphrase"]),group.managed_request(row,iface))
+        for replies in (["unrelated"],[ident,"100 (connected)"],[ident,"50 (configuring)",nm.replace("shared","auto")]):
+            with patch.object(group,"run",side_effect=replies),self.assertRaises(ValueError):group.managed_request(row,iface)
+        for bad in (dict(row,managedPeer="bad"),dict(row,extra=True)):
+            with patch.object(group,"run") as call,self.assertRaises(ValueError):group.managed_request(bad,iface)
+            call.assert_not_called()
+
+    def test_owner_frequency_is_authenticated_and_fits_legacy_advertising(self):
+        value=wifi.owner_announcement(bytes(range(32)),2462,123456)
+        self.assertEqual(value.hex(),"899e1d8f66bc82f37ae1");self.assertEqual(len(value),10)
+        self.assertEqual(wifi.owner_announcement(bytes(range(32)),2462,123456,True).hex(),"a99e7b351c9b00642e82")
+        self.assertNotEqual(value,wifi.owner_announcement(bytes(range(32)),2437,123456))
+        with self.assertRaises(ValueError):wifi.owner_announcement(bytes(32),9000,123456)
+
     def test_owner_requires_radio_role_and_address(self):
         for role,local,prefix,expected in [("P2P-client","10.77.42.1",29,"client"),("P2P-GO","10.77.42.1",29,"ready"),
                                          ("P2P-GO","10.77.42.1",24,"pending"),("managed","10.77.42.1",29,"pending")]:

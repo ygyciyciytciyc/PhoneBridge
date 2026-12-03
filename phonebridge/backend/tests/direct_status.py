@@ -47,15 +47,19 @@ def verify():
         time.sleep(.5)
     iface, address, peer, port = (state[k] for k in ("interface","listenAddress","peerAddress","port"))
     assert re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}",iface)
-    assert address=="10.77.42.1" and peer in {f"10.77.42.{i}" for i in range(2,7)}
+    phone_owner=iface=="pb-share0"
+    if phone_owner:assert (address,peer)==("192.168.49.250","192.168.49.1")
+    else:assert address=="10.77.42.1" and peer in {f"10.77.42.{i}" for i in range(2,7)}
     assert state["transport"]=="wifi-p2p" and state["heartbeatAgeMs"]<15_000
     assert request("device.status.request")["ok"]
     ap = run("iw","dev",iface,"info")
-    assert required(r"^\s*type (\S+)",ap)=="P2P-GO"
+    assert required(r"^\s*type (\S+)",ap)==("managed" if phone_owner else "P2P-GO")
     phone = run("adb","-s",serial,"shell","dumpsys","wifip2p")
-    assert re.search(r"^mWifiP2pInfo groupFormed: true isGroupOwner: false groupOwnerIpAddress: /?10\.77\.42\.1\b",phone,re.M)
+    owner_ip=peer if phone_owner else address
+    expected_owner="true" if phone_owner else "false"
+    assert re.search(rf"^mWifiP2pInfo groupFormed: true isGroupOwner: {expected_owner} groupOwnerIpAddress: /?{re.escape(owner_ip)}\b",phone,re.M)
     routes = run("adb","-s",serial,"shell","ip","-4","route","show","table","all")
-    assert re.search(r"^10\.77\.42\.0/29 dev \S+ .*scope link",routes,re.M)
+    assert re.search((r"^192\.168\.49\.0/24" if phone_owner else r"^10\.77\.42\.0/29")+r" dev \S+ .*scope link",routes,re.M)
     route = json.loads(run("ip","-j","-4","route","get",peer))[0]
     assert route["dev"]==iface and route["prefsrc"]==address and "gateway" not in route
     entries = json.loads(run("ip","-j","neigh","show","to",peer,"dev",iface))
@@ -76,7 +80,7 @@ def verify():
     print(json.dumps({"usbModel":run("adb","-s",serial,"shell","getprop","ro.product.model"),
                       "appAuthenticated":True,"freshDeviceStatusAcknowledged":True,
                       "tlsListener":endpoint,"authenticatedPeer":peer,"desktopRouteHasGateway":False,
-                      "galaxyRouteIsOnLink":True,"galaxyIsP2pClient":True,"associatedStationAuthorized":True,
+                      "galaxyRouteIsOnLink":True,"galaxyIsP2pClient":not phone_owner,"galaxyIsP2pOwner":phone_owner,"associatedStationAuthorized":True,
                       "defaultUplink":min(ip_defaults,key=lambda x:x.get("metric",0))["dev"] if ip_defaults else None,
                       "radio":wifi_details,"heartbeatRoundTripMs":state["latencyMs"],
                       "bluetoothInUse":bool(state["hfp"]),"bluetoothCallAudioActive":bool(state.get("bluetoothVoiceActive")),

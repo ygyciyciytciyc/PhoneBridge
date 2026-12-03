@@ -219,6 +219,11 @@ Media::Media(bool allowed) : enabled(allowed) {
   worker.setProgram("python3");
   worker.setArguments({"-B", widgetDir() + "/ringtone_audio.py"});
   worker.setStandardErrorFile(QProcess::nullDevice());
+  connect(&worker,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
+    if (error!=QProcess::FailedToStart && error!=QProcess::Crashed) return;
+    state="failed";
+    if(event)event("ringtone.stopped",{{"state",state},{"reason","playback-worker"}});
+  });
   connect(&worker, &QProcess::readyReadStandardOutput, this, [this] {
     while (worker.canReadLine()) {
       auto o = QJsonDocument::fromJson(worker.readLine()).object();
@@ -229,7 +234,7 @@ Media::Media(bool allowed) : enabled(allowed) {
         state = "playing";
         if (event)
           event("ringtone.started", {{"id", ringId}});
-      } else if (e == "error" || e == "finished") {
+      } else if (e == "error" || (e == "finished" && state!="failed")) {
         state = e == "error" ? "failed" : "idle";
         if (event)
           event("ringtone.stopped", {{"state", state}});
@@ -265,6 +270,7 @@ void Media::ring(const QString &id, const Obj &cfg) {
     return;
   stopRing();
   ringId = id;
+  if(event)event("ringtone.requested",{{"source",cfg["source"]},{"output",cfg["output"].toString("auto")},{"volume",cfg["volume"].toInt(65)}});
   if (cfg["source"] != "silent" && cfg["source"] != "phone")
     play("ring", cfg);
 }

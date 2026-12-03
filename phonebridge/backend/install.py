@@ -23,6 +23,9 @@ RUNTIME = (
     Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "phonebridge"
 )
 WIDGET = CONFIG / "quickshell/CallApp"
+WP_SCRIPT = Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share")/"wireplumber/scripts/phonebridge-call-owner.lua"
+WP_CONFIG = CONFIG/"wireplumber/wireplumber.conf.d/91-phonebridge-call-owner.conf"
+WP_FILES = (WP_SCRIPT, WP_CONFIG)
 UNIT = CONFIG / "systemd/user/phonebridge.service"
 ALIAS = UNIT.with_name("companion.service")
 BIN = Path.home() / ".local/bin/companionctl"
@@ -127,6 +130,8 @@ def rollback(folder, strict=True):
         else json.loads((folder / "manifest.json").read_text())
     )
     no_active_calls()
+    reload_audio = any(Path(e["dest"]) in WP_FILES and (not e["before"] or
+        not Path(e["dest"]).exists() or Path(e["dest"]).read_bytes() != (folder/e["before"]).read_bytes()) for e in entries)
     run("systemctl", "--user", "stop", "phonebridge.service")
     for i in entries:
         dest = Path(i["dest"])
@@ -138,6 +143,8 @@ def rollback(folder, strict=True):
         else:
             dest.unlink(missing_ok=True)
     run("systemctl", "--user", "daemon-reload")
+    if reload_audio:
+        run("systemctl","--user","try-restart","wireplumber.service")
     if UNIT.is_file():
         run("systemctl", "--user", "start", "phonebridge.service")
 
@@ -171,6 +178,9 @@ def install():
         temp = Path(tmp)
         for n in NAMES:
             shutil.copy2(WIDGET / n, temp / n)
+        alert_patch=("patch","--force","--silent","--fuzz=0","-p1","-i",str(ROOT/"ringtone-alert.patch"))
+        if subprocess.run([*alert_patch,"--dry-run","--reverse"],cwd=temp,capture_output=True).returncode==0:
+            run(*alert_patch,"--reverse",cwd=temp)
         # Work with the user's current sources. Refuse a partial or conflicting UI patch.
         patch = (
             "patch",
@@ -211,8 +221,18 @@ def install():
                 first, entry = snapshots[0]
                 shutil.copyfile(first / entry["before"], temp / name)
             run(*patch, "--forward", cwd=temp)
+        # Apply the ringtone fix independently so an already-patched widget or
+        # unrelated local edits do not need to be replaced.
+        if subprocess.run([*alert_patch,"--dry-run","--forward"],cwd=temp,capture_output=True).returncode==0:
+            run(*alert_patch,"--forward",cwd=temp)
+        elif subprocess.run([*alert_patch,"--dry-run","--reverse"],cwd=temp,capture_output=True).returncode:
+            raise SystemExit("Preserved locally edited ringtone player; the alert patch did not apply.")
         extras = {WIDGET / name:(ROOT / "widget" / name).read_bytes()
                   for name in ("pear_ringtone.py", "PhoneSharing.qml")}
+        extras.update({dest:(ROOT/"wireplumber"/dest.name).read_bytes() for dest in WP_FILES})
+        if any(path.is_symlink() for path in WP_FILES):
+            raise SystemExit("Preserved a symbolic link at the call audio policy path.")
+        reload_audio = any(not path.exists() or path.read_bytes() != extras[path] for path in WP_FILES)
         for helper, helper_data in extras.items():
             if not helper.exists() or helper.read_bytes() == helper_data:
                 continue
@@ -295,6 +315,8 @@ def install():
                 staging.symlink_to(target)
                 os.replace(staging, symlink)
             run("systemctl", "--user", "daemon-reload")
+            if reload_audio:
+                run("systemctl","--user","try-restart","wireplumber.service")
             run("systemctl", "--user", "enable", "--now", "phonebridge.service")
             for _ in range(50):
                 try:

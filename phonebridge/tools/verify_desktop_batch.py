@@ -48,7 +48,7 @@ def main():
             for name,data in expected.items():
                 copy=(downloads/name).read_bytes();assert copy==data;actual.update(copy)
             assert actual.hexdigest()==digest and ('Received '+tag+' sha256='+digest) in log()
-            print(f'Verified {count} files in each direction; bytes={sum(map(len,expected.values()))} SHA-256={digest} PC owner={before["interface"]}',flush=True)
+            print(f'Verified {count} files in each direction; bytes={sum(map(len,expected.values()))} SHA-256={digest} group owner={"phone" if before["interface"]=="pb-share0" else "PC"} interface={before["interface"]}',flush=True)
     finally:
         if proc and proc.poll() is None:
             sp.run(args+['run-as',pkg,'touch','cache/'+tag+'.stop'],timeout=8,check=False)
