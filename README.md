@@ -4,16 +4,14 @@ Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call
 
 ## What to install
 
-Download the files you need from the **Assets** section of the [PhoneBridge 1.8.1 developer preview](https://github.com/ygyciyciytciyc/PhoneBridge/releases/tag/v1.8.1-preview.1). Check your downloads against the [release checksums](docs/releases/1.8.1-preview.md#sha-256-checksums). See [Android signing](#android-signing) for upgrade details.
+**PhoneBridge 1.9.0 developer preview** adds a standalone Linux companion and live transfer notifications. If you already use 1.8.1, the Linux archive is the only download you need for this upgrade. [GitHub release](https://github.com/ygyciyciytciyc/PhoneBridge/releases/tag/v1.9.0-preview.1) · [Release notes and SHA-256 checksums](docs/releases/1.9.0-preview.md#sha-256-checksums)
 
 | File in Releases | Where it goes | What it does |
 | --- | --- | --- |
-| `PhoneBridge-Phone.apk` (1.4) | Android handset with the SIM | Default phone app with a customizable AMOLED keypad and call screens. Carrier video depends on the phone, SIM and operator. |
-| `PhoneBridge-Companion.apk` (1.8.1) | Same handset | Desktop pairing, call controls, phone contacts on the PC and file sharing. |
-| `PhoneBridge-Share.apk` (1.7.1) | Any participating Android phone | Files, location, contact cards and clipboard. On a phone with Companion installed, both UIs use the same sharing service. |
-| `PhoneBridge-Desktop-linux-x86_64.tar.gz` | CachyOS or Arch Linux, x86-64, Hyprland | Native daemon, command-line client, Wi-Fi and Bluetooth helpers, and the Quickshell interface. |
-
-The standalone Linux app and live transfer cards are available in builds from this checkout. The linked 1.8.1 release predates these desktop features. [Build the desktop archive](#build-from-source)
+| [Linux desktop archive](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v1.9.0-preview.1/PhoneBridge-Desktop-linux-x86_64.tar.gz) | CachyOS or Arch Linux, x86-64 | Standalone Qt app with native notifications on GNOME, KDE Plasma and Hyprland. The same archive includes the optional Quickshell bar, daemon and helpers. |
+| [Phone 1.4 APK](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v1.9.0-preview.1/PhoneBridge-Phone.apk) | Android handset with the SIM | Default phone app with a customizable AMOLED keypad and call screens. Carrier video depends on the phone, SIM and operator. |
+| [Companion 1.8.1 APK](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v1.9.0-preview.1/PhoneBridge-Companion.apk) | Same handset | Desktop pairing, call controls, phone contacts on the PC and file sharing. |
+| [Share 1.7.1 APK](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v1.9.0-preview.1/PhoneBridge-Share.apk) | Any participating Android phone | Files, location, contact cards and clipboard. On a phone with Companion installed, both UIs use the same sharing service. |
 
 All three apps require Android 15 (API 35) or newer. A file-sharing-only phone can install Share by itself. For desktop SIM calls, install Phone and Companion on the handset that has the SIM.
 
@@ -29,9 +27,10 @@ All three apps require Android 15 (API 35) or newer. A file-sharing-only phone c
 
    Select **PhoneBridge Phone** under **Settings → Apps → Choose default apps → Phone app**. In Phone, open **Keypad → ⋮ → Dialer appearance** to change the keypad, number field or background. Open **Settings → Call appearance → Call screen style** to preview and customize incoming and active calls.
 
-2. **Choose a desktop interface.** For the standalone app, install the common runtime packages and `pyside6 libnotify` from the desktop guide. Extract the newly built archive, then run these commands inside your graphical session.
+2. **Choose a desktop interface.** The standalone app needs the common runtime packages plus `pyside6 libnotify`. For a PC with a working PhoneBridge backend, add `--ui-only` to the installer command to reuse the running daemon and pairing. Run these commands from the download directory in your graphical session. [Desktop dependencies and installation](packaging/desktop/README.md#install-on-cachyos-or-arch-linux)
 
    ```sh
+   tar -xzf PhoneBridge-Desktop-linux-x86_64.tar.gz
    python3 PhoneBridge-Desktop/install.py --frontend standalone
    systemctl --user daemon-reload
    systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
@@ -39,7 +38,7 @@ All three apps require Android 15 (API 35) or newer. A file-sharing-only phone c
    "$HOME/.local/bin/phonebridge-desktop"
    ```
 
-   Open **PhoneBridge** from the applications menu at any time. With the window closed, GNOME Shell, KDE Plasma or your compositor’s notification service presents live alerts. Select a call to open its full controls or a transfer to open Sharing. Use **PhoneBridge → Quit PhoneBridge** to exit. If your backend already works, add `--ui-only` to the installer command. To use the bar, install with `--frontend bar` and start `phonebridge-bar.service` as described in the guide. Choose one PhoneBridge interface for login so each event appears once. [Desktop installation and switching interfaces](packaging/desktop/README.md)
+   Open **PhoneBridge** from the applications menu. Closing the window keeps live alerts active. Select a call notification to open its controls or a transfer to open Sharing. Use **PhoneBridge → Quit PhoneBridge** to exit. For the Quickshell bar, install with `--frontend bar` and start `phonebridge-bar.service`. Calls and transfer progress appear under the clock. Choose one PhoneBridge interface for login so each event appears once. [Switching desktop interfaces](packaging/desktop/README.md)
 
 3. **Pair over Wi-Fi Direct.** On the phone, open **Companion → Direct Wi-Fi → Find nearby desktops**. Open PhoneBridge or the battery/phone button on the bar, choose **Pair phone → Wi-Fi Direct** and select the handset. Select the PC on the phone and accept the connection. In the desktop panel choose **Pairing code**, then scan or paste that invitation on the phone.
 
@@ -157,9 +156,11 @@ python3 -B packaging/tests/desktop_ui.py
 
 ## Android signing
 
-The 1.8.1 developer preview contains Phone 1.4, Companion 1.8.1 and Share 1.7.1. All three are non-debuggable release builds signed with the same **development certificate** as the 1.5 and 1.8 previews. Its SHA-256 fingerprint is `c9b6d4c8f9de816c5446a1174a0564c7ed4ef7bed239c14d02f23a3b7fe086d7`. Install over the previous preview to preserve app data and pairing. Switching to an unrelated signing key requires uninstalling the preview apps, which removes their local data.
+The 1.9.0 preview includes the signed Phone 1.4, Companion 1.8.1 and Share 1.7.1 APKs from the 1.8.1 release. All three are non-debuggable builds signed with the same **development certificate** as earlier previews. Its SHA-256 fingerprint is `c9b6d4c8f9de816c5446a1174a0564c7ed4ef7bed239c14d02f23a3b7fe086d7`. Install over an older preview to preserve app data and pairing. Switching to an unrelated signing key requires uninstalling the preview apps, which removes their local data.
 
 ## Desktop build and verification
+
+On Hyprland, a Galaxy S26 Ultra exchanged four generated files with the PC in each direction. During a separate 16 MiB send, one SwayNotificationCenter notification updated through completion and the phone verified the file’s SHA-256. GNOME and KDE Plasma coverage used isolated notification-service tests for live updates and actions. [Desktop test report](docs/desktop-sharing.md#standalone-and-quickshell-verification)
 
 The exported bar uses bundled helper paths and a configurable weather location. Its ringing and in-call layouts match the installed bar. The packaged QML selects controls from the current call session when switching between previews and a carrier call. [Original call-card bindings](source-history/quickshell-original-call-bindings.patch)
 
