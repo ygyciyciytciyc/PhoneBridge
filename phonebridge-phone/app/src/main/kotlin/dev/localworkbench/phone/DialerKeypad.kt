@@ -177,7 +177,7 @@ private fun NumberDisplay(a: MainActivity, style: DialerStyle) {
 }
 
 @Composable
-private fun DialKey(digit: Char, diameter: Dp, style: DialerStyle, onClick: () -> Unit, onHold: () -> Unit) {
+internal fun DialKey(digit: Char, diameter: Dp, style: DialerStyle, onClick: () -> Unit, onHold: (() -> Unit)? = null, enabled: Boolean = true) {
     val scheme = MaterialTheme.colorScheme
     val light = scheme.background.luminance() > .5f
     val shape = if (style.shape == KeyShape.SQUARE) RoundedCornerShape(26) else CircleShape
@@ -186,10 +186,10 @@ private fun DialKey(digit: Char, diameter: Dp, style: DialerStyle, onClick: () -
         else listOf(Color(0xff24282a), Color(0xff131618), Color(0xff0d0f10))
     val edge = Brush.linearGradient(listOf(scheme.onSurface.copy(alpha = .13f), scheme.onSurface.copy(alpha = .025f)))
     val surface = if (painted) Modifier.background(Brush.linearGradient(fill)).border(.7.dp, edge, shape) else Modifier
-    val legend = when (digit) { '0' -> "+"; in '2'..'9' -> keyLetters[digit.digitToInt()]; else -> "" }
+    val legend = when (digit) { '0' -> if (onHold != null) "+" else ""; in '2'..'9' -> keyLetters[digit.digitToInt()]; else -> "" }
     val longLabel = when (digit) { '0' -> "Enter plus"; '1' -> "Voicemail"; in '2'..'9' -> "Speed dial $digit"; else -> null }
-    Column(Modifier.size(diameter).clip(shape).then(surface).combinedClickable(role = Role.Button,
-        onLongClickLabel = longLabel, onLongClick = onHold, onClick = onClick),
+    Column(Modifier.size(diameter).clip(shape).then(surface).combinedClickable(enabled = enabled, role = Role.Button,
+        onLongClickLabel = longLabel.takeIf { onHold != null }, onLongClick = onHold, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Text(digit.toString(), color = scheme.onSurface, fontSize = (diameter.value * .46f).sp,
             lineHeight = (diameter.value * .50f).sp, fontWeight = FontWeight.Normal, maxLines = 1)

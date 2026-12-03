@@ -6,31 +6,22 @@ import android.content.*
 import android.content.res.Configuration
 import android.hardware.camera2.*
 import android.media.AudioManager
-import android.net.Uri
 import android.os.*
 import android.telecom.*
 import android.util.Rational
 import android.view.*
-import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.*
@@ -67,84 +58,70 @@ class CallActivity:ComponentActivity(){
     override fun onPictureInPictureModeChanged(value:Boolean,config:Configuration){super.onPictureInPictureModeChanged(value,config);pip=value}
     override fun onUserLeaveHint(){super.onUserLeaveHint();if(app.calls.current()?.state==Call.STATE_ACTIVE && app.book.prefs.getBoolean("floating",true))minimize()}
 }
-@Composable fun RoundControl(icon:Int,name:String,color:Color=Color.White.copy(alpha=.14f),active:Boolean=true,action:()->Unit){
-    Column(Modifier.widthIn(min=65.dp),horizontalAlignment=Alignment.CenterHorizontally){
-        Box(Modifier.size(55.dp).clip(CircleShape).background(color).clickable(enabled=active,onClick=action),contentAlignment=Alignment.Center){Glyph(icon,name,Color.White.copy(alpha=if(active)1f else .4f),24)}
-        Text(name,Modifier.padding(top=4.dp),fontSize=12.sp,color=Color.White.copy(alpha=if(active).92f else .5f),textAlign=TextAlign.Center,maxLines=2)
+@Composable fun CallScreen(a: CallActivity) {
+    val entry = a.app.calls.current()
+    if (entry == null) { LaunchedEffect(Unit) { a.finish() }; return }
+    val style = rememberPhoneStyle(a.app.book.prefs, calls = true)
+    val video = entry.isVideo && entry.call.videoCall != null
+    PhoneStyleSurface(a, style, showBackdrop = !video && !a.pip, carrierVideo = video,
+        unavailable = { a.app.calls.message = "Background unavailable. Choose another file in Call screen style." }) {
+        key(entry.id) { LiveCallContent(a, entry, style, video) }
     }
 }
-@Composable fun CallScreen(a:CallActivity){
-    val app=a.app;val s=app.calls;val e=s.current()
-    if(e==null){LaunchedEffect(Unit){a.finish()};return}
-    val rev=s.revision;val d=e.details
-    var tray by remember(e.id){mutableStateOf(if(a.initialKeys)"Keypad" else "")}
+
+@Composable private fun LiveCallContent(a: CallActivity, e: Entry, style: DialerStyle, video: Boolean) {
+    val app = a.app
+    val s = app.calls
+    val revision = s.revision
+    val d = e.details
+    var tray by remember { mutableStateOf("") }
+    LaunchedEffect(a.initialKeys) { if (a.initialKeys) { tray = "Keypad"; a.initialKeys = false } }
     var localCamera by remember(e.id){mutableStateOf(false)};var front by remember(e.id){mutableStateOf(true)}
     var desiredCam by remember(e.id){mutableStateOf(false)}
     LaunchedEffect(a.cameraGranted){if(a.cameraGranted && desiredCam){localCamera=true;desiredCam=false}}
     fun camera(){if (app.localCalls?.desktopVideoEnabled == true) {
         s.message="The SIM provider has no PC camera input"; return
     };if(localCamera)localCamera=false else if(a.cameraGranted)localCamera=true else {desiredCam=true;a.camera.launch(CAMERA)}}
-    val video=e.isVideo && e.call.videoCall!=null
     var seconds by remember(e.id){mutableLongStateOf(0)}
     LaunchedEffect(e.id,e.state,d.connectTimeMillis){while(e.state==Call.STATE_ACTIVE && d.connectTimeMillis>0){seconds=((System.currentTimeMillis()-d.connectTimeMillis)/1000).coerceAtLeast(0);delay(500)}}
     val prefs=app.book.prefs
     BackHandler(enabled=!a.pip){if(tray.isNotEmpty())tray="" else a.minimize()}
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff26364d),Color(0xff111e30),Color(0xff0a1828))))){
-        if(video){VideoSurfaces(a,e,localCamera && a.cameraGranted && app.localCalls?.desktopVideoEnabled != true,front)}
-        else CallBackground(prefs.getString("videoBackground",null),prefs.getString("photoBackground",null))
-        if(a.pip){Text(e.name+"  "+if(e.state==Call.STATE_ACTIVE)elapsedLabel(seconds) else phaseLabel(e.state),Modifier.align(Alignment.BottomCenter).background(Color.Black.copy(.6f)).padding(8.dp),color=Color.White);return@Box}
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal=20.dp,vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                TextButton(onClick={a.minimize()}){Text("Minimize",color=Color.White)}
-                if(s.entries.size>1)TextButton(onClick={tray="Calls"}){Text("Calls (${s.entries.size})",color=Color.White)}
-                if(video)TextButton(onClick={tray="More"}){Text("More",color=Color.White)}
-            }
-            if(!video){
-                Spacer(Modifier.weight(.35f))
-                if(e.incoming || prefs.getString("callLayout","Portrait")=="Portrait")Photo(d.contactPhotoUri?.toString(),e.name,if(e.incoming)104 else 76)
-                Spacer(Modifier.height(18.dp))
-                Text(e.name,color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=34.sp,maxLines=2,textAlign=TextAlign.Center)
-                val reputation=app.book.reputation(e.number)
-                if(reputation!=null)Text(reputation.label+(if(reputation.level>0)" · Spam warning" else ""),color=if(reputation.level>0)Color(0xffffb48c) else Color.White)
-                Text(if(e.state==Call.STATE_ACTIVE)elapsedLabel(seconds) else phaseLabel(e.state),color=Color.White.copy(.8f),fontSize=18.sp)
-                if(e.name!=e.number && e.number.isNotBlank())Text(e.number,color=Color.White.copy(.7f))
-            }else{Text(e.name+" · "+elapsedLabel(seconds),Modifier.align(Alignment.Start).background(Color.Black.copy(.55f),RoundedCornerShape(12.dp)).padding(9.dp),color=Color.White)}
-            Spacer(Modifier.weight(1f))
-            if(s.message.isNotBlank())TextButton(onClick={s.message=""}){Text(s.message,color=Color.White)}
-            if(e.incoming){
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
-                    RoundControl(R.drawable.i_hang,"Decline",Red){e.call.reject(false,null)}
-                    if(prefs.getString("answerGesture","Tap")=="Swipe"){
-                        val threshold=with(LocalDensity.current){42.dp.toPx()}
-                        var dx by remember{mutableFloatStateOf(0f)}
-                        Box(Modifier.height(70.dp).width(138.dp).clip(CircleShape).background(Green).pointerInput(e.id){detectHorizontalDragGestures(onDragStart={dx=0f},onDragEnd={if(dx>threshold && e.incoming)e.call.answer(VideoProfile.STATE_AUDIO_ONLY)}){change,v->dx+=v;change.consume()}},contentAlignment=Alignment.Center){Text("Swipe to answer →",color=Color.White)}
-                    }else RoundControl(R.drawable.i_call,"Answer",Green){e.call.answer(VideoProfile.STATE_AUDIO_ONLY)}
-                    if(e.isVideo)RoundControl(R.drawable.i_video,"Answer video",Blue){e.call.answer(if(app.localCalls?.desktopVideoEnabled == true) VideoProfile.STATE_RX_ENABLED else VideoProfile.STATE_BIDIRECTIONAL)}
-                }
-                Row{TextButton(onClick={s.service?.onSilenceRinger()}){Text("Silence",color=Color.White)}
-                    if(d.can(Call.Details.CAPABILITY_RESPOND_VIA_TEXT))TextButton(onClick={tray="Quick replies"}){Text("Reply",color=Color.White)}
-                    TextButton(onClick={e.call.reject(false,null)}){Text("To voicemail",color=Color.White)}}
-            }else{
-                if(!video){
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
-                        RoundControl(R.drawable.i_mic,if(s.muted)"Unmute" else "Mute",if(s.muted)Blue else Color.White.copy(.14f)){s.service?.setMuted(!s.muted)}
-                        RoundControl(R.drawable.i_keypad,"Keypad"){tray="Keypad"}
-                        RoundControl(R.drawable.i_speaker,"Audio"){tray="Audio"}
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
-                        RoundControl(R.drawable.i_video,"Video",active=e.call.videoCall!=null && (d.can(Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_TX) || d.can(Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_RX))){s.requestVideo(e, if(app.localCalls?.desktopVideoEnabled == true) VideoProfile.STATE_RX_ENABLED else VideoProfile.STATE_BIDIRECTIONAL)}
-                        RoundControl(R.drawable.i_pause,if(e.state==Call.STATE_HOLDING)"Resume" else "Hold",active=d.can(Call.Details.CAPABILITY_HOLD)){if(e.state==Call.STATE_HOLDING)e.call.unhold()else e.call.hold()}
-                        RoundControl(R.drawable.i_more,"More"){tray="More"}
-                    }
-                }else{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
-                    RoundControl(R.drawable.i_video,if(localCamera)"Camera off" else "Camera on"){camera()}
-                    RoundControl(R.drawable.i_mic,if(s.muted)"Unmute" else "Mute"){s.service?.setMuted(!s.muted)}
-                    RoundControl(R.drawable.i_video,"Flip camera",active=localCamera){front=!front}
-                    RoundControl(R.drawable.i_speaker,"Audio"){tray="Audio"}
-                }}
-                Spacer(Modifier.height(18.dp));RoundControl(R.drawable.i_hang,"End call",Red){e.call.disconnect()}
-            }
+    if (video) VideoSurfaces(a, e, localCamera && a.cameraGranted && app.localCalls?.desktopVideoEnabled != true, front)
+    if (a.pip) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Text(e.name + "  " + if (e.state == Call.STATE_ACTIVE) elapsedLabel(seconds) else phaseLabel(e.state),
+                Modifier.background(Color.Black.copy(alpha = .7f), RoundedCornerShape(10.dp)).padding(6.dp),
+                color = Color.White, maxLines = 1)
+        }
+        return
+    }
+    val state = CallFaceState(name = e.name, number = e.number, state = e.state, photo = d.contactPhotoUri?.toString(),
+        reputation = remember(e.number, revision) { app.book.reputation(e.number) }, seconds = seconds, muted = s.muted,
+        video = video, offeredVideo = e.isVideo, cameraOn = localCamera, canHold = d.can(Call.Details.CAPABILITY_HOLD),
+        canVideo = e.call.videoCall != null && (d.can(Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_TX) || d.can(Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_RX)),
+        canReply = d.can(Call.Details.CAPABILITY_RESPOND_VIA_TEXT), calls = s.entries.size,
+        compact = prefs.getString("callLayout", "Portrait") == "Compact",
+        swipeAnswer = prefs.getString("answerGesture", "Tap") == "Swipe", message = s.message)
+    CallFace(state, style) { action ->
+        val videoState = if (app.localCalls?.desktopVideoEnabled == true) VideoProfile.STATE_RX_ENABLED else VideoProfile.STATE_BIDIRECTIONAL
+        when (action) {
+            CallControl.MINIMIZE -> a.minimize()
+            CallControl.CALLS -> tray = "Calls"
+            CallControl.ANSWER -> if (e.incoming) e.call.answer(VideoProfile.STATE_AUDIO_ONLY)
+            CallControl.ANSWER_VIDEO -> if (e.incoming) e.call.answer(videoState)
+            CallControl.DECLINE, CallControl.VOICEMAIL -> if (e.incoming) e.call.reject(false, null)
+            CallControl.SILENCE -> s.service?.onSilenceRinger()
+            CallControl.REPLY -> tray = "Quick replies"
+            CallControl.END -> e.call.disconnect()
+            CallControl.MUTE -> s.service?.setMuted(!s.muted)
+            CallControl.KEYPAD -> tray = "Keypad"
+            CallControl.AUDIO -> tray = "Audio"
+            CallControl.VIDEO -> s.requestVideo(e, videoState)
+            CallControl.HOLD -> if (e.state == Call.STATE_HOLDING) e.call.unhold() else e.call.hold()
+            CallControl.MORE -> tray = "More"
+            CallControl.CAMERA -> camera()
+            CallControl.FLIP -> front = !front
+            CallControl.CLEAR_MESSAGE -> s.message = ""
         }
     }
     when(tray){
@@ -153,8 +130,14 @@ class CallActivity:ComponentActivity(){
         }+listOf("Adjust volume" to {a.getSystemService(AudioManager::class.java).adjustStreamVolume(AudioManager.STREAM_VOICE_CALL,AudioManager.ADJUST_SAME,AudioManager.FLAG_SHOW_UI)})){tray=""}
         "Calls"->Options("Calls",s.entries.map{call->call.name+" · "+phaseLabel(call.state) to {s.selected=call.id;if(call.state==Call.STATE_HOLDING && call.details.can(Call.Details.CAPABILITY_HOLD))call.call.unhold()}}){tray=""}
         "Quick replies"->Options("Decline with a message",prefs.getString("replies","I can’t talk right now.\nI’ll call you back.").orEmpty().lines().filter{it.isNotBlank()}.map{txt->txt to {if(e.incoming)e.call.reject(true,txt)}}){tray=""}
-        "Keypad"->AlertDialog(onDismissRequest={tray=""},title={Text("Call keypad")},text={Column{listOf("123","456","789","*0#").forEach{row->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){row.forEach{ch->TextButton(onClick={s.dtmf(e,ch)}){Text(ch.toString(),fontSize=25.sp)}}}}}},confirmButton={TextButton(onClick={tray=""}){Text("Done")}})
+        "Keypad" -> CallKeypad(style, tone = { digit ->
+            val canSend = s.current()?.id == e.id && s.service != null && !e.incoming &&
+                e.state !in setOf(Call.STATE_DISCONNECTED, Call.STATE_DISCONNECTING, Call.STATE_HOLDING)
+            if (canSend) s.dtmf(e, digit)
+            canSend
+        }, close = { tray = "" })
         "More"->Options("Call controls",buildList{
+            if (video) add("Call keypad" to { tray = "Keypad" })
             if(s.canAdd)add("Add call" to {a.startActivity(Intent(a,MainActivity::class.java).setAction(Intent.ACTION_DIAL))})
             if(s.entries.size>1)add("Switch calls" to {tray="Calls"})
             if(d.can(Call.Details.CAPABILITY_SWAP_CONFERENCE))add("Swap conference calls" to {e.call.swapConference()})
@@ -184,11 +167,6 @@ class CallActivity:ComponentActivity(){
         val prefix=input.commonPrefixWith(new);val delta="\b".repeat(input.length-prefix.length)+new.substring(prefix.length)
         if(runCatching{rtt?.write(delta)}.isSuccess)input=new
     },label={Text("Type to the other caller")})}},confirmButton={TextButton(onClick=close){Text("Done")}})
-}
-@Composable private fun CallBackground(video:String?,photo:String?){
-    val ctx=androidx.compose.ui.platform.LocalContext.current
-    if(!video.isNullOrBlank())AndroidView(factory={VideoView(it).apply{setVideoURI(Uri.parse(video));setOnPreparedListener{p->p.isLooping=true;p.setVolume(0f,0f);start()}}},modifier=Modifier.fillMaxSize(),onRelease={it.stopPlayback()})
-    else if(!photo.isNullOrBlank())AndroidView(factory={android.widget.ImageView(it).apply{scaleType=android.widget.ImageView.ScaleType.CENTER_CROP;setImageURI(Uri.parse(photo));alpha=.47f}},modifier=Modifier.fillMaxSize())
 }
 @Composable fun VideoSurfaces(a:CallActivity,e:Entry,transmit:Boolean,front:Boolean){
     val video=e.call.videoCall?:return

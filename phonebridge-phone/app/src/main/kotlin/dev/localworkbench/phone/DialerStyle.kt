@@ -13,6 +13,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.activity.ComponentActivity
+import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.core.graphics.drawable.toDrawable
 
@@ -47,33 +49,82 @@ internal data class DialerStyle(
     val backdrop: Backdrop, val accent: Color, val dim: Int, val image: String?, val video: String?
 ) {
     companion object {
-        fun read(p: SharedPreferences): DialerStyle {
+        fun read(p: SharedPreferences, calls: Boolean = false): DialerStyle {
+            val prefix = if (calls && !p.getBoolean("callStyle.linked", true)) "callStyle" else "dialer"
+            val inherited = if (prefix == "callStyle") read(p) else null
             fun <T : Enum<T>> choice(key: String, options: List<T>, fallback: T) =
-                options.find { it.name == p.getString("dialer.$key", null) } ?: fallback
+                options.find { it.name == p.getString("$prefix.$key", null) } ?: fallback
             return DialerStyle(
-                choice("layout", NumberLayout.entries, NumberLayout.KEYPAD),
-                choice("shape", KeyShape.entries, KeyShape.ROUND),
-                choice("size", KeySize.entries, KeySize.CLASSIC), p.getBoolean("dialer.letters", true),
-                choice("background", Backdrop.entries, if (p.contains("theme")) Backdrop.THEME else Backdrop.BLACK),
-                parseAccent(p.getString("dialer.accent", null).orEmpty()) ?: defaultAccent,
-                p.getInt("dialer.dim", 35).coerceIn(0, 85), p.getString("dialer.image", null), p.getString("dialer.video", null)
+                choice("layout", NumberLayout.entries, inherited?.layout ?: NumberLayout.KEYPAD),
+                choice("shape", KeyShape.entries, inherited?.shape ?: KeyShape.ROUND),
+                choice("size", KeySize.entries, inherited?.size ?: KeySize.CLASSIC),
+                p.getBoolean("$prefix.letters", inherited?.letters ?: true),
+                choice("background", Backdrop.entries, inherited?.backdrop ?: if (p.contains("theme")) Backdrop.THEME else Backdrop.BLACK),
+                parseAccent(p.getString("$prefix.accent", null).orEmpty()) ?: inherited?.accent ?: defaultAccent,
+                p.getInt("$prefix.dim", inherited?.dim ?: 35).coerceIn(0, 85),
+                p.getString("$prefix.image", null), p.getString("$prefix.video", null)
             )
         }
+
+        fun importLegacyCallBackground(p: SharedPreferences) {
+            if (p.contains("callStyle.migrated")) return
+            val videoUri = p.getString("videoBackground", null)?.takeIf(String::isNotBlank)
+            val photoUri = p.getString("photoBackground", null)?.takeIf(String::isNotBlank)
+            p.edit {
+                if ((videoUri != null || photoUri != null) && !p.contains("callStyle.background")) {
+                    read(p).copy(backdrop = if (videoUri != null) Backdrop.VIDEO else Backdrop.IMAGE,
+                        image = photoUri, video = videoUri, dim = if (videoUri != null) 35 else 53).storeForCalls(this)
+                    putBoolean("callStyle.linked", false)
+                }
+                putBoolean("callStyle.migrated", true)
+            }
+        }
+    }
+
+    private fun storeForCalls(edit: SharedPreferences.Editor) = with(edit) {
+        putString("callStyle.layout", layout.name)
+        putString("callStyle.shape", shape.name)
+        putString("callStyle.size", size.name)
+        putBoolean("callStyle.letters", letters)
+        putString("callStyle.background", backdrop.name)
+        putString("callStyle.accent", accent.hexCode())
+        putInt("callStyle.dim", dim)
+        putString("callStyle.image", image)
+        putString("callStyle.video", video)
+    }
+
+    fun linkCalls(p: SharedPreferences, linked: Boolean) = p.edit {
+        if (!linked && !p.contains("callStyle.background")) storeForCalls(this)
+        putBoolean("callStyle.linked", linked)
     }
 }
 
 @Composable
-internal fun DialerSurface(a: MainActivity, content: @Composable (DialerStyle) -> Unit) {
-    val prefs = a.app.book.prefs
-    var style by remember(prefs) { mutableStateOf(DialerStyle.read(prefs)) }
-    DisposableEffect(prefs) {
+internal fun rememberPhoneStyle(prefs: SharedPreferences, calls: Boolean = false): DialerStyle {
+    var style by remember(prefs, calls) { mutableStateOf(DialerStyle.read(prefs, calls)) }
+    DisposableEffect(prefs, calls) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == "theme" || key.startsWith("dialer.")) style = DialerStyle.read(prefs)
+            if (key == null || key == "theme" || key.startsWith("dialer.") || (calls && key.startsWith("callStyle.")))
+                style = DialerStyle.read(prefs, calls)
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val useTheme = style.backdrop == Backdrop.THEME
+    return style
+}
+
+@Composable
+internal fun DialerSurface(a: MainActivity, content: @Composable (DialerStyle) -> Unit) {
+    val style = rememberPhoneStyle(a.app.book.prefs)
+    PhoneStyleSurface(a, style, a.page == "Keypad", unavailable = {
+        a.notice = "Background unavailable. Choose another file in Dialer appearance."
+    }) { content(style) }
+}
+
+@Composable
+internal fun PhoneStyleSurface(activity: ComponentActivity, style: DialerStyle, showBackdrop: Boolean,
+    carrierVideo: Boolean = false, unavailable: () -> Unit, content: @Composable () -> Unit) {
+    val useTheme = style.backdrop == Backdrop.THEME && !carrierVideo
     val base = if (useTheme) MaterialTheme.colorScheme else darkColorScheme(
         background = Color.Black, surface = Color(0xff151719), surfaceContainer = Color(0xff202325),
         onBackground = Color(0xfff5f6f7), onSurface = Color(0xfff5f6f7), onSurfaceVariant = Color(0xffb4b8bc),
@@ -82,10 +133,9 @@ internal fun DialerSurface(a: MainActivity, content: @Composable (DialerStyle) -
     val light = base.background.luminance() > .5f
     val emphasis = lerp(style.accent, if (light) Color.Black else Color.White, if (light) .52f else .43f)
     val scheme = base.copy(primary = emphasis, onPrimary = if (light) Color.White else Color.Black)
-    val keypad = a.page == "Keypad"
-    val wallpaper = keypad && style.backdrop == Backdrop.WALLPAPER
-    DisposableEffect(a, wallpaper, light, base.background) {
-        val window = a.window
+    val wallpaper = showBackdrop && style.backdrop == Backdrop.WALLPAPER
+    DisposableEffect(activity, wallpaper, light, base.background) {
+        val window = activity.window
         val flag = WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER
         if (wallpaper) {
             window.setBackgroundDrawable(android.graphics.Color.TRANSPARENT.toDrawable())
@@ -103,9 +153,9 @@ internal fun DialerSurface(a: MainActivity, content: @Composable (DialerStyle) -
     }
     MaterialTheme(colorScheme = scheme) {
         Box(Modifier.fillMaxSize()) {
-            if (keypad) DialerBackdrop(style) { a.notice = "Background unavailable. Choose another file in Dialer appearance." }
+            if (showBackdrop) DialerBackdrop(style, unavailable)
             else Box(Modifier.fillMaxSize().background(base.background))
-            content(style)
+            content()
         }
     }
 }

@@ -60,14 +60,20 @@ val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","
             "Speed dial"->{RowAction("1 · Voicemail", "Hold 1 on the keypad"){a.page="Voicemail"}
                 (2..9).forEach{n->RowAction("Key $n",p.getString("speed/$n","Unassigned").orEmpty()){prompt=Triple("Speed dial $n",p.getString("speed/$n","").orEmpty()){storeString("speed/$n",dialString(it))}}}}
             "Call appearance"->{
+                RowAction("Call screen style", "Appearance and previews for incoming and active calls") { a.page = "Call screen style" }
                 RowAction("Theme",p.getString("theme","System").orEmpty()){opt=choices("Theme","theme",listOf("System","Light","Dark"),"System")}
                 RowAction("Incoming calls",p.getString("appearance","Full screen").orEmpty()){opt=choices("Incoming calls","appearance",listOf("Full screen","Pop-up","Mini pop-up"),"Full screen")}
                 RowAction("Call layout",p.getString("callLayout","Portrait").orEmpty()){opt=choices("Call layout","callLayout",listOf("Portrait","Compact"),"Portrait")}
                 PrefSwitch(a,"Floating ongoing call","floating",true,"Minimize to picture-in-picture")
-                RowAction("Photo background",icon=R.drawable.i_person){a.choose(arrayOf("image/*")){u->p.edit().putString("photoBackground",u.toString()).remove("videoBackground").apply();a.rev++}}
-                RowAction("Video background",icon=R.drawable.i_video){a.choose(arrayOf("video/*")){u->p.edit().putString("videoBackground",u.toString()).remove("photoBackground").apply();a.rev++}}
-                PrefSwitch(a,"Use background video audio as ringtone","backgroundAudio",false)
-                RowAction("Reset background"){p.edit().remove("videoBackground").remove("photoBackground").apply();a.rev++}
+                PrefSwitch(a,"Use video audio as ringtone","backgroundAudio",false) { enabled ->
+                    if (enabled && p.getString("videoBackground", null) == null) {
+                        val style = DialerStyle.read(p, calls = true)
+                        if (style.backdrop == Backdrop.VIDEO) p.edit().putString("videoBackground", style.video).apply()
+                    }
+                }
+                if (p.getBoolean("backgroundAudio", false)) RowAction("Choose ringtone video", icon = R.drawable.dial_video) {
+                    a.choose(arrayOf("video/*")) { uri -> p.edit().putString("videoBackground", uri.toString()).apply(); a.rev++ }
+                }
                 RowAction("Full-screen notification access"){a.system(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,Uri.parse("package:"+a.packageName)))}
             }
             "Sounds and alerts"->{

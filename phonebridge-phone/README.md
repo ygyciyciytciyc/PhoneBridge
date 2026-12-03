@@ -4,6 +4,8 @@ PhoneBridge Phone is an independent Android dialer. Install it and choose **Sett
 
 The keypad opens in AMOLED black with round keys and a green call button. Open **Keypad → ⋮ → Dialer appearance** to choose a keypad, a text field, or both. You can change the key shape, size, letters and accent color. Backgrounds include the app theme, an animated aurora, your current Android wallpaper, a photo or GIF, and a muted looping video. Background dimming adjusts contrast. Existing explicit app-theme selections carry over on upgrade.
 
+Incoming and active calls follow the dialer’s appearance. Open **Settings → Call appearance → Call screen style** to preview either screen. Turn off **Match dialer appearance** to give calls their own controls, colors, keypad and background. A previously selected call photo or video carries over as a separate call style. Carrier video uses its live video surface. During a call, tap a keypad digit to send it immediately, or use the optional text field and tap **Send tones**. Closing the keypad cancels the unsent digits. The previews use a fictional caller and can be tried without a SIM call.
+
 ## Optional CachyOS integration
 
 Install the matching signed PhoneBridge Companion APK on the same handset. In **Companion → Settings → Connection**, select a trusted desktop. Enable **Desktop Mode** and **Settings → Calls → Cellular calls** in Companion. That page shows **PhoneBridge Phone · Connected** once Companion has authenticated the PC and bound the local dialer. Existing Companion users keep their pairing. Desktop pairing, direct Wi-Fi, file sharing, sync and carrier-video sharing preferences all live in Companion.

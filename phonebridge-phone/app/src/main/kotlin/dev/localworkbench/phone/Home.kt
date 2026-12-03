@@ -34,7 +34,7 @@ internal val tabs = listOf("Keypad" to R.drawable.dial_keypad, "Recents" to R.dr
     "Contacts" to R.drawable.dial_person, "Favorites" to R.drawable.dial_star)
 @Composable internal fun Home(a:MainActivity, style: DialerStyle){
     var appearanceParent by rememberSaveable { mutableStateOf("Settings") }
-    fun back() { a.page = when (a.page) { "Settings", "Voicemail" -> "Keypad"; "Dialer appearance" -> appearanceParent; else -> "Settings" } }
+    fun back() { a.page = when (a.page) { "Settings", "Voicemail" -> "Keypad"; "Dialer appearance" -> appearanceParent; "Call screen style" -> "Call appearance"; else -> "Settings" } }
     val page=a.page;val tabsPage=tabs.any{it.first==page}
     var menu by remember{mutableStateOf(false)}
     var searchOn by rememberSaveable(page){mutableStateOf(false)}
@@ -83,6 +83,9 @@ internal val tabs = listOf("Keypad" to R.drawable.dial_keypad, "Recents" to R.dr
         when(page){
             "Keypad"->DialerKeypad(a, style, list){look=it}
             "Dialer appearance"->DialerAppearancePage(a, style)
+            "Call screen style"->DialerAppearancePage(a, rememberPhoneStyle(a.app.book.prefs, calls = true), calls = true) {
+                appearanceParent = "Call screen style"; a.page = "Dialer appearance"
+            }
             "Contacts","Favorites"->{
                 if(!a.granted(READ_CONTACTS))AccessCard("Show phone contacts","Use the contacts already on this Galaxy, including Samsung Contacts."){a.allow(READ_CONTACTS)}
                 else if(page=="Contacts"){

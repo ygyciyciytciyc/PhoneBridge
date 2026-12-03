@@ -19,7 +19,7 @@ class PhoneApp:Application(){
     val main=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     val quiet by lazy { CallQuiet(this) }
     val recording by lazy { Recordings(this) }
-    override fun onCreate(){super.onCreate(); quiet.update(false); retireOldDesktopIdentity()}
+    override fun onCreate(){super.onCreate(); DialerStyle.importLegacyCallBackground(book.prefs); quiet.update(false); retireOldDesktopIdentity()}
     private fun retireOldDesktopIdentity() {
         val migration=getSharedPreferences("app_migrations",MODE_PRIVATE)
         if(migration.getBoolean("local_calls_only",false))return
