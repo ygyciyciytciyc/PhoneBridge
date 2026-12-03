@@ -1,6 +1,6 @@
 # PhoneBridge
 
-The local Companion 1.8 and Share 1.7 builds share the same updated Android screens. A batch can total **1 TiB** across phones or between a phone and CachyOS. The configurable file-count limit is independent. See [file sharing](FILE-SHARING.md) and the [device audit](../docs/sharing-return-and-size.md).
+Companion 1.8 and Share 1.7 share the updated Android screens in the [1.8 developer preview](../docs/releases/1.8-preview.md). A batch can total **1 TiB** across phones or between a phone and CachyOS. The configurable file-count limit is independent. See [file sharing](FILE-SHARING.md) and the [device audit](../docs/sharing-return-and-size.md).
 
 **PhoneBridge Share** is the standalone Android app for file transfers, location, contact cards and clipboard sharing. Both launchers use the same sharing engine when the matching Companion is present. The Share app also runs independently. [File sharing](FILE-SHARING.md)
 
@@ -10,7 +10,7 @@ Set **Share → Settings → Files per transfer** on both devices for a large ba
 
 The [batch-transfer audit](../docs/sharing-batch-audit.md) records the hardware checks and the separate CachyOS reconnect findings.
 
-PhoneBridge connects the Galaxy S26 Ultra to the phone widget in the CachyOS Quickshell bar. NetworkManager on CachyOS and WifiP2pManager on Android negotiate a Wi-Fi Direct group. CachyOS owns the group. Companion binds its pinned TLS connection to the Galaxy’s group interface and checks the saved desktop identity. The Galaxy’s selected phone app and Android Telecom handle cellular calls and audio. [Direct Wi-Fi verification and rollback](DIRECT-WIFI.md)
+PhoneBridge connects the Galaxy S26 Ultra to the phone widget in the CachyOS Quickshell bar. CachyOS hosts first-time Wi-Fi Direct pairing. A saved Galaxy can host later connections when its desktop profile uses the dedicated station. Companion binds its pinned TLS connection to the Galaxy’s group interface and checks the saved desktop identity. The Galaxy’s selected phone app and Android Telecom handle cellular calls and audio. [Direct Wi-Fi verification and rollback](DIRECT-WIFI.md)
 
 Phone-to-phone transfers use the sender’s Wi-Fi Direct group. Transfers to the connected desktop reuse the authenticated control group. The S26 can host this group on a supported PC with the [dedicated station helper](DIRECT-WIFI.md#phone-owned-group-on-cachyos). The sending Galaxy serves the selected file and applies its per-direction biometric settings. [File sharing, settings and rollback](FILE-SHARING.md)
 

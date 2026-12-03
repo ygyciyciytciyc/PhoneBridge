@@ -4,13 +4,13 @@ Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call
 
 ## What to install
 
-Open **Releases** on the GitHub repository, choose a version and expand **Assets**. Download the files you need into one folder. For the development-signed preview, see [Android signing](#android-signing) before installing.
+Download the files you need from the **Assets** section of the [PhoneBridge 1.8 developer preview](https://github.com/ygyciyciytciyc/PhoneBridge/releases/tag/v1.8.0-preview.1). The [release notes](docs/releases/1.8-preview.md) include SHA-256 checksums. See [Android signing](#android-signing) before installing.
 
 | File in Releases | Where it goes | What it does |
 | --- | --- | --- |
 | `PhoneBridge-Phone.apk` (1.2) | Android handset with the SIM | Default phone app, keypad, incoming calls and in-call controls. Carrier video depends on the phone, SIM and operator. |
-| `PhoneBridge-Companion.apk` (1.5) | Same handset | Desktop pairing, call controls, phone contacts on the PC and file sharing. |
-| `PhoneBridge-Share.apk` (1.4) | Any participating Android phone | Files, location, contact cards and clipboard. On a phone with Companion installed, both UIs use the same sharing service. |
+| `PhoneBridge-Companion.apk` (1.8) | Same handset | Desktop pairing, call controls, phone contacts on the PC and file sharing. |
+| `PhoneBridge-Share.apk` (1.7) | Any participating Android phone | Files, location, contact cards and clipboard. On a phone with Companion installed, both UIs use the same sharing service. |
 | `PhoneBridge-Desktop-linux-x86_64.tar.gz` | CachyOS or Arch Linux, x86-64, Hyprland | Native daemon, command-line client, Wi-Fi and Bluetooth helpers, plus the complete Quickshell status bar and call popups. |
 
 All three apps require Android 15 (API 35) or newer. A file-sharing-only phone can install Share by itself. For desktop SIM calls, install Phone and Companion on the handset that has the SIM.
@@ -33,6 +33,7 @@ All three apps require Android 15 (API 35) or newer. A file-sharing-only phone c
    tar -xzf PhoneBridge-Desktop-linux-x86_64.tar.gz
    python3 PhoneBridge-Desktop/install.py
    systemctl --user daemon-reload
+   systemctl --user try-restart wireplumber.service
    systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE
    systemctl --user enable --now phonebridge.service phonebridge-bar.service
    "$HOME/.local/bin/phonebridge-bar" ipc call call-previews play incoming-voice
@@ -64,7 +65,7 @@ Open **PhoneBridge Share → Send files**, choose your files and select the rece
 
 Bluetooth finds nearby saved devices. By default file data travels over Wi-Fi Direct. The progress screen reports transfer speed in bits per second. Transfers to a connected PC reuse its existing group so the desktop call connection can stay up. Completed files appear in the receiver’s folder for that file type. [Sharing modes and approvals](phonebridge/FILE-SHARING.md)
 
-**Large selections.** The current source and local builds (Companion 1.8 and Share 1.7) allow **256 files per transfer** by default. On Android, open **Share → Settings → Files per transfer**. On CachyOS, open **Sharing → Files → Files per transfer**. Enter a number from **1 to 2,048** on each participating device. For 1,001 files, both ends must allow at least 1,001. The combined size limit is **1 TiB** for both phone-to-phone and desktop transfers. Both endpoints must be updated for that ceiling. The older preview APKs listed above accept up to 32 files.
+**Large selections.** Companion 1.8, Share 1.7 and the matching desktop package allow **256 files per transfer** by default. On Android, open **Share → Settings → Files per transfer**. On CachyOS, open **Sharing → Files → Files per transfer**. Enter a number from **1 to 2,048** on each participating device. For 1,001 files, both ends must allow at least 1,001. The combined size limit is **1 TiB** for both phone-to-phone and desktop transfers. Update both endpoints for the new limits. The [1.5 preview](docs/releases/initial-preview.md) accepts up to 32 files.
 
 ### When a transfer moves out of range
 
@@ -154,7 +155,7 @@ ctest --test-dir build/native --output-on-failure
 
 ## Android signing
 
-The initial preview contains Phone 1.2, Companion 1.5 and Share 1.4. All three are non-debuggable release builds signed with the same **development certificate** as the existing test installations. Its SHA-256 fingerprint is `c9b6d4c8f9de816c5446a1174a0564c7ed4ef7bed239c14d02f23a3b7fe086d7`. For a stable public release, sign all three with the same long-term key and keep it for updates. Switching from this preview to an unrelated signing key requires uninstalling the preview apps, which removes their local data.
+The 1.8 developer preview contains Phone 1.2, Companion 1.8 and Share 1.7. All three are non-debuggable release builds signed with the same **development certificate** as the 1.5 preview. Its SHA-256 fingerprint is `c9b6d4c8f9de816c5446a1174a0564c7ed4ef7bed239c14d02f23a3b7fe086d7`. Install over the previous preview to preserve app data and pairing. Switching to an unrelated signing key requires uninstalling the preview apps, which removes their local data.
 
 ## Desktop build and verification
 

@@ -77,11 +77,29 @@ These are the two call cards rendered by the packaged bar with a test caller.
 
    Look for `widget`, `connected`, and `callsArmed` set to `true` in the status. Ring the handset from another phone to try the real card. The handset can keep its locked screen asleep once the desktop confirms it has displayed the incoming call.
 
+### Let a saved phone host the connection
+
+A paired phone can host files, contacts, notifications and call controls while the PC stays on its usual Wi-Fi. This option needs an adapter that supports two simultaneous stations, the `iputils` and `ufw` packages, and a working PC-hosted pairing. Enable background Bluetooth discovery in the phone's sharing settings if it should reconnect while the app is closed.
+
+Between calls and transfers, run the following in Bash from the extracted `PhoneBridge-Desktop` directory. Replace `wlan0` with the regular wireless interface shown by `iw dev`. The two installers use administrator privileges to set up per-user sockets and let the phone reach the TLS port on the dedicated station. Run the preference command as your desktop user.
+
+```bash
+sudo sh support/install-owner.sh "$(id -u)" wlan0
+sudo sh support/install-phone-client.sh "$(id -u)"
+profile=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/phonebridge/p2p-profile")
+python3 bin/wifi_p2p.py prefer-phone-owner "$profile"
+systemctl --user restart phonebridge.service
+```
+
+To return to PC-hosted groups, use `prefer-desktop-owner` with the same profile and restart the user service. Saved pairing survives the change.
+
 ## Hear and speak through the PC
 
 Pair the handset with the PC under Android’s **Bluetooth** settings and enable **Calls** for the paired PC. In the desktop companion panel under **Call audio**, select the handset. With the phone connected over Wi-Fi Direct, the panel should show **Bluetooth hands-free connected**. If your PC uses wireless stereo earbuds, a separate USB or wired microphone lets the earbuds stay in stereo playback. A RØDE microphone and Technics earbuds were used for the two-way voice test.
 
 The installed WirePlumber policy reserves the PC microphone and playback for the phone selected under **Call audio** during its desktop cellular call. A second phone can stay paired for Bluetooth sharing. Its normal call routes return after the selected call ends. Install or restart the audio policy between calls.
+
+If you maintain a custom bar with its own `~/.config/quickshell/CallApp/ringtone_audio.py`, the installer preserves your copy. Compare it with the packaged `quickshell/CallApp/ringtone_audio.py` to bring the updated incoming-call playback into your customization. Installations using the packaged bar and its linked audio helpers pick up the update automatically.
 
 To pin the microphone and speakers on a system with several audio devices, find their names with `pactl list short sources` and `pactl list short sinks`. Find the paired phone address with `bluetoothctl devices Paired`. Substitute your own values below. The helper restarts WirePlumber, so run it between calls.
 
