@@ -5,7 +5,7 @@ import "../quickshell/CallApp" as Phone
 import qs.StatusbarApp.BarTheme
 
 Item {
-    id: desktop
+    id: desktopApp
     required property QtObject host
     required property QtObject bridgeWorker
     required property QtObject ringtoneWorker
@@ -15,31 +15,91 @@ Item {
 
     Phone.LivePhoneBridge {
         id: bridgeModel
-        worker: desktop.bridgeWorker
-        stateHome: desktop.stateHome
-        onNoticeListReceived: (entries, announce) => desktop.host.updateNotices(entries, announce)
+        worker: desktopApp.bridgeWorker
+        stateHome: desktopApp.stateHome
+        // LivePhoneBridge has applied the complete snapshot when it emits this signal.
+        onNoticeListReceived: (entries, announce) => {
+            desktopApp.host.updateCalls(calls, connected, bridgeModel.desktop.callsArmed !== false)
+            desktopApp.host.updateTransfer(shareState)
+            desktopApp.host.updateNotices(entries, announce)
+        }
     }
     Phone.PhoneBook { id: directory; live: bridgeModel }
-    Phone.VoicemailStore { id: greetings; book: directory; worker: desktop.voicemailWorker }
+    Phone.VoicemailStore { id: greetings; book: directory; worker: desktopApp.voicemailWorker }
     Phone.CallSession { id: simulation; book: directory; voicemailStore: greetings }
-    Phone.BridgeCallCard { id: carrier; live: bridgeModel }
+    Phone.BridgeCallCard {
+        id: carrier
+        live: bridgeModel
+        onCallIdChanged: main.paintedCall = ""
+    }
     Phone.RingtoneAudio {
         id: ringtone
         session: simulation; live: bridgeModel; book: directory
-        worker: desktop.ringtoneWorker; media: desktop.media
+        worker: desktopApp.ringtoneWorker; media: desktopApp.media
     }
+
+    readonly property var previewRow: {
+        if (carrier.hasCard || !simulation.hasCard) return {}
+        const pending = simulation.incoming || simulation.outgoing || simulation.received
+        const party = simulation.mailbox?.party || (pending ? simulation.temporaryParty : simulation.liveParty)
+        let state = "ACTIVE", caps = ["hangup"]
+        if (simulation.incoming) {
+            state = "INCOMING"
+            caps = simulation.inCall ? ["reject"] : ["answer", "reject"]
+        } else if (simulation.outgoing) state = "DIALING"
+        else if (simulation.received) caps = ["video.accept", "video.reject"]
+        else if (simulation.temporaryKey === "request-sent") caps = ["cancel-request"]
+        else if (simulation.mailbox) state = "VOICEMAIL"
+        return {state, capabilities: caps, contactName: party.name, number: party.number,
+                videoState: simulation.temporaryKey.endsWith("video") ? "video" : simulation.liveMode,
+                videoRequestedAt: simulation.temporaryKey === "request-sent" ? 1 : 0}
+    }
+    onPreviewRowChanged: Qt.callLater(syncPreview)
+    function syncPreview() { host.updatePreview(previewRow) }
 
     function openPage(page) {
         main.previews = false
-        if (page) companion.page = page
+        main.callPage = page === "call" || (!page && (carrier.hasCard || simulation.hasCard))
+        if (page && !main.callPage) companion.page = page
         if (main.visibility === Window.Minimized) main.showNormal()
         else main.show()
         main.raise()
         main.requestActivate()
     }
+    function callAction(id, action) {
+        const call = bridgeModel.connected && bridgeModel.calls.find(c => c.id === id)
+        if (action === "default") {
+            if (call) bridgeModel.selectedId = id
+            openPage(call ? "call" : "recents")
+        } else if (call && bridgeModel.desktop.callsArmed !== false && !call.protected && (call.capabilities || []).includes(action)) {
+            const payload = {callId: id}
+            if (action === "answer") payload.receiveVideo = call.videoState === "video" && call.capabilities.includes("answer.video")
+            bridgeModel.action("call." + action, payload)
+        }
+    }
+    function previewAction(action) {
+        if (action === "default") { openPage("call"); return }
+        if (!previewRow.capabilities?.includes(action)) return
+        if (action === "answer") simulation.answer()
+        else if (action === "video.accept" || action === "video.reject") simulation.respondToUpgrade(action === "video.accept")
+        else if (simulation.temporaryKey) simulation.clearTemporary()
+        else if (simulation.mailbox) simulation.hangUpVoicemail()
+        else simulation.endCall()
+    }
     Connections {
-        target: desktop.host
-        function onOpenRequested(page) { desktop.openPage(page) }
+        target: desktopApp.host
+        function onOpenRequested(page) { desktopApp.openPage(page) }
+        function onNotificationAction(kind, id, action) {
+            if (kind === "call") desktopApp.callAction(id, action)
+            else if (kind === "preview") desktopApp.previewAction(action)
+            else if (kind === "phone") desktopApp.openPage("messages")
+            else if (kind === "reminder" && companion.due?.id === id) desktopApp.openPage("quick")
+            else if (kind === "transfer") {
+                if (action === "default") desktopApp.openPage("sharing")
+                else if (action === "cancel" && bridgeModel.shareState.phase === "Sending" && bridgeModel.shareState.canCancel)
+                    bridgeModel.send({op: "files.cancelSend"})
+            }
+        }
     }
 
     ApplicationWindow {
@@ -58,14 +118,19 @@ Item {
         width: 900; height: 610
         minimumWidth: 430; minimumHeight: 420
         property bool previews: false
+        property bool callPage: false
+        property string paintedCall: ""
+        onCallPageChanged: paintedCall = ""
+        onVisibilityChanged: if (!visible || visibility === Window.Minimized) paintedCall = ""
+        onFrameSwapped: if (callPage && desktopApp.host.exposed(main)) paintedCall = carrier.callId
         // Keep the widget subscription alive when the user closes the main window.
         onClosing: event => { event.accepted = false; hide() }
         menuBar: MenuBar {
             background: Rectangle { color: Theme.surface_container }
             Menu {
                 title: "&PhoneBridge"
-                Action { text: "Sharing"; onTriggered: desktop.openPage("sharing") }
-                Action { text: "Show call"; enabled: carrier.hasCard || simulation.hasCard; onTriggered: activity.showCard() }
+                Action { text: "Sharing"; onTriggered: desktopApp.openPage("sharing") }
+                Action { text: "Show call"; enabled: carrier.hasCard || simulation.hasCard; onTriggered: desktopApp.openPage("call") }
                 MenuSeparator {}
                 Action { text: "Quit PhoneBridge"; shortcut: StandardKey.Quit; onTriggered: Qt.quit() }
             }
@@ -73,11 +138,12 @@ Item {
         Phone.CompanionView {
             id: companion
             anchors.fill: parent; anchors.margins: 16
-            visible: !main.previews
+            visible: !main.previews && !main.callPage
             session: simulation; book: directory; sound: ringtone; live: bridgeModel
             isOpen: visible && main.visible && main.visibility !== Window.Minimized
             panelBusy: main.visible && main.visibility !== Window.Minimized
-            onOpenRequested: desktop.openPage("")
+            onOpenRequested: if (due) desktopApp.host.updateReminder(due.id, due.name || due.number)
+            onDueChanged: if (!due || due.id !== shownReminder) desktopApp.host.updateReminder("", "")
             onCloseRequested: main.hide()
             onPreviewsRequested: main.previews = true
             onDialRequested: (mode, party) => bridgeModel.action("call.dial", {number: directory.key(party.number), video: mode === "video"})
@@ -92,88 +158,29 @@ Item {
             onCloseRequested: main.previews = false
             onChosen: key => { if (!carrier.hasCard && simulation.play(key)) main.previews = false }
         }
-    }
-
-    Window {
-        id: activity
-        objectName: "activity-window"
-        title: callView.session.hasCard ? "PhoneBridge · Call" : "PhoneBridge · Transfer"
-        transientParent: null
-        flags: Qt.Window | Qt.WindowStaysOnTopHint
-        color: Theme.background
-        width: 396; minimumWidth: 320
-        height: Math.ceil(cards.implicitHeight) + 32
-        readonly property bool needed: callView.session.hasCard || (fileNotice.showing && !desktop.host.nativeTransfers)
-        property string paintedCall: ""
-        function showCard() {
-            if (visibility === Window.Minimized) showNormal()
-            else show()
-            raise()
-        }
-        onNeededChanged: {
-            if (needed) showCard()
-            else hide()
-        }
-        onVisibilityChanged: if (!visible || visibility === Window.Minimized) paintedCall = ""
-        onFrameSwapped: {
-            if (desktop.host.exposed(activity)) paintedCall = carrier.callId
-        }
-        onClosing: event => {
-            event.accepted = false
-            fileNotice.showing = false
-            if (callView.session.hasCard) showMinimized()
-        }
-        Connections {
-            target: carrier
-            function onCallIdChanged() {
-                activity.paintedCall = ""
-                if (carrier.callId) activity.showCard()
-            }
-        }
-        Connections {
-            target: bridgeModel
-            function onPresentationRequested(callId) {
-                if (carrier.incoming && carrier.callId === callId) activity.showCard()
-            }
-        }
         ColumnLayout {
-            id: cards
-            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-            anchors.margins: 16; spacing: 14
-            Phone.CallCardView {
-                id: callView
-                Layout.fillWidth: true
-                visible: session.hasCard
-                bridge: carrier; preview: simulation
-                isOpen: activity.visible && activity.visibility !== Window.Minimized
-                presentable: !!carrier.callId && activity.paintedCall === carrier.callId && desktop.host.exposed(activity)
-            }
-            Phone.TransferNotice {
-                id: fileNotice
-                objectName: "transfer-notice"
-                Layout.fillWidth: true
-                live: bridgeModel
-                visible: showing && !desktop.host.nativeTransfers
-                readonly property string body: [fileNotice.transfer.message,
-                    fileNotice.active && fileNotice.percent >= 0 ? fileNotice.percent + "%" : "",
-                    fileNotice.active || fileNotice.complete ? fileNotice.metrics : ""].filter(Boolean).join("\n")
-                function updateNotification() {
-                    desktop.host.updateTransfer(showing ? heading : "", body, percent, active, canCancel)
-                }
-                readonly property bool canCancel: phase === "Sending" && fileNotice.transfer.canCancel === true
-                onCanCancelChanged: Qt.callLater(updateNotification)
-                onHeadingChanged: Qt.callLater(updateNotification)
-                onBodyChanged: Qt.callLater(updateNotification)
-                onShowingChanged: Qt.callLater(updateNotification)
-                Connections {
-                    target: desktop.host
-                    function onTransferSupportChanged() { Qt.callLater(fileNotice.updateNotification) }
-                    function onTransferDismissed() { fileNotice.showing = false }
-                    function onCancelTransfer() {
-                        if (fileNotice.showing && fileNotice.canCancel) bridgeModel.send({op: "files.cancelSend"})
+            anchors.fill: parent; anchors.margins: 16
+            visible: main.callPage
+            Button { text: "Back to companion"; onClicked: main.callPage = false }
+            ScrollView {
+                id: callScroll
+                Layout.fillWidth: true; Layout.fillHeight: true
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: callScroll.availableWidth
+                    Phone.CallCardView {
+                        id: callView
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.preferredWidth: Math.min(440, callScroll.availableWidth)
+                        visible: session.hasCard
+                        bridge: carrier; preview: simulation
+                        isOpen: main.callPage && main.visible && main.visibility !== Window.Minimized
+                        // Only a call actually drawn in the user's open window can
+                        // confirm handset handoff. The shell can defer or hide a banner.
+                        presentable: isOpen && main.active && !!carrier.callId && main.paintedCall === carrier.callId && desktopApp.host.exposed(main)
                     }
+                    Label { visible: !callView.session.hasCard; Layout.alignment: Qt.AlignHCenter; text: "No active call" }
                 }
-                onOpenSharing: desktop.openPage("sharing")
             }
         }
     }

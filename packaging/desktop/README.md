@@ -12,7 +12,7 @@ You can open Sharing directly with `phonebridge-desktop --sharing`, or use `phon
 
 ## Install on CachyOS or Arch Linux
 
-Use an x86-64 Hyprland session with Wayland, a Wi-Fi Direct capable adapter managed by NetworkManager, and PipeWire with WirePlumber. Bluetooth hands-free support on the PC is needed for PC call audio. The binaries were built on CachyOS with Qt 6.12 and the bar was checked with Quickshell 0.3.2. If a library version differs on your system, the source package includes build instructions.
+The standalone app uses Qt and the freedesktop notification service in your graphical session. GNOME Shell and KDE Plasma provide that service. On Hyprland and other standalone compositors, use your preferred notification daemon. The optional custom bar uses Quickshell on Hyprland. The shared backend needs a Wi-Fi Direct capable adapter managed by NetworkManager and PipeWire with WirePlumber. Bluetooth hands-free support on the PC is needed for PC call audio, and clipboard sync uses Wayland. The x86-64 binaries were built on CachyOS with Qt 6.12 and the bar was checked with Quickshell 0.3.2.
 
 1. Install the shared runtime packages on an up-to-date system. Pacman will skip packages you already have.
 
@@ -23,21 +23,21 @@ Use an x86-64 Hyprland session with Wayland, a Wi-Fi Direct capable adapter mana
      xdg-utils xdg-user-dirs wl-clipboard python python-gobject python-dbus python-cryptography qrencode zenity mpv ffmpeg gst-plugins-good
    ```
 
-   For the standalone app, also install `sudo pacman -S --needed pyside6 libnotify`. For the bar, install `sudo pacman -S --needed quickshell`. The current daemon uses Hyprland’s lock state when confirming that the desktop has presented an incoming call.
+   For the standalone app, also install `sudo pacman -S --needed pyside6 libnotify`. For the bar, install `sudo pacman -S --needed quickshell`.
 
    On a fresh system where NetworkManager will manage Wi-Fi, enable the radio services with `sudo systemctl enable --now NetworkManager.service bluetooth.service`.
 
-2. From the extracted `PhoneBridge-Desktop` directory, check the package and install it. Run the installer as your normal desktop user inside Hyprland. Choose `standalone` or `bar` for the interface you want. If the daemon is already installed and working, add `--ui-only` to register the new interface and keep the running backend.
+2. From the extracted `PhoneBridge-Desktop` directory, check the package and install it. Run the installer from a terminal in your graphical session. Choose `standalone` or `bar` for the interface you want. If the daemon is already installed and working, add `--ui-only` to register just the new interface.
 
    ```sh
    sha256sum -c FILES.sha256
    python3 install.py --frontend standalone
    systemctl --user daemon-reload
-   systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE
+   systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
    systemctl --user enable --now phonebridge.service
    ```
 
-   On a fresh full installation, run `systemctl --user try-restart wireplumber.service` between calls to load the call-audio policy.
+   In Hyprland also run `systemctl --user import-environment HYPRLAND_INSTANCE_SIGNATURE` for the daemon’s lock check. On a fresh full installation, run `systemctl --user try-restart wireplumber.service` between calls to load the call-audio policy.
 
 3. **Standalone app.** Start the listener at login and open the window from your applications menu or a terminal.
 
@@ -46,7 +46,9 @@ Use an x86-64 Hyprland session with Wayland, a Wi-Fi Direct capable adapter mana
    "$HOME/.local/bin/phonebridge-desktop"
    ```
 
-   Closing the window keeps the app listening. Launch it again to reopen the same instance. Incoming calls open their controls, and file transfers update a single desktop notification with the direction, progress, speed and result. Select it to open Sharing. An ordinary Qt notification window handles sessions without a desktop notification service. Shared phone alerts open the Messages page. Use **PhoneBridge → Quit PhoneBridge** to leave the app.
+   Closing the window keeps the app listening. Each call gets a desktop notification that updates as it rings, connects, goes on hold, requests video or ends. On desktops with notification buttons, you can answer, decline or end the indicated call directly. Select the notification to open its full controls. You can also use **PhoneBridge → Show call** inside the app.
+
+   File transfers update in place with their direction, progress, speed, route and final result. Select one to open Sharing or cancel an eligible outgoing transfer. Mirrored phone alerts open Messages. Call reminders and previews use the same notification service. Your desktop controls placement, appearance and Do Not Disturb. If no service is running, a regular Qt window presents the updates and actions. Use **PhoneBridge → Quit PhoneBridge** to stop listening. [Desktop Notifications Specification](https://specifications.freedesktop.org/notification/latest/protocol.html)
 
    **Quickshell bar.** If you selected `--frontend bar`, enable the bar’s user service.
 
@@ -89,7 +91,7 @@ These are the two call cards rendered by the packaged bar with a test caller.
    "$HOME/.local/bin/companionctl" device.dialer.probe
    ```
 
-   Look for `widget`, `connected`, and `callsArmed` set to `true` in the status. Ring the handset from another phone to try the real card. The handset can keep its locked screen asleep once the desktop confirms it has displayed the incoming call.
+   Look for `widget`, `connected`, and `callsArmed` set to `true` in the status. Ring the handset from another phone to try a live notification. For handset ringing suppression, the existing daemon requires an awake, unlocked Hyprland session and confirmation that the incoming call controls are visible. In the standalone app this confirmation comes from the foreground call view. The handset continues its normal ringing when a desktop notification alone is pending.
 
 ### Let a saved phone host the connection
 

@@ -1,6 +1,6 @@
 # PhoneBridge
 
-Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call on Android, Companion connects the phone to the PC, and the Linux companion displays incoming and active calls in a standalone window or the optional Quickshell bar. Bluetooth hands-free carries the call audio. Call controls and contacts use authenticated Wi-Fi Direct. Nearby file transfers can continue over a direct internet connection when the devices move apart.
+Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call on Android and Companion connects it to the PC. The standalone app shows calls, phone alerts and file transfers through your desktop’s notification service. The optional Quickshell interface presents calls and transfers in its bar. Bluetooth hands-free carries the call audio. Call controls and contacts use authenticated Wi-Fi Direct. Nearby file transfers can continue over a direct internet connection when the devices move apart.
 
 ## What to install
 
@@ -34,12 +34,12 @@ All three apps require Android 15 (API 35) or newer. A file-sharing-only phone c
    ```sh
    python3 PhoneBridge-Desktop/install.py --frontend standalone
    systemctl --user daemon-reload
-   systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE
+   systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
    systemctl --user enable --now phonebridge.service phonebridge-desktop.service
    "$HOME/.local/bin/phonebridge-desktop"
    ```
 
-   Open **PhoneBridge** from the applications menu at any time. Closing its window keeps calls, phone notifications and file transfer updates active. Use **PhoneBridge → Quit PhoneBridge** to exit. If your backend already works, add `--ui-only` to the installer command. To use the bar, install with `--frontend bar` and start `phonebridge-bar.service` as described in the guide. Choose one PhoneBridge interface for login so each event appears once. [Desktop installation and switching interfaces](packaging/desktop/README.md)
+   Open **PhoneBridge** from the applications menu at any time. With the window closed, GNOME Shell, KDE Plasma or your compositor’s notification service presents live alerts. Select a call to open its full controls or a transfer to open Sharing. Use **PhoneBridge → Quit PhoneBridge** to exit. If your backend already works, add `--ui-only` to the installer command. To use the bar, install with `--frontend bar` and start `phonebridge-bar.service` as described in the guide. Choose one PhoneBridge interface for login so each event appears once. [Desktop installation and switching interfaces](packaging/desktop/README.md)
 
 3. **Pair over Wi-Fi Direct.** On the phone, open **Companion → Direct Wi-Fi → Find nearby desktops**. Open PhoneBridge or the battery/phone button on the bar, choose **Pair phone → Wi-Fi Direct** and select the handset. Select the PC on the phone and accept the connection. In the desktop panel choose **Pairing code**, then scan or paste that invitation on the phone.
 

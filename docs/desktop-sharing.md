@@ -18,6 +18,10 @@ On a separate 16 MiB send, the installed standalone app reported 43%, 70%, 75% a
 
 A private desktop session exercised a second launcher invocation, notification updates while the main window was closed, simultaneous incoming-call controls and file progress, and the final success, failure and cancellation states. The native suite passed all 15 tests.
 
+With the desktop-native notifications installed, the S26 Ultra and PC exchanged four generated files in each direction and verified their contents. SwayNotificationCenter accepted sending, sent, receiving and received notifications. On a separate 16 MiB send, it updated one notification through 0%, 27%, 46%, 100% and completion. The phone verified the file’s SHA-256. The existing Quickshell transfer card appeared for both directions.
+
+Standalone tests exercised simultaneous calls, video requests, reminders, mirrored phone alerts and transfers on private notification services with GNOME and KDE session identifiers. They also checked notification actions, desktop suppression, service restarts and the Qt fallback. The physical graphical-session check used Hyprland and SwayNotificationCenter.
+
 ## Earlier sharing-panel checks
 
 - On the workstation, the existing Quickshell bar opened the new page. The widget reconnected to the native service. All 19 installed paths passed the rollback check.
