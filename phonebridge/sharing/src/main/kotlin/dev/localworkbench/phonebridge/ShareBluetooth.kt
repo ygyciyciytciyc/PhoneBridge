@@ -28,6 +28,8 @@ internal class ShareBluetooth(private val app: SharingApplication) {
     val looking = MutableStateFlow<Set<String>>(emptySet())
     private var keys = emptyMap<String, ByteArray>()
     private var scanJob: Job? = null
+    // Only the current registration may publish results or clear the discovery list.
+    private var activeScan: ScanCallback? = null
     private var advertiseJob: Job? = null
     private var sender = false
     private var readyDesktop: String? = null
@@ -76,15 +78,19 @@ internal class ShareBluetooth(private val app: SharingApplication) {
         var cachedKeys = keys
         var cachedSlot = -1L
         val cache = mutableMapOf<String, BluetoothPresence.Match?>()
-        var live = true
+        val timeout = BluetoothScanTimeout(SystemClock.elapsedRealtime())
+        var renew = false
         val callback = object : ScanCallback() {
             override fun onScanFailed(errorCode: Int) { failed.complete(errorCode) }
             override fun onScanResult(callbackType: Int, result: ScanResult) {
+                if (activeScan !== this) return
                 val data = result.scanRecord?.getServiceData(service) ?: return
-                if (!live) return
                 if(data.size==10 && (data[0].toInt() and 0x80)!=0){
                     val pc=readyDesktop ?: app.prefs.value.peer?.discoveryId ?: return
-                    keys[pc]?.let { k->BluetoothPresence.ownerWindow(k,data,System.currentTimeMillis()/BluetoothPresence.READY_SLOT_MS)?.let{w->app.link.wifi.ownerReady(pc,w,data)} }
+                    keys[pc]?.let { k->BluetoothPresence.ownerWindow(k,data,System.currentTimeMillis()/BluetoothPresence.READY_SLOT_MS)?.let{w->
+                        timeout.received(SystemClock.elapsedRealtime())
+                        app.link.wifi.ownerReady(pc,w,data)
+                    } }
                     return
                 }
                 if (data.size != 10) return
@@ -95,6 +101,7 @@ internal class ShareBluetooth(private val app: SharingApplication) {
                 val id = b64(data)
                 if (id !in cache) cache[id] = BluetoothPresence.recognize(data, cachedKeys, slot)
                 val match = cache[id] ?: return
+                timeout.received(SystemClock.elapsedRealtime())
                 if(match.peer.startsWith("pc/"))app.link.wifi.savedDesktopSeen(match.peer)
                 val old = seen[match.peer]
                 seen[match.peer] = Presence(match, SystemClock.elapsedRealtime() + match.maxAgeMs)
@@ -108,16 +115,27 @@ internal class ShareBluetooth(private val app: SharingApplication) {
         val ownerFilter=ScanFilter.Builder().setServiceData(service,byteArrayOf(0x80.toByte()),byteArrayOf(0x80.toByte())).build()
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
         nextScan = SystemClock.elapsedRealtime() + 7000
+        activeScan = callback
         try {
             scanner.startScan(listOf(filter,ownerFilter), settings, callback)
             while (currentCoroutineContext().isActive && adapter?.bluetoothLeScanner != null) {
                 if (withTimeoutOrNull(3000) { failed.await() } != null) return
-                if (seen.entries.removeAll { it.value.expires <= SystemClock.elapsedRealtime() }) publish()
+                val now = SystemClock.elapsedRealtime()
+                if (seen.entries.removeAll { it.value.expires <= now }) publish()
+                // Android can retire a successful registration without calling onScanFailed.
+                // Re-register through the normal, rate-limited loop, only while discovery is enabled.
+                if (timeout.expired(now)) {
+                    renew = true
+                    Log.d(LOG, "Renewing a silent saved-device scan")
+                    return
+                }
             }
         } finally {
-            live = false
+            if (activeScan === callback) {
+                activeScan = null
+                if (!renew) { seen.clear(); publish() }
+            }
             runCatching { scanner.stopScan(callback) }
-            seen.clear(); publish()
         }
     }
 

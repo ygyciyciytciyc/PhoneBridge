@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BluetoothPresenceTest {
+    @Test fun silentlyStoppedScanExpiresEvenAfterSleep() {
+        val start = 10_000L
+        val timeout = BluetoothScanTimeout(start)
+        assertFalse(timeout.expired(start + 59_999))
+        assertTrue(timeout.expired(start + 60_000))
+        assertTrue(timeout.expired(start + 12 * 60 * 60_000))
+    }
+
+    @Test fun pairedAdvertisementsKeepAWorkingScanRegistered() {
+        val timeout = BluetoothScanTimeout(0)
+        for (now in 59_000L..590_000L step 59_000L) {
+            assertFalse(timeout.expired(now))
+            timeout.received(now)
+        }
+        assertFalse(timeout.expired(649_999))
+        assertTrue(timeout.expired(650_000))
+    }
+
     private val saved = ByteArray(32) { it.toByte() }
     private val other = ByteArray(32) { (it + 1).toByte() }
     private val peers = mapOf("other phone" to other, "my receiver" to saved)

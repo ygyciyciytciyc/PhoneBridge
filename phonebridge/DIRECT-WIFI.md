@@ -10,6 +10,12 @@ After the existing PC/phone pairing and owner-helper installation, run `sudo sh 
 
 To disable the optional system component, revert the preference, then stop and disable `phonebridge-client@<uid>.socket` and stop its service. The one optional UFW rule can be removed with `sudo ufw delete allow in on pb-share0 proto tcp from 192.168.49.1 to 192.168.49.250 port 41846`. The udev rule applies only to `pb-share0`.
 
+### A saved phone is nearby but does not reconnect
+
+On CachyOS, `systemctl --user is-active phonebridge.service` checks the backend. In `companionctl status`, `widget` reports whether the bar is attached and `connected` reports whether the phone has authenticated. In `companionctl files.discovery`, a nearby phone means the PC heard that handset's Bluetooth advertisement. The handset must also hear the PC before it can form the phone-owned Wi-Fi group. The dedicated station service normally goes idle when there is no group.
+
+On one physical return the S26 kept advertising after Android had forcibly stopped Companion's scan. In Companion 1.8.1 and Share 1.7.1, a minute without a recognized advertisement triggers a new filtered scan when discovery is enabled. On the 1.8 developer preview, relaunching Companion recovered this connection while the desktop backend stayed running. Existing pairing and Wi-Fi profiles can be left in place.
+
 ## PC-owned group and initial pairing
 
 NetworkManager and Android's Wi-Fi Direct manager negotiate this group. Its pinned TLS listener binds to `10.77.42.1:41846` on the generated P2P interface.

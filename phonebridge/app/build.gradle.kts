@@ -15,8 +15,8 @@ android {
         applicationId = "dev.localworkbench.phonebridge"
         minSdk = 35
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.8.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {

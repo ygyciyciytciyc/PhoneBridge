@@ -1,4 +1,4 @@
-# PhoneBridge sharing verification, 2 December 2026
+# PhoneBridge sharing verification, 2–3 December 2026
 
 ## One transfer can total 1 TiB
 
@@ -37,3 +37,15 @@ The private two-phone test passed eight consecutive runs. It checks both directi
 On 3 December the S24 placed another real call to the S26 with both paired to CachyOS. The S24 initially had both a microphone route and a playback route to the Technics. Within 0.43 seconds of the desktop receiving the S26 incoming event, the route observer saw both S24 streams disconnected from PC audio and the Pear alert connected to the Technics. The S26, S24 and Technics were all present during the call. The listener confirmed hearing only the custom Pear ringtone. At hang-up the desktop released the reservation. The observer used audio routing metadata only.
 
 The listener subsequently reported that in-call audio was working again. The cause of the earlier silence remains unconfirmed.
+
+## Return with a stopped Bluetooth scan on 3 December
+
+After an actual absence, CachyOS still had its original running backend and attached widget. Its Bluetooth scanner recognized the saved Galaxy. The S26's Companion and discovery services were running and advertising, but Android reported one scan start and one stop, marked the registration as forced, and had no Wi-Fi Direct group. The clocks agreed and the phone still had the correct saved group and channel. A desktop reconnect request reached the dedicated station helper, which timed out waiting for the phone to host its group.
+
+Restarting only the S26 Companion restored the authenticated link in 27.1 seconds with the same desktop process, trust and regular Wi-Fi. Android documents [onScanFailed](https://developer.android.com/reference/android/bluetooth/le/ScanCallback#onScanFailed(int)) as a failure to start a scan. The app was waiting for that callback or for the scanner to become unavailable, so it could miss the end of an already running registration.
+
+Companion 1.8.1 and Share 1.7.1 renew a filtered scan after 60 seconds without a recognized advertisement, using their existing retry delay and discovery settings. The clock includes time spent asleep. With discovery off, the app leaves the scan off. Only a verified advertisement from a saved device resets the timer.
+
+The opt-in `DesktopScanRecoveryTest` leaves the S26 dashboard in the background and stops only Companion's own scan registration. The app rediscovered the PC in 68 seconds. On a second run the test also removed the authenticated PhoneBridge Wi-Fi group and confirmed that the link went down. Within 117 seconds the S26 had recreated its group, recognized CachyOS again and authenticated. The desktop backend kept the same process ID, regular Wi-Fi profile and default routes through both tests. Neither device needed a Settings visit or a new pairing.
+
+After recovery, a generated 44-byte file went from CachyOS to the S26 and back over the phone-owned group. Both ends verified SHA-256 `6ebbea941b64b84e6e46fa6b0a420bfef79347741d6b32d36ecfc0f4359fa371`. The phone acknowledged a fresh desktop status request and the Bluetooth hands-free profile was connected.
