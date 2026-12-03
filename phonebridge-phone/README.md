@@ -1,6 +1,8 @@
 # PhoneBridge Phone
 
-PhoneBridge Phone is an independent Android dialer. Install it and choose **Settings → Apps → Choose default apps → Phone app → PhoneBridge Phone** on the Galaxy. Android delivers incoming and ongoing calls to its `InCallService`. The Phone app can start with just a SIM and uses the same Android contacts provider as Samsung Contacts. Keypad, Recents, Contacts, Favorites and the in-call screen are all local. The system theme controls the initial appearance.
+PhoneBridge Phone is an independent Android dialer. Install it and choose **Settings → Apps → Choose default apps → Phone app → PhoneBridge Phone** on the Galaxy. Android delivers incoming and ongoing calls to its `InCallService`. The Phone app can start with just a SIM and uses the same Android contacts provider as Samsung Contacts. Keypad, Recents, Contacts, Favorites and the in-call screen are all local.
+
+The keypad opens in AMOLED black with round keys and a green call button. Open **Keypad → ⋮ → Dialer appearance** to choose a keypad, a text field, or both. You can change the key shape, size, letters and accent color. Backgrounds include the app theme, an animated aurora, your current Android wallpaper, a photo or GIF, and a muted looping video. Background dimming adjusts contrast. Existing explicit app-theme selections carry over on upgrade.
 
 ## Optional CachyOS integration
 

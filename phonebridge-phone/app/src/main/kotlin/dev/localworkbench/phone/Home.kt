@@ -30,8 +30,11 @@ import kotlinx.coroutines.*
 import java.text.DateFormat
 import java.util.Date
 
-val tabs=listOf("Keypad" to R.drawable.i_keypad,"Recents" to R.drawable.i_recent,"Contacts" to R.drawable.i_person,"Favorites" to R.drawable.i_star)
-@Composable fun Home(a:MainActivity){
+internal val tabs = listOf("Keypad" to R.drawable.dial_keypad, "Recents" to R.drawable.dial_recent,
+    "Contacts" to R.drawable.dial_person, "Favorites" to R.drawable.dial_star)
+@Composable internal fun Home(a:MainActivity, style: DialerStyle){
+    var appearanceParent by rememberSaveable { mutableStateOf("Settings") }
+    fun back() { a.page = when (a.page) { "Settings", "Voicemail" -> "Keypad"; "Dialer appearance" -> appearanceParent; else -> "Settings" } }
     val page=a.page;val tabsPage=tabs.any{it.first==page}
     var menu by remember{mutableStateOf(false)}
     var searchOn by rememberSaveable(page){mutableStateOf(false)}
@@ -53,32 +56,33 @@ val tabs=listOf("Keypad" to R.drawable.i_keypad,"Recents" to R.drawable.i_recent
         if(page=="Recents")log=withContext(Dispatchers.IO){runCatching{a.app.book.history()}.getOrDefault(emptyList())}
     }
     BackHandler(enabled=!tabsPage || searchOn || select || page!="Keypad"){
-        when{select->{select=false;marked.clear()};searchOn->{searchOn=false;search=""};!tabsPage && page !in listOf("Settings","Voicemail") ->a.page="Settings";else->a.page="Keypad"}
+        when{select->{select=false;marked.clear()};searchOn->{searchOn=false;search=""};!tabsPage->back();else->a.page="Keypad"}
     }
     val snack=remember{SnackbarHostState()}
     LaunchedEffect(a.notice){if(a.notice.isNotBlank()){val msg=a.notice;a.notice="";snack.showSnackbar(msg)}}
-    Scaffold(containerColor=MaterialTheme.colorScheme.background,snackbarHost={SnackbarHost(snack)},bottomBar={
-        if(tabsPage)NavigationBar(containerColor=MaterialTheme.colorScheme.background,tonalElevation=0.dp,windowInsets=WindowInsets.navigationBars){
-            tabs.forEach{(n,i)->NavigationBarItem(page==n,{a.page=n},{Glyph(i,null,size=22)},label={Text(n,fontSize=11.sp)},colors=NavigationBarItemDefaults.colors(selectedIconColor=Blue,selectedTextColor=Blue,indicatorColor=Color.Transparent))}
-        }
-    }) {inner-> Column(Modifier.fillMaxSize().padding(inner).padding(horizontal=20.dp)){
+    Scaffold(modifier = Modifier.imePadding(), containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
+        snackbarHost = { SnackbarHost(snack) }, bottomBar = {
+            if (tabsPage) DialerNavigation(page, style) { a.page = it }
+        }) { inner -> Column(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().height(if(page=="Keypad")52.dp else 66.dp),verticalAlignment=Alignment.CenterVertically){
-            if(!tabsPage)IconAction(R.drawable.i_back,"Back"){a.page=if(page in listOf("Settings","Voicemail"))"Keypad" else "Settings"}
+            if(!tabsPage)IconAction(R.drawable.i_back,"Back",::back)
             if(page!="Keypad")Text(page,Modifier.weight(1f),fontSize=if(tabsPage)32.sp else 25.sp,fontWeight=FontWeight.Bold,maxLines=2,lineHeight=27.sp)
             else Spacer(Modifier.weight(1f))
             if(page in setOf("Contacts","Keypad","Favorites"))IconAction(R.drawable.i_plus,"Add contact"){a.addContact(if(page=="Keypad")a.dial else "")}
             if(page=="Recents")IconAction(R.drawable.i_search,"Search call history"){searchOn=!searchOn;if(!searchOn)search=""}
-            Box{IconAction(R.drawable.i_more,"More options"){menu=true};DropdownMenu(menu,{menu=false}){
+            Box{IconAction(R.drawable.dial_more,"More options"){menu=true};DropdownMenu(menu,{menu=false}){
                 fun go(n:String){a.page=n;menu=false}
                 if(page=="Keypad")listOf("Paste number" to {a.paste()},"Copy number" to {a.copy(a.dial)},"Add pause" to {a.appendDigits(",")},"Add wait" to {a.appendDigits(";")},"Video call" to {a.call(a.dial,true)}).forEach{(n,f)->DropdownMenuItem({Text(n)},{menu=false;f()})}
                 if(page=="Recents"){DropdownMenuItem({Text(if(select)"Done selecting" else "Select entries")},{menu=false;select=!select;marked.clear()})
                     DropdownMenuItem({Text("Clear call history")},{menu=false;val ids=log.map{it.id};confirm="Remove all ${ids.size} call entries?" to {a.job{"Removed ${a.app.book.deleteHistory(ids)} entries"}}})}
+                if (page == "Keypad") DropdownMenuItem({ Text("Dialer appearance") }, { appearanceParent = page; go("Dialer appearance") })
                 listOf("Voicemail","Settings").forEach{n->DropdownMenuItem({Text(n)},{go(n)})}
             }}
         }
         if(a.app.calls.entries.isNotEmpty())RowAction("Return to call",icon=R.drawable.i_call){a.open(Intent(a,CallActivity::class.java))}
         when(page){
-            "Keypad"->KeypadPage(a,list){look=it}
+            "Keypad"->DialerKeypad(a, style, list){look=it}
+            "Dialer appearance"->DialerAppearancePage(a, style)
             "Contacts","Favorites"->{
                 if(!a.granted(READ_CONTACTS))AccessCard("Show phone contacts","Use the contacts already on this Galaxy, including Samsung Contacts."){a.allow(READ_CONTACTS)}
                 else if(page=="Contacts"){
@@ -119,7 +123,7 @@ val tabs=listOf("Keypad" to R.drawable.i_keypad,"Recents" to R.drawable.i_recent
                     }}
                 }
             }
-            else->PreferencesPage(a,page)
+            else->PreferencesPage(a,page) { appearanceParent = "Settings"; a.page = "Dialer appearance" }
         }
     }}
     look?.let{person->val numbers=list.filter{it.id==person.id}.distinctBy{it.number};val opts=buildList<Pair<String,()->Unit>>{
@@ -138,38 +142,6 @@ val tabs=listOf("Keypad" to R.drawable.i_keypad,"Recents" to R.drawable.i_recent
 @Composable fun EmptyLabel(s:String){Text(s,Modifier.padding(vertical=24.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)}
 @Composable fun AccessCard(title:String,sub:String,action:()->Unit){Surface(shape=RoundedCornerShape(17.dp),color=MaterialTheme.colorScheme.surfaceContainer){RowAction(title,sub,action=action)}}
 @Composable fun PersonLine(p:PersonRow,click:()->Unit){Row(Modifier.fillMaxWidth().clickable(onClick=click).padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){Photo(p.photo,p.name,44);Text(p.name,Modifier.padding(start=13.dp),fontWeight=FontWeight.Medium)}}
-@OptIn(ExperimentalFoundationApi::class)
-@Composable fun KeypadPage(a:MainActivity,people:List<PersonRow>,pick:(PersonRow)->Unit){
-    var menu by remember{mutableStateOf(false)}
-    BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
-        val diameter=(maxHeight*.119f).coerceIn(44.dp,86.dp)
-        Column(Modifier.widthIn(max=405.dp).fillMaxHeight().fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
-            Spacer(Modifier.weight(.55f))
-            Text(a.dial.ifEmpty{"Enter number"},Modifier.combinedClickable(onClick={},onLongClick={menu=true}).padding(horizontal=2.dp),fontSize=if(a.dial.length>16)24.sp else 33.sp,fontWeight=FontWeight.Medium,maxLines=2,textAlign=TextAlign.Center,color=if(a.dial.isEmpty())MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-            if(menu)Options("Phone number",listOf("Copy" to {a.copy(a.dial)},"Paste" to {a.paste()},"Add to contacts" to {a.addContact(a.dial)})){menu=false}
-            val matches=if(a.dial.isEmpty()) emptyList() else people.filter{matchPerson(it.name,it.number,a.dial)}.take(3)
-            Row(Modifier.fillMaxWidth().height(43.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterHorizontally)){matches.forEach{p->TextButton(onClick={pick(p)}){Text(p.name,maxLines=1)}}}
-            Spacer(Modifier.weight(.35f))
-            listOf("123","456","789","*0#").forEach{row->
-                Row(Modifier.fillMaxWidth().padding(vertical=4.dp),horizontalArrangement=Arrangement.SpaceEvenly){row.forEach{ch->
-                    Column(Modifier.size(diameter).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainer).combinedClickable(onClick={a.appendDigits(ch.toString());a.keyTone(ch)},onLongClick={
-                        when(ch){'0'->a.appendDigits("+");'1'->a.voicemail();in '2'..'9'->{val n=a.app.book.prefs.getString("speed/"+ch,null);if(n.isNullOrBlank()){a.page="Speed dial";a.notice="Assign a number to key $ch"}else a.call(n)};else->a.appendDigits(ch.toString())}
-                    }),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                        Text(ch.toString(),fontSize=(diameter.value*.44f).sp,lineHeight=(diameter.value*.46f).sp)
-                        val letters=when(ch){'0'->"+";in '2'..'9'->keyLetters[ch.digitToInt()];else->""}
-                        if(letters.isNotEmpty())Text(letters,fontSize=10.sp,fontWeight=FontWeight.SemiBold,letterSpacing=.9.sp,lineHeight=12.sp)
-                    }
-                }}
-            }
-            Row(Modifier.fillMaxWidth().padding(top=7.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
-                Box(Modifier.size(diameter),contentAlignment=Alignment.Center){if(a.dial.isNotEmpty())IconAction(R.drawable.i_video,"Video call"){a.call(a.dial,true)}}
-                Box(Modifier.size(diameter).clip(CircleShape).background(Green).clickable{a.call(a.dial)},contentAlignment=Alignment.Center){Glyph(R.drawable.i_call,"Call",Color.White,32)}
-                Box(Modifier.size(diameter).combinedClickable(onClick={a.deleteDigit()},onLongClick={a.dial=""}),contentAlignment=Alignment.Center){Glyph(R.drawable.i_erase,"Delete digit",size=24)}
-            }
-            Spacer(Modifier.weight(.35f))
-        }
-    }
-}
 @Composable fun HistoryDetail(a:MainActivity,g:List<Recent>,close:()->Unit,confirm:(String,()->Unit)->Unit){
     val e=g.first();val n=e.number.takeIf{e.presentation==TelecomManager.PRESENTATION_ALLOWED}.orEmpty();val sims=remember{a.lines()}
     AlertDialog(onDismissRequest=close,title={Text(e.caller)},text={Column(Modifier.verticalScroll(rememberScrollState())){

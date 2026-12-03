@@ -17,22 +17,74 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import kotlinx.coroutines.*
 
 class MainActivity:ComponentActivity(){
     val app get()=application as PhoneApp
     var page by mutableStateOf("Keypad")
-    private var dialText by mutableStateOf("")
+    var dialEntry by mutableStateOf(TextFieldValue())
+        private set
+    var numberEditorFocused = false
+        private set
     private var redial = false
     private var dialRevision = 0
     private var lastResumeDialAt = -1L
     var dial: String
-        get() = dialText
-        set(value) { dialRevision++; redial = false; dialText = value }
-    fun appendDigits(value: String) { if (value.isNotEmpty()) dial = ((if (redial) "" else dial) + value).take(128) }
-    fun deleteDigit() { dial = if (redial) "" else dial.dropLast(1) }
+        get() = dialEntry.text
+        set(value) { dialRevision++; redial = false; dialEntry = TextFieldValue(value, TextRange(value.length)) }
+
+    fun focusNumberEditor(focused: Boolean) {
+        numberEditorFocused = focused
+        if (focused && redial) {
+            dialRevision++
+            dialEntry = dialEntry.copy(selection = TextRange(0, dial.length))
+        }
+    }
+
+    fun editNumber(value: TextFieldValue) {
+        if (value.text != dial) {
+            if (redial) {
+                // A keyboard can move the selection after focus. The first edit still replaces the offered redial.
+                val selection = dialEntry.selection
+                val before = dial.take(selection.min)
+                val after = dial.drop(selection.max)
+                if (value.text.length >= before.length + after.length && value.text.startsWith(before) && value.text.endsWith(after)) {
+                    dial = dialString(value.text.substring(before.length, value.text.length - after.length))
+                    return
+                }
+                if (selection.collapsed && value.text.length < dial.length && value.text == dial.removeRange(
+                    value.selection.min.coerceAtMost(dial.length),
+                    (value.selection.min + dial.length - value.text.length).coerceAtMost(dial.length)
+                )) { dial = ""; return }
+            }
+            redial = false
+            dialRevision++
+        }
+        val clean = dialString(value.text)
+        fun offset(index: Int) = dialString(value.text.take(index)).length
+        dialEntry = if (clean == value.text) value else TextFieldValue(
+            clean, TextRange(offset(value.selection.start), offset(value.selection.end))
+        )
+    }
+
+    fun appendDigits(value: String) {
+        if (value.isEmpty()) return
+        if (redial) { dial = dialString(value); return }
+        val selection = if (numberEditorFocused) dialEntry.selection else TextRange(dial.length)
+        val text = dial.replaceRange(selection.min, selection.max, value)
+        editNumber(TextFieldValue(text, TextRange(selection.min + value.length)))
+    }
+
+    fun deleteDigit() {
+        if (redial) { dial = ""; return }
+        val selection = if (numberEditorFocused) dialEntry.selection else TextRange(dial.length)
+        val start = if (selection.collapsed) (selection.start - 1).coerceAtLeast(0) else selection.min
+        editNumber(TextFieldValue(dial.removeRange(start, selection.max), TextRange(start)))
+    }
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (page == "Keypad" && !event.isCtrlPressed && !event.isAltPressed && currentFocus !is android.widget.EditText) {
+        if (page == "Keypad" && !numberEditorFocused && !event.isCtrlPressed && !event.isAltPressed && currentFocus !is android.widget.EditText) {
             val digit = event.unicodeChar.toChar()
             if (digit in "0123456789+*#") { appendDigits(digit.toString()); return true }
             if (keyCode == KeyEvent.KEYCODE_DEL) { deleteDigit(); return true }
@@ -41,11 +93,14 @@ class MainActivity:ComponentActivity(){
     }
     private fun showLastOutgoing() {
         val revision = ++dialRevision
-        dialText = app.book.prefs.getString("lastDial", "").orEmpty()
+        fun offer(number: String) {
+            dialEntry = TextFieldValue(number, if (numberEditorFocused) TextRange(0, number.length) else TextRange(number.length))
+        }
+        offer(app.book.prefs.getString("lastDial", "").orEmpty())
         redial = true
         app.main.launch {
             val last = withContext(Dispatchers.IO) { app.book.lastOutgoing() }
-            if (!isDestroyed && revision == dialRevision && redial) dialText = last
+            if (!isDestroyed && revision == dialRevision && redial) offer(last)
         }
     }
     var rev by mutableIntStateOf(0)
@@ -70,8 +125,19 @@ class MainActivity:ComponentActivity(){
             app.book.prefs.edit().putString(ringKey,u?.toString()).apply();rev++}
     }
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);enableEdgeToEdge()
-        if(savedInstanceState==null) route(intent) else {page=savedInstanceState.getString("page",page).takeIf{it in settingsSections || it in listOf("Keypad","Contacts","Favorites","Recents","Settings")} ?: "Keypad";dial=savedInstanceState.getString("dial",dial);redial=savedInstanceState.getBoolean("redial");if(redial)showLastOutgoing()}
-        setContent { PhoneTheme { Home(this) } }
+        if (savedInstanceState == null) route(intent) else {
+            page = savedInstanceState.getString("page", page).takeIf { saved ->
+                saved in settingsSections || tabs.any { it.first == saved } || saved == "Settings"
+            } ?: "Keypad"
+            dial = savedInstanceState.getString("dial", dial)
+            dialEntry = dialEntry.copy(selection = TextRange(
+                savedInstanceState.getInt("dialStart", dial.length).coerceIn(0, dial.length),
+                savedInstanceState.getInt("dialEnd", dial.length).coerceIn(0, dial.length)
+            ))
+            redial = savedInstanceState.getBoolean("redial")
+            if (redial) showLastOutgoing()
+        }
+        setContent { PhoneTheme { DialerSurface(this) { style -> Home(this, style) } } }
     }
     override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);route(intent)}
     override fun onResume(){
@@ -81,7 +147,14 @@ class MainActivity:ComponentActivity(){
             (redial || (lastResumeDialAt>=0 && stamp>lastResumeDialAt))) showLastOutgoing()
         lastResumeDialAt=stamp
     }
-    override fun onSaveInstanceState(b:Bundle){super.onSaveInstanceState(b);b.putString("page",page);b.putString("dial",dial);b.putBoolean("redial",redial)}
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("page", page)
+        outState.putString("dial", dial)
+        outState.putBoolean("redial", redial)
+        outState.putInt("dialStart", dialEntry.selection.start)
+        outState.putInt("dialEnd", dialEntry.selection.end)
+    }
     private fun route(i:Intent){
         when{ i.action == Intent.ACTION_MAIN && app.calls.current() != null -> app.calls.service?.onBringToForeground(false)
             i.data?.scheme=="tel"->{dial=dialString(i.data?.schemeSpecificPart.orEmpty());page="Keypad"}

@@ -2,4 +2,9 @@
 <resources>
 
     <style name="Theme.PhoneBridgePhone" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.PhoneBridgePhone.Dialer" parent="Theme.PhoneBridgePhone">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
 </resources>

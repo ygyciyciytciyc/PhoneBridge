@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,6 +31,15 @@ import org.junit.runner.RunWith
                     assertEquals("9",a.dial)
                     a.appendDigits("4"); assertEquals("94",a.dial)
                     assertEquals("+1",prefs.getString("lastDial",""))
+                    a.call("")
+                    a.focusNumberEditor(true)
+                    a.editNumber(a.dialEntry.copy(selection = TextRange(2)))
+                    a.editNumber(TextFieldValue("+18", TextRange(3)))
+                    assertEquals("8", a.dial)
+                    a.call("")
+                    a.editNumber(a.dialEntry.copy(selection = TextRange(2)))
+                    a.editNumber(TextFieldValue("+", TextRange(1)))
+                    assertEquals("", a.dial)
                     assertTrue(app.calls.entries.isEmpty())
                 }
             }

@@ -23,8 +23,8 @@ import kotlinx.coroutines.*
 import java.text.DateFormat
 import java.util.Date
 
-val settingsSections=listOf("Speed dial","Call appearance","Sounds and alerts","Call controls","Caller ID and blocking","SIM and carrier services","Recordings","Voicemail","Backup and restore")
-@Composable fun PreferencesPage(a:MainActivity,page:String){
+val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","Sounds and alerts","Call controls","Caller ID and blocking","SIM and carrier services","Recordings","Voicemail","Backup and restore")
+@Composable fun PreferencesPage(a:MainActivity,page:String, openDialerAppearance: () -> Unit){
     val app=a.app;val p=app.book.prefs;val rev=a.rev
     var prompt by remember(page){mutableStateOf<Triple<String,String,(String)->Unit>?>(null)}
     var opt by remember(page){mutableStateOf<Pair<String,List<Pair<String,()->Unit>>>?>(null)}
@@ -55,7 +55,7 @@ val settingsSections=listOf("Speed dial","Call appearance","Sounds and alerts","
         when(page){
             "Settings"->{
                 AccessCard(if(app.role())"Default phone app" else "Set as default phone app",if(app.role())"PhoneBridge Phone handles calls on this device." else "Use the dial pad and incoming call screen with your SIM."){a.role()}
-                settingsSections.forEach{n->RowAction(n){a.page=n;if(n=="Recordings")a.historyNumber=""};HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(.45f))}
+                settingsSections.forEach{n->RowAction(n){if(n=="Dialer appearance") openDialerAppearance() else a.page=n;if(n=="Recordings")a.historyNumber=""};HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(.45f))}
             }
             "Speed dial"->{RowAction("1 · Voicemail", "Hold 1 on the keypad"){a.page="Voicemail"}
                 (2..9).forEach{n->RowAction("Key $n",p.getString("speed/$n","Unassigned").orEmpty()){prompt=Triple("Speed dial $n",p.getString("speed/$n","").orEmpty()){storeString("speed/$n",dialString(it))}}}}
