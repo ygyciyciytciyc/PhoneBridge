@@ -46,6 +46,8 @@ NAMES = (
     "phonebridge_client.py",
     "ringtone_audio.py",
 )
+TRANSFER_QML = PROJECT.parent / "quickshell/CallApp/TransferNotice.qml"
+TRANSFER_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "transfer-notice.patch"))
 
 
 def run(*a, **kw):
@@ -117,6 +119,11 @@ def original_rollback(folder, entries):
         if row["before"] and not (original / row["before"]).exists():
             shutil.copy2(past / row["before"], original / row["before"])
         merged.append(row)
+    # A UI-only update covers a subset of the original installation.
+    manifest = original / "manifest.json"
+    if manifest.exists():
+        updated = {row["dest"] for row in merged}
+        merged.extend(row for row in json.loads(manifest.read_text()) if row["dest"] not in updated)
     managed_file(
         original / "manifest.json", json.dumps(merged, indent=2).encode(), 0o600
     )
@@ -132,7 +139,9 @@ def rollback(folder, strict=True):
     no_active_calls()
     reload_audio = any(Path(e["dest"]) in WP_FILES and (not e["before"] or
         not Path(e["dest"]).exists() or Path(e["dest"]).read_bytes() != (folder/e["before"]).read_bytes()) for e in entries)
-    run("systemctl", "--user", "stop", "phonebridge.service")
+    backend = any(Path(e["dest"]) == UNIT for e in entries)
+    if backend:
+        run("systemctl", "--user", "stop", "phonebridge.service")
     for i in entries:
         dest = Path(i["dest"])
         if i.get("originalLink"):
@@ -142,11 +151,60 @@ def rollback(folder, strict=True):
             managed_file(dest, (folder / i["before"]).read_bytes(), i["mode"])
         else:
             dest.unlink(missing_ok=True)
-    run("systemctl", "--user", "daemon-reload")
+    if backend:
+        run("systemctl", "--user", "daemon-reload")
     if reload_audio:
         run("systemctl","--user","try-restart","wireplumber.service")
-    if UNIT.is_file():
+    if backend and UNIT.is_file():
         run("systemctl", "--user", "start", "phonebridge.service")
+
+
+def backup_file(folder, dest, after):
+    before = dest.name if dest.exists() else None
+    if before:
+        shutil.copy2(dest, folder / before)
+    return {"dest": str(dest), "before": before,
+            "mode": dest.stat().st_mode & 0o777 if before else 0o600,
+            "after": sha(after), "originalLink": os.readlink(dest) if dest.is_symlink() else None}
+
+
+def install_transfer_notice():
+    """Add the transfer card to an already-integrated custom bar between calls."""
+    no_active_calls()
+    with tempfile.TemporaryDirectory() as work:
+        temp = Path(work)
+        names = ("CallCard.qml", "CallHub.qml")
+        for name in names:
+            shutil.copy2(WIDGET / name, temp / name)
+        if subprocess.run([*TRANSFER_PATCH, "--dry-run", "--reverse"], cwd=temp, capture_output=True).returncode:
+            run(*TRANSFER_PATCH, "--dry-run", cwd=temp)
+            run(*TRANSFER_PATCH, cwd=temp)
+        notice = WIDGET / TRANSFER_QML.name
+        changes = {notice: TRANSFER_QML.read_bytes()}
+        changes.update({WIDGET / name: (temp / name).read_bytes() for name in names})
+        changes = {path: data for path, data in changes.items() if not path.exists() or path.read_bytes() != data}
+        if not changes:
+            print("Transfer notification already installed.")
+            return
+        if notice in changes and notice.exists():
+            saved = ARCHIVE.parent / "native-restore/manifest.json"
+            managed = json.loads(saved.read_text()) if saved.is_file() else []
+            if not any(row["dest"] == str(notice) and row["after"] == sha(notice.read_bytes()) for row in managed):
+                raise SystemExit(f"Preserved locally edited widget: {notice}")
+        folder = ARCHIVE / datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        folder.mkdir(mode=0o700, parents=True)
+        entries = [backup_file(folder, path, data) for path, data in changes.items()]
+        (folder / "manifest.json").write_text(json.dumps(entries, indent=2))
+        try:
+            for entry in entries:
+                path = Path(entry["dest"])
+                managed_file(path, changes[path], entry["mode"])
+            check_restore(folder)
+            original_rollback(folder, entries)
+        except BaseException:
+            rollback(folder, False)
+            raise
+        print("Installed the transfer notification. Widget backup:", folder)
 
 
 def install():
@@ -178,6 +236,8 @@ def install():
         temp = Path(tmp)
         for n in NAMES:
             shutil.copy2(WIDGET / n, temp / n)
+        if subprocess.run([*TRANSFER_PATCH, "--dry-run", "--reverse"], cwd=temp, capture_output=True).returncode == 0:
+            run(*TRANSFER_PATCH, "--reverse", cwd=temp)
         alert_patch=("patch","--force","--silent","--fuzz=0","-p1","-i",str(ROOT/"ringtone-alert.patch"))
         if subprocess.run([*alert_patch,"--dry-run","--reverse"],cwd=temp,capture_output=True).returncode==0:
             run(*alert_patch,"--reverse",cwd=temp)
@@ -229,6 +289,8 @@ def install():
             raise SystemExit("Preserved locally edited ringtone player; the alert patch did not apply.")
         extras = {WIDGET / name:(ROOT / "widget" / name).read_bytes()
                   for name in ("pear_ringtone.py", "PhoneSharing.qml")}
+        run(*TRANSFER_PATCH, cwd=temp)
+        extras[WIDGET / TRANSFER_QML.name] = TRANSFER_QML.read_bytes()
         extras.update({dest:(ROOT/"wireplumber"/dest.name).read_bytes() for dest in WP_FILES})
         if any(path.is_symlink() for path in WP_FILES):
             raise SystemExit("Preserved a symbolic link at the call audio policy path.")
@@ -253,18 +315,7 @@ def install():
         entries = []
 
         def record(dest, after):
-            before = dest.name if dest.exists() else None
-            if before:
-                shutil.copy2(dest, folder / before)
-            entries.append(
-                {
-                    "dest": str(dest),
-                    "before": before,
-                    "mode": dest.stat().st_mode & 0o777 if before else 0o600,
-                    "after": sha(after),
-                    "originalLink": os.readlink(dest) if dest.is_symlink() else None,
-                }
-            )
+            entries.append(backup_file(folder, dest, after))
 
         for n in NAMES:
             record(WIDGET / n, (temp / n).read_bytes())
@@ -340,8 +391,12 @@ if __name__ == "__main__":
     parser.add_argument("--restore", type=Path)
     parser.add_argument("--restore-original", action="store_true")
     parser.add_argument("--verify-restore", action="store_true")
+    parser.add_argument("--transfer-notice-only", action="store_true",
+                        help="Back up and update just the transfer popup in an existing native Quickshell widget")
     opt = parser.parse_args()
-    if opt.verify_restore:
+    if opt.transfer_notice_only:
+        install_transfer_notice()
+    elif opt.verify_restore:
         print(
             "Verified rollback manifest for",
             len(check_restore(ARCHIVE.parent / "native-restore")),

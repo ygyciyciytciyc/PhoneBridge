@@ -1,42 +1,54 @@
 # PhoneBridge Desktop
 
-This package includes the native Linux companion, its command-line client, the radio and audio helpers, and the complete custom Quickshell bar. The bar displays incoming and active SIM calls and sends your answer or decline back to the handset. Install it in the graphical account that owns your audio devices.
+Choose the standalone **PhoneBridge** application or the custom Quickshell bar. Both use the same native daemon, saved pairing, contacts, messages, call controls, voicemail, ringtone settings and Sharing page. Install the interface in the graphical account that owns your audio devices.
 
-Open the phone/battery popup and choose **Sharing** below **Settings**. Use **Files** to send files, see transfer speed or open your received folder. Under **Devices**, turn Bluetooth discovery on or off, connect to a nearby saved phone over Wi-Fi Direct, or set your PC’s sharing name.
+Open **Sharing** in PhoneBridge or in the bar’s phone/battery popup. Use **Files** to send files, see transfer speed or open your received folder. Under **Devices**, turn Bluetooth discovery on or off, connect to a nearby saved phone over Wi-Fi Direct, or set your PC’s sharing name.
 
 Under **Sharing → Files → When devices move apart**, choose whether a nearby transfer can resume over the internet and how this PC handles metered connections. Internet continuation starts on and asks before using metered data. Calls stay on their existing connection.
 
 For clipboard sharing, pair the phone and choose **Sharing → Clipboard → Allow clipboard**. Start two-way auto-sync from Share on the phone. The PC does not watch the clipboard until an authorized phone starts a session. Choose **Turn off** in the popup to revoke access.
 
-You can also open the panel with `phonebridge-bar ipc call phone-companion sharing` when the packaged bar is running.
+You can open Sharing directly with `phonebridge-desktop --sharing`, or use `phonebridge-bar ipc call phone-companion sharing` when the packaged bar is running.
 
 ## Install on CachyOS or Arch Linux
 
 Use an x86-64 Hyprland session with Wayland, a Wi-Fi Direct capable adapter managed by NetworkManager, and PipeWire with WirePlumber. Bluetooth hands-free support on the PC is needed for PC call audio. The binaries were built on CachyOS with Qt 6.12 and the bar was checked with Quickshell 0.3.2. If a library version differs on your system, the source package includes build instructions.
 
-1. Install the runtime packages on an up-to-date system. Pacman will skip packages you already have.
+1. Install the shared runtime packages on an up-to-date system. Pacman will skip packages you already have.
 
    ```sh
-   sudo pacman -S --needed quickshell qt6-base qt6-declarative qt6-wayland qt6-svg qt6-5compat qt6-multimedia \
+   sudo pacman -S --needed qt6-base qt6-declarative qt6-wayland qt6-svg qt6-5compat qt6-multimedia \
      libdatachannel libsoup3 libphonenumber openssl sqlite libpipewire libpulse gstreamer libsndfile \
      pipewire pipewire-pulse wireplumber bluez bluez-utils networkmanager wpa_supplicant dnsmasq iw iproute2 \
      xdg-utils xdg-user-dirs wl-clipboard python python-gobject python-dbus python-cryptography qrencode zenity mpv ffmpeg gst-plugins-good
    ```
 
+   For the standalone app, also install `sudo pacman -S --needed pyside6 libnotify`. For the bar, install `sudo pacman -S --needed quickshell`. The current daemon uses Hyprland’s lock state when confirming that the desktop has presented an incoming call.
+
    On a fresh system where NetworkManager will manage Wi-Fi, enable the radio services with `sudo systemctl enable --now NetworkManager.service bluetooth.service`.
 
-2. From the extracted `PhoneBridge-Desktop` directory, check the package and install it. Run the installer as your normal desktop user in a terminal inside Hyprland.
+2. From the extracted `PhoneBridge-Desktop` directory, check the package and install it. Run the installer as your normal desktop user inside Hyprland. Choose `standalone` or `bar` for the interface you want. If the daemon is already installed and working, add `--ui-only` to register the new interface and keep the running backend.
 
    ```sh
    sha256sum -c FILES.sha256
-   python3 install.py
+   python3 install.py --frontend standalone
    systemctl --user daemon-reload
-   systemctl --user try-restart wireplumber.service
    systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE
    systemctl --user enable --now phonebridge.service
    ```
 
-3. Start the bar from a terminal inside Hyprland. On a new setup, enable its user service so it starts again with the graphical session.
+   On a fresh full installation, run `systemctl --user try-restart wireplumber.service` between calls to load the call-audio policy.
+
+3. **Standalone app.** Start the listener at login and open the window from your applications menu or a terminal.
+
+   ```sh
+   systemctl --user enable --now phonebridge-desktop.service
+   "$HOME/.local/bin/phonebridge-desktop"
+   ```
+
+   Closing the window keeps the app listening. Launch it again to reopen the same instance. Incoming calls open their controls, and file transfers update a single desktop notification with the direction, progress, speed and result. Select it to open Sharing. An ordinary Qt notification window handles sessions without a desktop notification service. Shared phone alerts open the Messages page. Use **PhoneBridge → Quit PhoneBridge** to leave the app.
+
+   **Quickshell bar.** If you selected `--frontend bar`, enable the bar’s user service.
 
    ```sh
    systemctl --user enable --now phonebridge-bar.service
@@ -45,15 +57,17 @@ Use an x86-64 Hyprland session with Wayland, a Wi-Fi Direct capable adapter mana
 
    An incoming-call preview should appear under the clock. Open the battery/phone button to see the companion panel. To preview the active-call controls, run the same command with `live-voice`. Use `"$HOME/.local/bin/phonebridge-bar" ipc call call-previews picker` to open the full preview menu.
 
-   Keep one copy of this bar running per session. If your dotfiles already launch the custom PhoneBridge bar, keep that instance or switch its startup entry to the packaged bar at your next login. Starting both produces duplicate panels. If you already run an older backend, restart `phonebridge.service` when you are between calls so it picks up the new executable and graphical environment.
+   Keep one PhoneBridge interface running per session. When switching, stop its previous login service with `systemctl --user disable --now phonebridge-bar.service` or `systemctl --user disable --now phonebridge-desktop.service`. If you start a custom bar through your dotfiles, manage that startup entry there. The Quickshell transfer card appears below the clock alongside call controls and can open Sharing or cancel an eligible outgoing transfer.
 
-   On a Hyprland setup that manages its own autostart, check `systemctl --user is-active graphical-session.target`. If it reports `inactive`, put this startup entry in your Hyprland configuration so the desktop chooser and bar have the session’s Wayland display at each login.
+   For the original dotfiles installation, run `python3 -B phonebridge/backend/install.py --transfer-notice-only` from the source checkout. This backs up the affected widget files and adds the transfer card to the running custom bar. A full backend upgrade takes effect when you restart `phonebridge.service` between calls.
+
+   On a Hyprland setup that manages its own autostart, check `systemctl --user is-active graphical-session.target`. If it reports `inactive`, put this startup entry in your Hyprland configuration so PhoneBridge receives the session’s Wayland display at each login. Use `phonebridge-desktop.service` for the standalone app or `phonebridge-bar.service` for the bar.
 
    ```ini
    exec-once = sh -c 'systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE && systemctl --user start phonebridge-bar.service'
    ```
 
-The installer puts versioned releases in `~/.local/lib/phonebridge/releases/` and links the current one at `~/.local/lib/phonebridge/current`. It registers two user services and two launchers. It supplies the daemon’s audio helpers under `~/.config/quickshell/CallApp/`, filling missing assets when a custom widget already exists. It keeps existing dotfiles, pairing data and audio preferences. It prints a backup path when it replaces a previous launcher or unit.
+The full installer puts versioned releases in `~/.local/lib/phonebridge/releases/` and links the current one at `~/.local/lib/phonebridge/current`. It registers the selected interface and the shared daemon. It supplies the daemon’s audio helpers under `~/.config/quickshell/CallApp/`, filling missing assets when a custom widget already exists. It keeps existing dotfiles, pairing data and audio preferences. It prints a backup path when it replaces a previous launcher or unit.
 
 These are the two call cards rendered by the packaged bar with a test caller.
 
@@ -64,7 +78,7 @@ These are the two call cards rendered by the packaged bar with a test caller.
 ## Connect a phone
 
 1. Install **PhoneBridge Phone** and **PhoneBridge Companion** on the handset. Select PhoneBridge Phone in **Settings → Apps → Choose default apps → Phone app**.
-2. In Companion, open **Direct Wi-Fi → Find nearby desktops** and grant Nearby devices access. On the PC, open the battery/phone panel, choose **Pair phone → Wi-Fi Direct**, and select the handset. Select the PC on the phone and accept the connection prompt. The PC owns this group.
+2. In Companion, open **Direct Wi-Fi → Find nearby desktops** and grant Nearby devices access. On the PC, open PhoneBridge or the battery/phone panel and choose **Pair phone → Wi-Fi Direct**, and select the handset. Select the PC on the phone and accept the connection prompt. The PC owns this group.
 3. Choose **Pairing code** in the desktop panel. Scan the displayed invitation with the handset or paste the invitation into Companion’s pairing screen. Confirm that the panel reports **Connected**.
 4. In Companion, enable **Desktop Mode** and **Settings → Calls → Cellular calls**. The Calls page should show **PhoneBridge Phone · Connected**. To see the handset’s contacts on the PC, enable **Settings → Data sync → Contacts**, grant Contacts access, and tap **Sync enabled data now**.
 5. Turn on live desktop call controls. This setting persists across restarts.

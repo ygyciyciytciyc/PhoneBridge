@@ -1,0 +1,14 @@
+[Unit]
+Description=PhoneBridge standalone companion and live notifications
+Wants=phonebridge.service
+After=phonebridge.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart="%h/.local/bin/phonebridge-desktop" --background
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

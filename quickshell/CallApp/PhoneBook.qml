@@ -1,8 +1,7 @@
 import QtQuick
 import QtCore
-import Quickshell
 
-Scope {
+Item {
     id: book
     readonly property var samples: [
         { name: "Alex Chen", number: "+49 170 555 0184", favorite: true, tone: 0 },

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PhoneBridge
+Comment=Calls, messages and file sharing with your phone
+Exec=/bin/sh -c "exec \\"\\$HOME/.local/bin/phonebridge-desktop\\""
+Icon=dev.localworkbench.PhoneBridge
+Categories=Network;Telephony;
+Terminal=false

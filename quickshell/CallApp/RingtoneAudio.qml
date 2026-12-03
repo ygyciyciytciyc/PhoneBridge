@@ -1,11 +1,9 @@
 import QtQuick
 import QtCore
-import Quickshell
-import Quickshell.Io
-import Quickshell.Services.Mpris
 
-Scope {
+Item {
     id: audio
+    required property QtObject worker
     required property CallSession session
     required property PhoneBook book
     required property LivePhoneBridge live
@@ -38,7 +36,7 @@ Scope {
     property bool mediaHeld: false
     readonly property bool inConversation: (live.connected && !live.desktop.nativeMedia && live.calls.length>0) || session.inCall || !!session.mailbox || session.outgoing || session.incoming
     readonly property string sourceName: sources.find(s => s.key === prefs.source)?.name || "Built-in ringtone"
-    readonly property var pear: Mpris.players.values.find(p => /youtube.?music|pear.?desktop/i.test([p.dbusName,p.identity,p.desktopEntry].join(" "))) || null
+    required property QtObject media
     Settings { id: storage; location: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + "/quickshell/phone-ringtone.ini" }
     Settings { id: runtime; location: StandardPaths.writableLocation(StandardPaths.RuntimeLocation) + "/quickshell-phone-audio.ini" }
 
@@ -72,27 +70,24 @@ Scope {
         if (backendReady) worker.write(line)
         else { queue=queue.concat([line]); if (!worker.running) worker.running=true }
     }
-    Process {
-        id: worker; command: ["python3","-B",Quickshell.shellPath("CallApp/ringtone_audio.py")]
-        stdinEnabled: true
-        onStarted: { audio.backendReady=true; for (const line of audio.queue) write(line); audio.queue=[] }
-        onExited: (code,status) => {
+    Connections {
+        target: audio.worker
+        function onStarted() { audio.backendReady=true; for (const line of audio.queue) audio.worker.write(line); audio.queue=[] }
+        function onExited(code, status) {
             audio.backendReady=false; audio.playbackMode=""; audio.previewAsset=""
             if (code && audio.initialized) audio.message="Audio service stopped. Press Preview to retry."
         }
-        stdout: SplitParser {
-            onRead: line => {
-                let info
-                try { info=JSON.parse(line) } catch (error) { return }
-                if (info.event === "prepared") {
-                    if (audio.prefs.pearUrl === info.url && audio.prefs.start === info.start) audio.prepMessage=info.text
-                } else if (info.event === "invalid") audio.prepMessage=info.text
-                else if (info.token === audio.token) {
-                    if (info.text && (audio.auditioning || info.event === "error")) audio.message=info.text
-                    if (info.event === "finished") {
-                        audio.playbackMode=""; audio.previewAsset=""
-                        if (!audio.activeRingKey) audio.scheduleRinging()
-                    }
+        function onLineRead(line) {
+            let info
+            try { info=JSON.parse(line) } catch (error) { return }
+            if (info.event === "prepared") {
+                if (audio.prefs.pearUrl === info.url && audio.prefs.start === info.start) audio.prepMessage=info.text
+            } else if (info.event === "invalid") audio.prepMessage=info.text
+            else if (info.token === audio.token) {
+                if (info.text && (audio.auditioning || info.event === "error")) audio.message=info.text
+                if (info.event === "finished") {
+                    audio.playbackMode=""; audio.previewAsset=""
+                    if (!audio.activeRingKey) audio.scheduleRinging()
                 }
             }
         }
@@ -168,6 +163,7 @@ Scope {
         }
     }
     function useMprisTrack() {
+        const pear = media.players().find(p => /youtube.?music|pear.?desktop/i.test([p.dbusName,p.identity,p.desktopEntry].join(" ")))
         const metadata=pear?.metadata || {}
         let url=String(metadata["xesam:url"] || "")
         if (!url.startsWith("https://")) {
@@ -189,10 +185,10 @@ Scope {
         if (inConversation) {
             releaseLater.stop()
             if (!prefs.pause || mediaHeld) return
-            const players=Mpris.players.values.filter(p => p.isPlaying && p.canPause)
+            const players=media.players().filter(p => p.isPlaying && p.canPause)
             pausedPlayers=players.map(p => ({name:p.dbusName,track:mediaId(p)}))
             mediaHeld=true; saveMedia()
-            for (const p of players) p.pause()
+            for (const p of players) media.pause(p.dbusName)
         } else if (mediaHeld && !releaseLater.running) releaseLater.start()
     }
     function releaseMedia() {
@@ -200,9 +196,10 @@ Scope {
         const held=pausedPlayers
         pausedPlayers=[]; mediaHeld=false; saveMedia()
         if (!prefs.resume) return
+        const players = media.players()
         for (const record of held) {
-            const p=Mpris.players.values.find(p => p.dbusName === record.name)
-            if (p && p.canPlay && p.playbackState === MprisPlaybackState.Paused && mediaId(p) === record.track) p.play()
+            const p=players.find(p => p.dbusName === record.name)
+            if (p && p.canPlay && media.isPaused(p) && mediaId(p) === record.track) media.play(p.dbusName)
         }
     }
     Timer { id: releaseLater; interval: 180; onTriggered: audio.releaseMedia() }

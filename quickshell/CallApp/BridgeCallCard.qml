@@ -1,7 +1,6 @@
 import QtQuick
-import Quickshell
 
-Scope {
+Item {
     id: carrier
     required property LivePhoneBridge live
     readonly property var call: live.current || ({})

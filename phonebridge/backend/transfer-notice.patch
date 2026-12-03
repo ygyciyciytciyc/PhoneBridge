@@ -1,0 +1,47 @@
+--- a/CallCard.qml
++++ b/CallCard.qml
+@@ -12,9 +12,10 @@
+     required property BridgeCallCard bridge
+     readonly property bool carrier: bridge.hasCard
+     readonly property var session: carrier ? bridge : preview
++    signal openSharing()
+     panelKey: "call-preview"
+     managedFocus: false
+-    isOpen: session.hasCard && (PanelState.bar?.barEnabled ?? true)
++    isOpen: (session.hasCard || transfer.showing) && (PanelState.bar?.barEnabled ?? true)
+     WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
+     readonly property var peer: PanelState.topPanel?.panelKey === PanelState.current ? PanelState.topPanel : null
+     readonly property bool nativeCenter: PanelState.current === "notifications"
+@@ -60,8 +61,8 @@
+         const topMargin = Number(config["control-center-margin-top"] ?? 17)
+         return PanelState.railBottom + PanelState.clockDrop + topMargin + height + 20
+     }
+-    bodyWidth: !temp && !fullMail && stripVisible && !session.mailbox ? 324 : 394
+-    bodyHeight: Math.ceil(flow.implicitHeight + (clockNotch ? PanelState.clockDrop + 10 : 10) + 17)
++    bodyWidth: !transfer.showing && !temp && !fullMail && stripVisible && !session.mailbox ? 324 : 394
++    bodyHeight: Math.ceil(flow.implicitHeight + (transfer.showing ? transfer.implicitHeight + transfer.anchors.topMargin : 0) + (clockNotch ? PanelState.clockDrop + 10 : 10) + 17)
+     Behavior on bodyHeight { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+     clockNotch: !stacked
+     margins.top: {
+@@ -97,3 +98,10 @@
++    TransferNotice {
++        id: transfer
++        live: card.bridge.live
++        anchors.left: parent.left; anchors.right: parent.right; anchors.top: flow.bottom
++        anchors.topMargin: card.session.hasCard ? 10 : 0
++        onOpenSharing: card.openSharing()
++    }
+     ColumnLayout {
+         id: flow
+         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+--- a/CallHub.qml
++++ b/CallHub.qml
+@@ -27,7 +27,7 @@
+         function page(): string { return companion.isOpen ? companion.page : "closed" }
+     }
+     CallPicker { session: call; onChosen: key => hub.play(key) }
+-    CallCard { preview: call; bridge: carrier }
++    CallCard { preview: call; bridge: carrier; onOpenSharing: { companion.page="sharing"; companion.open() } }
+     IpcHandler {
+         target: "call-previews"
+         function picker(): void { PanelState.toggle("call-picker") }

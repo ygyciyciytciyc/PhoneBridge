@@ -1,8 +1,7 @@
 import QtQuick
 import QtCore
-import Quickshell
 
-Scope {
+Item {
     id: call
     signal cueRequested(string cue)
     property bool restored: false

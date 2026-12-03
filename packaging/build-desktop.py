@@ -19,6 +19,7 @@ def archive(build, output):
         payload = Path(work) / "PhoneBridge-Desktop"
         shutil.copytree(DIST, payload)
         shutil.copytree(ROOT / "quickshell", payload / "quickshell")
+        shutil.copytree(ROOT / "desktop", payload / "desktop", ignore=shutil.ignore_patterns("__pycache__"))
         files = {
             "cachyos-companiond": build / "cachyos-companiond",
             "companionctl": build / "companionctl",
@@ -35,6 +36,7 @@ def archive(build, output):
             shutil.copyfile(source, dest)
             dest.chmod(0o755)
         (payload / "bin/phonebridge-bar").chmod(0o755)
+        (payload / "bin/phonebridge-desktop").chmod(0o755)
         support = payload / "support"
         support.mkdir()
         shutil.copy2(BACKEND / "wifi/firewall.fish", support)

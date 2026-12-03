@@ -1,15 +1,33 @@
 import Quickshell
 import Quickshell.Io
+import QtQuick
+import Quickshell.Services.Mpris
 import qs.AttachedPanels
 
 Scope {
     id: hub
-    LivePhoneBridge { id: liveBridge }
+    LivePhoneBridge {
+        id: liveBridge
+        stateHome: Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state"
+        worker: ShellWorker { script: "phonebridge_client.py"; arguments: ["widget"] }
+    }
     PhoneBook { id: directory; live: liveBridge }
-    VoicemailStore { id: greetings; book: directory }
+    VoicemailStore {
+        id: greetings; book: directory
+        worker: ShellWorker { script: "voicemail_media.py" }
+    }
     CallSession { id: call; book: directory; voicemailStore: greetings }
     BridgeCallCard { id: carrier; live: liveBridge }
-    RingtoneAudio { id: ring; live: liveBridge; session: call; book: directory }
+    RingtoneAudio {
+        id: ring; live: liveBridge; session: call; book: directory
+        worker: ShellWorker { script: "ringtone_audio.py" }
+        media: QtObject {
+            function players() { return Mpris.players.values }
+            function isPaused(player) { return player.playbackState === MprisPlaybackState.Paused }
+            function pause(name) { players().find(p => p.dbusName === name)?.pause() }
+            function play(name) { players().find(p => p.dbusName === name)?.play() }
+        }
+    }
     function play(key, party): bool {
         if (carrier.hasCard || !call.play(key,party)) return false
         if (PanelState.current) PanelState.dismiss(PanelState.current)
@@ -27,7 +45,10 @@ Scope {
         function page(): string { return companion.isOpen ? companion.page : "closed" }
     }
     CallPicker { session: call; onChosen: key => hub.play(key) }
-    CallCard { preview: call; bridge: carrier }
+    CallCard {
+        preview: call; bridge: carrier
+        onOpenSharing: { companion.page = "sharing"; companion.open() }
+    }
     IpcHandler {
         target: "call-previews"
         function picker(): void { PanelState.toggle("call-picker") }

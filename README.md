@@ -1,6 +1,6 @@
 # PhoneBridge
 
-Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call on Android, Companion connects the phone to the PC, and the custom Quickshell bar shows the incoming and in-call controls. Bluetooth hands-free carries the call audio. Call controls and contacts use authenticated Wi-Fi Direct. Nearby file transfers can continue over a direct internet connection when the devices move apart.
+Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call on Android, Companion connects the phone to the PC, and the Linux companion displays incoming and active calls in a standalone window or the optional Quickshell bar. Bluetooth hands-free carries the call audio. Call controls and contacts use authenticated Wi-Fi Direct. Nearby file transfers can continue over a direct internet connection when the devices move apart.
 
 ## What to install
 
@@ -11,7 +11,9 @@ Download the files you need from the **Assets** section of the [PhoneBridge 1.8.
 | `PhoneBridge-Phone.apk` (1.4) | Android handset with the SIM | Default phone app with a customizable AMOLED keypad and call screens. Carrier video depends on the phone, SIM and operator. |
 | `PhoneBridge-Companion.apk` (1.8.1) | Same handset | Desktop pairing, call controls, phone contacts on the PC and file sharing. |
 | `PhoneBridge-Share.apk` (1.7.1) | Any participating Android phone | Files, location, contact cards and clipboard. On a phone with Companion installed, both UIs use the same sharing service. |
-| `PhoneBridge-Desktop-linux-x86_64.tar.gz` | CachyOS or Arch Linux, x86-64, Hyprland | Native daemon, command-line client, Wi-Fi and Bluetooth helpers, plus the complete Quickshell status bar and call popups. |
+| `PhoneBridge-Desktop-linux-x86_64.tar.gz` | CachyOS or Arch Linux, x86-64, Hyprland | Native daemon, command-line client, Wi-Fi and Bluetooth helpers, and the Quickshell interface. |
+
+The standalone Linux app and live transfer cards are available in builds from this checkout. The linked 1.8.1 release predates these desktop features. [Build the desktop archive](#build-from-source)
 
 All three apps require Android 15 (API 35) or newer. A file-sharing-only phone can install Share by itself. For desktop SIM calls, install Phone and Companion on the handset that has the SIM.
 
@@ -27,29 +29,27 @@ All three apps require Android 15 (API 35) or newer. A file-sharing-only phone c
 
    Select **PhoneBridge Phone** under **Settings → Apps → Choose default apps → Phone app**. In Phone, open **Keypad → ⋮ → Dialer appearance** to change the keypad, number field or background. Open **Settings → Call appearance → Call screen style** to preview and customize incoming and active calls.
 
-2. **Install the desktop and start the bar.** Install the runtime packages listed in the desktop guide. On a fresh setup, open a terminal in your download folder inside Hyprland. The last command opens the ringing card so you can check the bar before making a call.
+2. **Choose a desktop interface.** For the standalone app, install the common runtime packages and `pyside6 libnotify` from the desktop guide. Extract the newly built archive, then run these commands inside your graphical session.
 
    ```sh
-   tar -xzf PhoneBridge-Desktop-linux-x86_64.tar.gz
-   python3 PhoneBridge-Desktop/install.py
+   python3 PhoneBridge-Desktop/install.py --frontend standalone
    systemctl --user daemon-reload
-   systemctl --user try-restart wireplumber.service
    systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE
-   systemctl --user enable --now phonebridge.service phonebridge-bar.service
-   "$HOME/.local/bin/phonebridge-bar" ipc call call-previews play incoming-voice
+   systemctl --user enable --now phonebridge.service phonebridge-desktop.service
+   "$HOME/.local/bin/phonebridge-desktop"
    ```
 
-   If your session already runs the custom bar, use its existing instance. The desktop guide covers switching launchers and Hyprland autostart. A copy is also inside the archive as `README.md`. [Desktop installation, preview and troubleshooting](packaging/desktop/README.md)
+   Open **PhoneBridge** from the applications menu at any time. Closing its window keeps calls, phone notifications and file transfer updates active. Use **PhoneBridge → Quit PhoneBridge** to exit. If your backend already works, add `--ui-only` to the installer command. To use the bar, install with `--frontend bar` and start `phonebridge-bar.service` as described in the guide. Choose one PhoneBridge interface for login so each event appears once. [Desktop installation and switching interfaces](packaging/desktop/README.md)
 
-3. **Pair over Wi-Fi Direct.** On the phone, open **Companion → Direct Wi-Fi → Find nearby desktops**. Open the battery/phone button on the bar, choose **Pair phone → Wi-Fi Direct** and select the handset. Select the PC on the phone and accept the connection. In the desktop panel choose **Pairing code**, then scan or paste that invitation on the phone.
+3. **Pair over Wi-Fi Direct.** On the phone, open **Companion → Direct Wi-Fi → Find nearby desktops**. Open PhoneBridge or the battery/phone button on the bar, choose **Pair phone → Wi-Fi Direct** and select the handset. Select the PC on the phone and accept the connection. In the desktop panel choose **Pairing code**, then scan or paste that invitation on the phone.
 
 4. **Turn on calls and contacts.** Enable **Desktop Mode** and **Settings → Calls → Cellular calls** in Companion. On the PC run `~/.local/bin/companionctl calls.arm '{"enabled":true}'`. For contacts, enable **Settings → Data sync → Contacts** on the phone and tap **Sync enabled data now**.
 
-5. **Connect PC audio.** Pair the phone with the PC in Android’s Bluetooth settings, enable **Calls** for the PC, then pick the handset under **Call audio** in the bar’s phone panel. Ring the SIM from another phone. Answer on the desktop and check both the PC microphone and playback device. The desktop guide includes device selection for a USB mic and Bluetooth earbuds.
+5. **Connect PC audio.** Pair the phone with the PC in Android’s Bluetooth settings, enable **Calls** for the PC, then pick the handset under **Call audio** in the desktop companion. Ring the SIM from another phone. Answer on the desktop and check both the PC microphone and playback device. The desktop guide includes device selection for a USB mic and Bluetooth earbuds.
 
 ## Open sharing on the PC
 
-Open the phone/battery popup in the bar. **Sharing** is directly below **Settings** in the left sidebar.
+Open **PhoneBridge → Sharing** in the standalone app, run `phonebridge-desktop --sharing`, or select **Sharing** in the bar’s phone panel. Both interfaces report live transfer progress, speed, route and the final result while the sharing page is closed.
 
 | Tab | What you can do |
 | --- | --- |
@@ -121,6 +121,7 @@ Your keyboard stays unchanged. Android sends and accepts clipboard changes while
 | [phonebridge-phone](phonebridge-phone/) | Complete Android dialer project, Gradle wrapper, resources and tests. |
 | [phonebridge](phonebridge/) | One Gradle project containing [Companion](phonebridge/app/), [standalone Share](phonebridge/share/) and their [shared library](phonebridge/sharing/). |
 | [phonebridge/backend](phonebridge/backend/) | Current C++ desktop daemon and CLI, radio and audio helpers, and tests. The earlier Python desktop implementation is also included in [phonebridge/desktop](phonebridge/desktop/). |
+| [desktop](desktop/) | Standalone Qt companion, application launcher runtime and native desktop notifications. |
 | [quickshell](quickshell/) | The custom shell, complete status bar, call cards, preview picker, QML, scripts, artwork and sounds. The bar starts from [shell.qml](quickshell/shell.qml). |
 | [packaging](packaging/) | Desktop packaging and installation, launcher, systemd units and release preparation. See the [publishing guide](RELEASING.md). |
 | [source-history](source-history/) | Original call-card bindings as a reverse patch and the bar’s historical maintenance scripts. |
@@ -136,7 +137,7 @@ Your keyboard stays unchanged. Android sends and accepts clipboard changes while
 
 Find the unsigned files in each module’s `build/outputs/apk/release/` directory. Sign all three with the same Android key using the SDK’s `apksigner`. Phone and Companion use signature-protected permissions, and co-installed Share delegates to the matching Companion. For local development, replace `assembleRelease` with `assembleDebug` in all three tasks and build using the same user account.
 
-**Desktop.** Install the runtime packages in the desktop guide plus `base-devel cmake ninja pkgconf`. These commands build the daemon and CLI and package them with the complete bar.
+**Desktop.** Install the runtime packages in the desktop guide plus `base-devel cmake ninja pkgconf`. These commands build the daemon and CLI and package both desktop interfaces. To run the standalone app directly against a running daemon, use `python3 -B desktop/app.py`.
 
 ```sh
 cmake -S phonebridge/backend -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -151,6 +152,7 @@ python3 -m venv --system-site-packages build/test-python
 build/test-python/bin/python -m pip install -r phonebridge/desktop/requirements.txt
 cmake -S phonebridge/backend -B build/native -DCOMPANION_TEST_PYTHON="$PWD/build/test-python/bin/python"
 ctest --test-dir build/native --output-on-failure
+python3 -B packaging/tests/desktop_ui.py
 ```
 
 ## Android signing

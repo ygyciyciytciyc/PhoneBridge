@@ -1,11 +1,10 @@
 import QtQuick
 import QtCore
-import Quickshell
-import Quickshell.Io
 import "GreetingPresets.js" as Presets
 
-Scope {
+Item {
     id: library
+    required property QtObject worker
     required property PhoneBook book
     readonly property var initial: ({greetings: Presets.greetings, globalId: "generic", assignments: {}, seconds: 60, beep: true})
     property var prefs: initial
@@ -90,29 +89,25 @@ Scope {
         if (busy) send({op:"cancel", token:token})
         token++; busy = false; recording = false; error = ""
     }
-    Process {
-        id: worker
-        command: ["python3","-B",Quickshell.shellPath("CallApp/voicemail_media.py")]
-        stdinEnabled: true
-        onStarted: { library.ready = true; for (const line of library.queue) write(line); library.queue = [] }
-        onExited: (code, status) => {
+    Connections {
+        target: library.worker
+        function onStarted() { library.ready = true; for (const line of library.queue) library.worker.write(line); library.queue = [] }
+        function onExited(code, status) {
             library.ready = false
             if (library.busy) library.error = "Greeting audio stopped. Please try again."
             library.busy = false; library.recording = false
         }
-        stdout: SplitParser {
-            onRead: line => {
-                let info
-                try { info = JSON.parse(line) } catch (e) { return }
-                if (info.token !== library.token) {
-                    if (info.event === "asset") library.discard(info.asset)
-                    return
-                }
-                if (info.event === "recording") { library.recording = true; return }
-                library.recording = false; library.busy = false
-                if (info.event === "asset") library.prepared(info.asset, info.duration)
-                else if (info.event === "error") library.error = info.text
+        function onLineRead(line) {
+            let info
+            try { info = JSON.parse(line) } catch (e) { return }
+            if (info.token !== library.token) {
+                if (info.event === "asset") library.discard(info.asset)
+                return
             }
+            if (info.event === "recording") { library.recording = true; return }
+            library.recording = false; library.busy = false
+            if (info.event === "asset") library.prepared(info.asset, info.duration)
+            else if (info.event === "error") library.error = info.text
         }
     }
 }

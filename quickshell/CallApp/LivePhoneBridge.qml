@@ -1,10 +1,12 @@
 import QtQuick
 import QtCore
-import Quickshell
-import Quickshell.Io
 
-Scope {
+Item {
     id: live
+    required property QtObject worker
+    required property string stateHome
+    signal noticeListReceived(var entries, bool announce)
+    function updateNotices(entries, announce) { notices = entries; noticeListReceived(entries, announce) }
     property bool connected: false
     property var calls: []
     property var notices: []
@@ -35,7 +37,7 @@ Scope {
     signal presentationRequested(string callId)
     signal pearResult(var result)
     signal preferencesChanged(string name)
-    function send(value) { if (bridge.running) bridge.write(JSON.stringify(value)+"\n") }
+    function send(value) { if (worker.running) worker.write(JSON.stringify(value)+"\n") }
     function action(type,payload) {
         if (!connected) { message = "PhoneBridge is disconnected."; return false }
         if (type.startsWith("call.") && desktop.callsArmed === false) { message = "Live calls are deferred for testing."; return false }
@@ -50,20 +52,24 @@ Scope {
                     || (current?.simId ? ringtones.find(t=>t.id==="sim:"+current.simId && t.available) : null)
                     || ringtones.find(t=>t.id==="default" && t.available)
         if (!row || !/^[A-Za-z0-9_-]{43}$/.test(row.hash)) return ""
-        return (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME")+"/.local/state")+"/phonebridge/assets/"+row.hash
+        return stateHome+"/phonebridge/assets/"+row.hash
     }
     Timer { interval: 1000; repeat: true; running: !!live.qr
         onTriggered: if(Date.now()/1000>live.expires) live.qr="" }
-    Process {
-        id: bridge; running: true; stdinEnabled:true
-        command:["python3","-B",Quickshell.shellPath("CallApp/phonebridge_client.py"),"widget"]
-        onExited: { live.connected=false; live.calls=[]; live.shareState={}; live.shareDiscovery={}; live.clipboardState={}; live.sharingNotice=""; restart.start() }
-        stdout: SplitParser { onRead: line=>{
+    Component.onCompleted: worker.running = true
+    Connections {
+        target: live.worker
+        function onExited(code, status) {
+            live.connected=false; live.calls=[]; live.shareState={}; live.shareDiscovery={}; live.clipboardState={}; live.sharingNotice=""
+            live.updateNotices([], false)
+            restart.start()
+        }
+        function onLineRead(line) {
             let m;try{m=JSON.parse(line)}catch(e){return}
             const d=m.data || {}
             if(m.event==="state"){
                 live.connected=!!d.connected; live.calls=d.calls || []; live.status=d.status||{};live.desktop=d.desktop||{};live.shareState=d.sharing||{};live.voice=d.voice||{};live.shareDiscovery=d.shareDiscovery||{};live.clipboardState=d.clipboard||{}
-                live.capabilities=d.capabilities||{};live.notices=d.notifications||[]
+                live.capabilities=d.capabilities||{};live.updateNotices(d.notifications||[], false)
                 if(live.videoId && !live.calls.some(c=>c.id===live.videoId && c.state==="ACTIVE" && c.videoState==="video" && !c.protected)) {live.videoId="";live.videoSource=""}
                 if(live.connected) live.qr=""
                 else {live.videoSource="";live.videoId="";live.upgradeId=""}
@@ -72,7 +78,7 @@ Scope {
             else if(m.event==="call.video.requested")live.upgradeId=d.callId||""
             else if(m.event==="call.video.changed" && live.upgradeId===d.callId)live.upgradeId=""
             else if(m.event==="call.audio.changed" && typeof d.muted==="boolean")live.handsetMuted=d.muted
-            else if(m.event==="notices")live.notices=d
+            else if(m.event==="notices")live.updateNotices(d, true)
             else if(m.event==="pear") live.pearResult(d)
             else if(m.event==="preferences.changed")live.preferencesChanged(d.name || "")
             else if(m.event==="present")live.presentationRequested(d.id)
@@ -85,7 +91,7 @@ Scope {
                     if(op==="p2p.choose")live.message=d.ok?"":live.sharingNotice
                 } else live.message=d.ok ? "" : (d.reason || "This action is unavailable on the connected phone.")
             }
-        } }
+        }
     }
-    Timer {id:restart;interval:2000;onTriggered:bridge.running=true}
+    Timer {id:restart;interval:2000;onTriggered:worker.running=true}
 }

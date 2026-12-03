@@ -32,7 +32,7 @@ For another version or a fresh clone, follow the [build instructions](README.md#
 | `PhoneBridge-Phone.apk` | `phonebridge-phone/app` |
 | `PhoneBridge-Companion.apk` | `phonebridge/app` |
 | `PhoneBridge-Share.apk` | `phonebridge/share` |
-| `PhoneBridge-Desktop-linux-x86_64.tar.gz` | `phonebridge/backend`, `quickshell` and the desktop packaging script |
+| `PhoneBridge-Desktop-linux-x86_64.tar.gz` | `phonebridge/backend`, `desktop`, `quickshell` and the desktop packaging script |
 
 For a stable release, sign all three APKs with one production key you control. Keep the keystore and its passwords outside the repository. Verify each final APK with `apksigner verify --print-certs FILE.apk` and compare the SHA-256 certificate fingerprints. Each preview records its development certificate and file checksums. [1.8.1 preview](docs/releases/1.8.1-preview.md) · [1.8 preview](docs/releases/1.8-preview.md) · [Initial preview](docs/releases/initial-preview.md)
 
