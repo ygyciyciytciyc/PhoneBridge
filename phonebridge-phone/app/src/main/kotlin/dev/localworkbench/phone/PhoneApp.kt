@@ -12,6 +12,7 @@ import java.util.UUID
 
 class PhoneApp:Application(){
     val book by lazy { PhoneData(this) }
+    internal val smsLedger by lazy { SmsLedger(this) }
     internal val spam by lazy { SpamProtection(this, book) }
     val calls by lazy { CallsState(this) }
     var localCalls: LocalCallService? by mutableStateOf(null)

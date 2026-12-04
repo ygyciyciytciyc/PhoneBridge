@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect the four installable PhoneBridge files for a GitHub Release."""
+"""Collect installable PhoneBridge assets for a GitHub Release."""
 
 import argparse
 import hashlib
@@ -16,9 +16,9 @@ FILES = (
 )
 
 
-def checksums(folder):
+def checksums(folder, files=FILES):
     lines = []
-    for name in FILES:
+    for name in files:
         path = folder / name
         if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Expected a nonempty regular file at {path}")
@@ -31,7 +31,9 @@ def checksums(folder):
 
 
 def prepare(builds, output):
-    expected = checksums(builds)
+    webcam = "PhoneBridge-Webcam.apk"
+    files = (*FILES, webcam) if (builds / webcam).exists() or (builds / webcam).is_symlink() else FILES
+    expected = checksums(builds, files)
     manifest = builds / "SHA256SUMS"
     if manifest.is_file():
         recorded = {}
@@ -39,7 +41,7 @@ def prepare(builds, output):
             fields = line.split(maxsplit=1)
             if len(fields) == 2:
                 name = fields[1].removeprefix("*").removeprefix("./")
-                if name in FILES:
+                if name in files:
                     if name in recorded:
                         raise ValueError(f"Duplicate checksum for {name} in {manifest}")
                     recorded[name] = fields[0].lower()
@@ -53,9 +55,9 @@ def prepare(builds, output):
         sums = output / "SHA256SUMS"
         if (output.is_dir() and not output.is_symlink()
                 and assets.is_dir() and not assets.is_symlink()
-                and {p.name for p in assets.iterdir()} == set(FILES)
+                and {p.name for p in assets.iterdir()} == set(files)
                 and sums.is_file() and not sums.is_symlink()
-                and sums.read_text(encoding="utf-8") == expected == checksums(assets)):
+                and sums.read_text(encoding="utf-8") == expected == checksums(assets, files)):
             return
         raise ValueError(f"{output} already exists and differs. Choose a new output directory.")
 
@@ -64,9 +66,9 @@ def prepare(builds, output):
         ready = Path(temp) / "release"
         assets = ready / "assets"
         assets.mkdir(parents=True)
-        for name in FILES:
+        for name in files:
             shutil.copyfile(builds / name, assets / name)
-        if checksums(assets) != expected:
+        if checksums(assets, files) != expected:
             raise ValueError("A build changed while it was being copied. Run the command again.")
         (ready / "SHA256SUMS").write_text(expected, encoding="utf-8")
         ready.rename(output)
@@ -75,7 +77,7 @@ def prepare(builds, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("builds", nargs="?", type=Path, default=ROOT / "releases",
-                        help="Folder containing the three signed APKs and Linux archive")
+                        help="Folder containing the signed APKs and Linux archive")
     parser.add_argument("output", nargs="?", type=Path, default=ROOT / "dist/github-release",
                         help="Output directory (an identical previous run is accepted)")
     args = parser.parse_args()
@@ -83,5 +85,5 @@ if __name__ == "__main__":
         prepare(args.builds, args.output)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
-    print(f"Upload the four files in {args.output / 'assets'}")
+    print(f"Release files are in {args.output / 'assets'}")
     print(f"SHA-256 checksums for the release notes are in {args.output / 'SHA256SUMS'}")

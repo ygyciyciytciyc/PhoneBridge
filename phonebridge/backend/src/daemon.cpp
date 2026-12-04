@@ -61,7 +61,7 @@ bool mediaFile(const QString &s) {
 } // namespace
 Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
     : store(s), link(l), files(l,test), enhanced(s,test), folders(s,l,runtime,test), clipboard(s,l,test), platform(!test), audio(!test), media(!test),
-      pear(s.home), isolated(test),
+      pear(s.home), automation(s, runtime, !test), isolated(test),
       armed(s.get("callsArmed").isEmpty() ? !defer
                                           : s.get("callsArmed") == "true") {
   settings =
@@ -81,6 +81,7 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
     }
   });
   connect(&shareRadio, &QProcess::finished, this, [this] { shareRadioState({}); });
+  automation.event = [this](const QString &kind, const Obj &data) { publish(kind,data); };
   ipc.setSocketOptions(QLocalServer::UserAccessOption);
   auto socket = runtime + "/control.sock";
   // A native lock protects peer instances. Refuse to unlink a live legacy
@@ -177,6 +178,7 @@ void Daemon::shutdown() {
   if (shuttingDown)
     return;
   shuttingDown = true;
+  automation.shutdown();
   // The bar may stay subscribed until the service exits. Detach its socket
   // callbacks while the subscriber sets and the rest of the daemon still exist.
   QObject::disconnect(&ipc, nullptr, this, nullptr);
@@ -450,6 +452,7 @@ void Daemon::refresh(bool force) {
     processCalls();
 }
 void Daemon::remoteGone() {
+  automation.disconnected();
   folders.disconnected();
   audio.setCallOwner({});
   clipboard.reset();
@@ -492,7 +495,11 @@ void Daemon::processCalls() {
   if (!enabled)
     next = {};
   auto p = isolated ? Obj{} : preferences("phone-ringtone");
-  media.conversation(enabled && !calls.isEmpty(), p);
+  automation.update(calls, status["desktopMode"].toBool() ? link.phone : QString{});
+  const bool pause = automation.pauseMedia();
+  const bool legacy = enabled && !calls.isEmpty() && p["pause"].toBool(true);
+  if (pause) { p["pause"] = true; p["resume"] = true; }
+  media.conversation(legacy || pause, p);
   if (next.isEmpty()) {
     if (!media.ringId.isEmpty())
       media.stopRing();
@@ -521,8 +528,10 @@ void Daemon::receive(const QString &t, const Obj &p, Done done) {
     return;
   }
   if (t == "device.status" || t == "device.capabilities") {
-    if (t == "device.status")
+    if (t == "device.status") {
       status = p;
+      processCalls();
+    }
     else {
       caps = p;
       const int n=p["maxFiles"].toInt(-1);
@@ -567,7 +576,7 @@ void Daemon::receive(const QString &t, const Obj &p, Done done) {
         done(false, "invalid-call");
         return;
       }
-      if (c["state"] != "DISCONNECTED")
+      if (c["state"] != "DISCONNECTED" && !ended.known(c["id"].toString()))
         fresh[c["id"].toString()] = c;
     }
     calls = fresh;
@@ -688,6 +697,14 @@ void Daemon::action(const QString &type, Obj p, Done done) {
     if (!caps["spamManagement"].toBool()) { done(false, "Spam management is unavailable on the phone"); return; }
     link.ask(type, p, done);
     return;
+  }
+  if (type == "sms.compose") {
+    if (!caps["smsDrafts"].toBool()) { done(false,"Enable desktop SMS drafts and notifications on the phone"); return; }
+    link.ask(type,p,done); return;
+  }
+  if (type == "contacts.edit") {
+    if (!caps["contactEditing"].toBool()) { done(false,"Enable contact editing on the phone"); return; }
+    link.ask(type,p,done); return;
   }
   if (remote.contains(type)) {
     link.ask(type, p, done);
@@ -877,6 +894,12 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
     }
     wifiPicker.start("/usr/bin/python3", {"-B", QCoreApplication::applicationDirPath()+"/wifi_p2p.py", "choose"});
     reply(outcome(true)); return;
+  }
+  if (op == "automation.get") { reply(automation.settings()); return; }
+  if (op == "automation.set") {
+    const auto result = automation.configure(p);
+    if (result["ok"].toBool()) processCalls();
+    reply(result); return;
   }
   if (op == "subscribe") {
     subscribers.insert(client);

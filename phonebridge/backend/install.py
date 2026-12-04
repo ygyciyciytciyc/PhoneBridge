@@ -33,6 +33,7 @@ ARCHIVE = PROJECT / "verification/native-backups"
 NAMES = (
     "PhoneCompanion.qml",
     "PhoneContacts.qml",
+    "BridgeMessages.qml",
     "PhoneDialPad.qml",
     "RingtoneAudio.qml",
     "BridgeCallCard.qml",
@@ -49,8 +50,8 @@ NAMES = (
 TRANSFER_QML = PROJECT.parent / "quickshell/CallApp/TransferNotice.qml"
 TRANSFER_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "transfer-notice.patch"))
 ENGINE_SETTINGS_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "file-engine-settings.patch"))
-SPAM_PATCHES = [("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / name))
-                for name in ("spam-settings.patch", "spam-events.patch")]
+FEATURE_PATCHES = [("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / name))
+                for name in ("spam-settings.patch", "spam-events.patch", "contact-messaging.patch")]
 
 
 def run(*a, **kw):
@@ -223,10 +224,11 @@ def install():
     file_accessory = (ROOT / "wifi/file_accessory.py").read_bytes()
     file_web = (ROOT / "wifi/file_web.py").read_bytes()
     file_rtc = (ROOT / "wifi/file_rtc.py").read_bytes()
+    automation_audio = (ROOT / "automation_audio.py").read_bytes()
     voice_routes = (ROOT / "voice_routes.py").read_bytes()
     share_radio = (ROOT / "share_bluetooth.py").read_bytes()
     clipboard_worker = (ROOT / "clipboard_wayland.py").read_bytes()
-    release_hash = sha("".join(sha(blob) for blob in (binary.read_bytes(), cli.read_bytes(), mount_helper.read_bytes(), p2p_helper, file_receiver, enhanced_files, file_accessory, file_web, file_rtc, voice_routes, share_radio, clipboard_worker)).encode())[:20]
+    release_hash = sha(automation_audio + "".join(sha(blob) for blob in (binary.read_bytes(), cli.read_bytes(), mount_helper.read_bytes(), p2p_helper, file_receiver, enhanced_files, file_accessory, file_web, file_rtc, voice_routes, share_radio, clipboard_worker)).encode())[:20]
     release = Path.home() / ".local/lib/phonebridge/releases" / release_hash
     # Keep history across binary upgrades. Refuse to overwrite an unrelated command or unit alias.
     if BIN.exists() and not BIN.is_symlink():
@@ -242,9 +244,9 @@ def install():
         temp = Path(tmp)
         for n in NAMES:
             shutil.copy2(WIDGET / n, temp / n)
-        for spam_patch in reversed(SPAM_PATCHES):
-            if subprocess.run([*spam_patch, "--dry-run", "--reverse"], cwd=temp, capture_output=True).returncode == 0:
-                run(*spam_patch, "--reverse", cwd=temp)
+        for feature_patch in reversed(FEATURE_PATCHES):
+            if subprocess.run([*feature_patch, "--dry-run", "--reverse"], cwd=temp, capture_output=True).returncode == 0:
+                run(*feature_patch, "--reverse", cwd=temp)
         if subprocess.run([*ENGINE_SETTINGS_PATCH, "--dry-run", "--reverse"], cwd=temp, capture_output=True).returncode == 0:
             run(*ENGINE_SETTINGS_PATCH, "--reverse", cwd=temp)
         if subprocess.run([*TRANSFER_PATCH, "--dry-run", "--reverse"], cwd=temp, capture_output=True).returncode == 0:
@@ -302,8 +304,8 @@ def install():
                   for name in ("pear_ringtone.py", "PhoneSharing.qml")}
         run(*TRANSFER_PATCH, cwd=temp)
         run(*ENGINE_SETTINGS_PATCH, cwd=temp)
-        for spam_patch in SPAM_PATCHES:
-            run(*spam_patch, cwd=temp)
+        for feature_patch in FEATURE_PATCHES:
+            run(*feature_patch, cwd=temp)
         extras[WIDGET / "SpamSettings.qml"] = (TRANSFER_QML.parent / "SpamSettings.qml").read_bytes()
         extras[WIDGET / TRANSFER_QML.name] = TRANSFER_QML.read_bytes()
         extras.update({dest:(ROOT/"wireplumber"/dest.name).read_bytes() for dest in WP_FILES})
@@ -362,6 +364,7 @@ def install():
             managed_file(release / "file_accessory.py",file_accessory,0o700)
             managed_file(release / "file_web.py",file_web,0o600)
             managed_file(release / "file_rtc.py",file_rtc,0o600)
+            managed_file(release / "automation_audio.py",automation_audio,0o700)
             managed_file(release / "voice_routes.py",voice_routes,0o700)
             managed_file(release / "share_bluetooth.py",share_radio,0o700)
             managed_file(release / "clipboard_wayland.py",clipboard_worker,0o700)

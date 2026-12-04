@@ -31,7 +31,26 @@ fun kindLabel(type:Int) = when(type) {
     Calls.ANSWERED_EXTERNALLY_TYPE->"Answered elsewhere"; else->"Call"
 }
 class PhoneData(val ctx:Context){
+    internal val journal by lazy { CallJournal(ctx.applicationContext) }
     private val cr=ctx.contentResolver
+    internal fun relatedNumbers(number: String): List<String> {
+        if (number.isBlank() || !ctx.granted(READ_CONTACTS)) return listOf(number)
+        val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
+        val ids = cr.query(uri, arrayOf(ContactsContract.PhoneLookup._ID), null, null, null)?.use { c ->
+            buildSet { while (c.moveToNext()) add(c.str(0)) }
+        }.orEmpty()
+        // A shared number is ambiguous. Keep that number's notes separate from either person's other lines.
+        val id = ids.singleOrNull() ?: return listOf(number)
+        return cr.query(Phone.CONTENT_URI, arrayOf(Phone.NUMBER), Phone.CONTACT_ID+"=?", arrayOf(id), null)?.use { c ->
+            buildSet { add(number); while (c.moveToNext()) add(c.str(0)) }.toList()
+        } ?: listOf(number)
+    }
+    internal fun exportCsv(to: Uri): Int {
+        check(ctx.granted(READ_CALL_LOG))
+        val calls = history()
+        cr.openOutputStream(to, "wt")!!.bufferedWriter().use { journal.writeCsv(it, calls) }
+        return calls.size
+    }
     val prefs=ctx.getSharedPreferences("phone",Context.MODE_PRIVATE)
     fun lastOutgoing(): String {
         val saved = prefs.getString("lastDial", "").orEmpty()
@@ -96,6 +115,7 @@ class PhoneData(val ctx:Context){
             while(c.moveToNext())rows.put(JSONObject().apply {columns.forEachIndexed { i,k-> if(!c.isNull(i))put(k,c.str(i)) }})
         } ?: error("Call history unavailable")
         val backup=JSONObject().put("format","PhoneBridgePhone/1").put("calls",rows)
+            .put("notes", JSONArray(journal.search().map { it.json() }))
         cr.openOutputStream(to,"wt")!!.bufferedWriter().use {it.write(backup.toString())}
         return rows.length()
     }
@@ -118,11 +138,19 @@ class PhoneData(val ctx:Context){
                 put(Calls.NEW,0);put(Calls.IS_READ,1)
             }
         }
+        val entries = doc.optJSONArray("notes") ?: JSONArray()
+        require(entries.length() <= 100000)
+        val notes = (0 until entries.length()).map { index ->
+            val o = entries.getJSONObject(index)
+            JournalNote(o.getString("number"),o.getString("call"),o.getString("name"),o.getString("note"),
+                o.getString("tags"),o.getLong("updated")).also(journal::validate)
+        }
         var imported=0
         validated.filter { seen.add(it.first) }.chunked(100).forEach { batch ->
             val ops=ArrayList(batch.map {ContentProviderOperation.newInsert(Calls.CONTENT_URI).withValues(it.second).build()})
             cr.applyBatch(android.provider.CallLog.AUTHORITY,ops);imported+=batch.size
         }
+        notes.forEach { journal.save(it, overwrite = false) }
         return imported
     }
 }

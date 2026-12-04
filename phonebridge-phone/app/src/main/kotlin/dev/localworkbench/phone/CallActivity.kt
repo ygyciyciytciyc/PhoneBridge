@@ -84,6 +84,22 @@ class CallActivity:ComponentActivity(){
     };if(localCamera)localCamera=false else if(a.cameraGranted)localCamera=true else {desiredCam=true;a.camera.launch(CAMERA)}}
     var seconds by remember(e.id){mutableLongStateOf(0)}
     LaunchedEffect(e.id,e.state,d.connectTimeMillis){while(e.state==Call.STATE_ACTIVE && d.connectTimeMillis>0){seconds=((System.currentTimeMillis()-d.connectTimeMillis)/1000).coerceAtLeast(0);delay(500)}}
+    val keyguard = a.getSystemService(android.app.KeyguardManager::class.java)
+    var unlocked by remember { mutableStateOf(!keyguard.isDeviceLocked) }
+    DisposableEffect(a) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { unlocked = !keyguard.isDeviceLocked && intent.action != Intent.ACTION_SCREEN_OFF }
+        }
+        a.registerReceiver(receiver, IntentFilter().apply { addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) }, Context.RECEIVER_NOT_EXPORTED)
+        onDispose { a.unregisterReceiver(receiver) }
+    }
+    val callerNumber = e.number
+    val showNote = unlocked && e.incoming && callerNumber.isNotBlank() && !e.emergency(a)
+    val contactNote by key(callerNumber,showNote) { produceState("", callerNumber, showNote) {
+        if (showNote) value = withContext(Dispatchers.IO) {
+            runCatching { app.book.journal.incoming(app.book.relatedNumbers(callerNumber)) }.getOrDefault("")
+        }
+    } }
     val prefs=app.book.prefs
     BackHandler(enabled=!a.pip){if(tray.isNotEmpty())tray="" else a.minimize()}
     if (video) VideoSurfaces(a, e, localCamera && a.cameraGranted && app.localCalls?.desktopVideoEnabled != true, front)
@@ -102,7 +118,7 @@ class CallActivity:ComponentActivity(){
             else screened.reason.takeIf { it.isNotBlank() }?.let {
                 Reputation(if (screened.score > 0) "$it · Risk ${screened.score}/100" else it, if (screened.score >= 65) 1 else 0)
             }
-        }, seconds = seconds, muted = s.muted,
+        }, contactNote = if (showNote) contactNote else "", seconds = seconds, muted = s.muted,
         video = video, offeredVideo = e.isVideo, cameraOn = localCamera, canHold = d.can(Call.Details.CAPABILITY_HOLD),
         canVideo = e.call.videoCall != null && (d.can(Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_TX) || d.can(Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_RX)),
         canReply = d.can(Call.Details.CAPABILITY_RESPOND_VIA_TEXT), calls = s.entries.size,

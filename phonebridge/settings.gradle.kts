@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "PhoneBridge"
-include(":app", ":sharing", ":share")
+include(":app", ":sharing", ":share", ":webcam")

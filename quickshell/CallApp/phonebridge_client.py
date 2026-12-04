@@ -105,7 +105,7 @@ async def widget():
                         raise ValueError("An import is already running")
                     import_job = asyncio.create_task(report_spam_import(msg["url"]))
                     continue
-                if operation.startswith("spam."):
+                if operation.startswith("spam.") or operation in ("contacts.edit", "sms.compose"):
                     msg.setdefault("id", str(uuid.uuid4()))
                 if msg.get("op")=="action":msg.setdefault("id",str(uuid.uuid4()))
                 if msg.get("op")=="invite":emit({"event":"pairing","data":await qr()})

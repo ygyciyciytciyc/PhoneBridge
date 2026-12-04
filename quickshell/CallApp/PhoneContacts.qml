@@ -47,6 +47,43 @@ Item {
         }
         PhoneText { Layout.fillWidth: true; text: view.results.length + (view.results.length === 1 ? " contact" : " contacts"); color: Theme.muted; font.pixelSize: 11 }
     }
+    Dialog {
+        id: editor; title: "Edit contact"; modal: true; anchors.centerIn: Overlay.overlay
+        width: Math.min(340, view.width - 12)
+        property var target: null
+        property string error: ""
+        property bool saving: false
+        closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
+        contentItem: ColumnLayout {
+            Label { text: "Name" }
+            TextField { id: editName; objectName: "edit-contact-name"; Layout.fillWidth: true; maximumLength: 256 }
+            Label { text: "Phone number" }
+            TextField { id: editNumber; objectName: "edit-contact-number"; Layout.fillWidth: true; maximumLength: 64 }
+            Label { visible: editor.error !== ""; text: editor.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            RowLayout {
+                Button { text: "Cancel"; objectName: "edit-contact-cancel"; enabled: !editor.saving; onClicked: editor.close() }
+                Button { objectName: "edit-contact-save"; text: editor.saving ? "Saving…" : "Save"; enabled: !editor.saving && !!editName.text.trim() && (!!editNumber.text.trim() || !editor.target?.number)
+                    onClicked: {
+                        if (!view.book.editContact(editor.target, editName.text, editNumber.text)) editor.error = "Check the name, number and connection."
+                        else if (editor.target.contactId) editor.saving = true
+                        else { editor.close(); view.selected(editNumber.text.trim()) }
+                    }
+                }
+            }
+        }
+        Connections {
+            target: view.book.live
+            function onContactEditFinished(ok, reason) {
+                if (!editor.saving) return
+                editor.saving = false
+                if (ok) { editor.close(); view.selected(editNumber.text.trim()) }
+                else editor.error = reason || "The phone could not save this contact."
+            }
+            function onConnectedChanged() {
+                if (!view.book.live.connected && editor.opened && editor.target?.contactId) { editor.saving = false; editor.close() }
+            }
+        }
+    }
     Rectangle { id: divider; x: contactList.width + view.gutter; width: 1; height: parent.height; color: "#474355" }
     Item {
         anchors.left: divider.right; anchors.leftMargin: view.gutter
@@ -67,6 +104,11 @@ Item {
             PhoneText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: view.person?.name || ""; font.pixelSize: 22; font.weight: Font.DemiBold }
             PhoneText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: view.person?.number || "No phone number"; color: Theme.muted; font.features: {"tnum":1} }
             Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
+            CallButton {
+                Layout.fillWidth: true; text: "Edit contact"; objectName: "edit-contact"; implicitHeight: 32
+                enabled: !!view.person && (!view.person.contactId || (view.book.live.connected && !!view.book.live.capabilities.contactEditing && (!view.person.number || !!view.person.dataId)))
+                onClicked: { editor.target = view.person; editName.text = view.person.name; editNumber.text = view.person.original || view.person.number; editor.error = ""; editor.open() }
+            }
             PhoneDialActions { Layout.fillWidth: true; enabled: view.available && !!view.person?.number; prefix: "contact"; compact: view.width < 440; onDial: mode => view.dial(mode,view.person.number) }
             CallButton { Layout.fillWidth: true; enabled: !!view.person?.number; symbol: "more"; text: "Quick actions"; implicitHeight: 33; objectName: "open-quick"; onClicked: view.quick(view.person.number) }
         }

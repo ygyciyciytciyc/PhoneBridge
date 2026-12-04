@@ -30,7 +30,7 @@ internal data class CallFaceState(
     val muted: Boolean = false, val video: Boolean = false, val offeredVideo: Boolean = false,
     val cameraOn: Boolean = false, val canHold: Boolean = false, val canVideo: Boolean = false,
     val canReply: Boolean = false, val calls: Int = 1, val compact: Boolean = false,
-    val swipeAnswer: Boolean = false, val message: String = ""
+    val swipeAnswer: Boolean = false, val message: String = "", val contactNote: String = ""
 ) {
     val incoming get() = state == Call.STATE_RINGING || state == Call.STATE_SIMULATED_RINGING
     val status get() = if (state == Call.STATE_ACTIVE) "In call  ·  " + elapsedLabel(seconds) else phaseLabel(state)
@@ -83,6 +83,7 @@ private fun CallerIdentity(call: CallFaceState, style: DialerStyle, small: Boole
             .padding(horizontal = 16.dp, vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(call.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
             Text(call.status, color = Color(0xffe6e9e9), fontSize = 13.sp)
+            if (call.incoming && call.contactNote.isNotEmpty()) Text(call.contactNote, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         return
     }
@@ -124,6 +125,14 @@ private fun CallerIdentity(call: CallFaceState, style: DialerStyle, small: Boole
         if (call.number.isNotBlank() && call.number != call.name) Text(call.number, Modifier.padding(top = 4.dp),
             color = if (media) palette.onSurface else palette.onSurfaceVariant, fontSize = 17.sp, textAlign = TextAlign.Center,
             style = LocalTextStyle.current.copy(shadow = textShadow, textDirection = TextDirection.Ltr))
+        if (call.incoming && call.contactNote.isNotEmpty()) {
+            Surface(shape = RoundedCornerShape(12.dp), color = palette.surfaceContainerHigh, modifier = Modifier.padding(top = 8.dp)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
+                    Text("Contact note", color = palette.primary, style = MaterialTheme.typography.labelSmall)
+                    Text(call.contactNote, color = palette.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
         call.reputation?.let { reputation ->
             Text(reputation.label + if (reputation.level > 0) " · Spam warning" else "", Modifier.padding(top = 6.dp),
                 color = if (reputation.level > 0) palette.error else palette.onSurface,

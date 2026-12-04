@@ -79,6 +79,16 @@ These are the two call cards rendered by the packaged bar with a test caller.
 | --- | --- |
 | ![Ringing card with Answer and Decline](images/incoming-call.png) | ![Active call with controls and End call](images/active-call.png) |
 
+## Wireless webcam and microphone
+
+Install the standalone receiver with `python3 install.py --frontend webcam`. It has its own application launcher, **PhoneBridge Webcam**. On CachyOS it uses PySide6, PyGObject, NetworkManager, GStreamer WebRTC, libnice, the GStreamer good/bad/base and libav plugins, PipeWire and v4l2loopback. Install `gst-plugin-rsrtp` for AV1. Load the loopback module before a camera session.
+
+```sh
+sudo modprobe v4l2loopback devices=1 video_nr=42 exclusive_caps=1 'card_label=PhoneBridge Webcam'
+```
+
+In the Android **PhoneBridge Webcam** app, choose the inputs and format, then tap **Start session**. Open the desktop receiver and enter the code. If the phone is using an existing Wi-Fi Direct group, paste **Copy connection details** or join that group and enter the displayed address. Keep the handset app open. In OBS, Discord or a conferencing app, select **PhoneBridge Webcam** as the camera and **PhoneBridge Microphone** as the input after streaming starts. The desktop restores the previous Wi-Fi connection when the session ends.
+
 ## Connect a phone
 
 1. Install **PhoneBridge Phone** and **PhoneBridge Companion** on the handset. Select PhoneBridge Phone in **Settings → Apps → Choose default apps → Phone app**.

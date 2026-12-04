@@ -36,6 +36,8 @@ Item {
     readonly property bool incoming: !!current && ["INCOMING","RINGING"].includes(current.state) && current.direction !== "outgoing"
     signal presentationRequested(string callId)
     signal spamEvent(string event, var data)
+    signal smsDraftFinished(bool ok, string reason)
+    signal contactEditFinished(bool ok, string reason)
     signal pearResult(var result)
     signal preferencesChanged(string name)
     function send(value) { if (worker.running) worker.write(JSON.stringify(value)+"\n") }
@@ -90,6 +92,8 @@ Item {
             else if(m.event==="pairing"){live.qr=""; live.expires=d.expires;live.qr="file://"+d.path+"?t="+Date.now()}
             else if(m.event==="result"){
                 const op=d.operation || ""
+                if (op === "sms.compose") live.smsDraftFinished(!!d.ok, d.reason || "")
+                if (op === "contacts.edit") live.contactEditFinished(!!d.ok, d.reason || "")
                 if (op.startsWith("files.") || op.startsWith("clipboard.") || op==="p2p.choose") {
                     live.sharingNotice=d.ok ? (op==="clipboard.push"?"Clipboard sent.":op==="files.name"?"PC sharing name saved.":"")
                                              : (d.reason || "The sharing action could not be completed.")

@@ -217,12 +217,18 @@ private val StrokeColor=Color(0xff343e46)
         }
         "Data sync"->{
             Feature("Contacts","Names, phone numbers, favorites and contact photos",p.contacts){v->b.set{it.copy(contacts=v)};if(v)a.permissions(READ_CONTACTS)}
+            if (p.contacts) Feature("Allow desktop contact editing","Let the paired desktop edit names and numbers",p.desktopContactEdits && b.permissions.has(WRITE_CONTACTS)){ v ->
+                b.set { it.copy(desktopContactEdits=v) }; if (v) a.permissions(WRITE_CONTACTS)
+            }
             Feature("Call history","Use observed calls when Android history is restricted",p.history){v->b.set{it.copy(history=v)}}
             Feature("Ringtones","Export accessible phone ringtones to this desktop",p.ringtones){v->b.set{it.copy(ringtones=v)}}
             if(p.history) Action("Request Android call history"){a.permissions(READ_CALL_LOG)}
             Action("Sync enabled data now"){listOf("contacts","history","ringtone").forEach {b.sync.request(it,true)}}
         }
         "Messages"->{
+            Feature("Desktop SMS drafts","Review new desktop messages in PhoneBridge Phone before sending",p.desktopSmsDrafts) { value ->
+                b.set { it.copy(desktopSmsDrafts=value) }; if (value) a.permissions(POST_NOTIFICATIONS)
+            }
             Feature("Notification sync","Share notifications from selected apps",p.notifications){v->b.set{it.copy(notifications=v)}}
             var input by remember(p.notificationApps){mutableStateOf(p.notificationApps.sorted().joinToString(", "))}
             OutlinedTextField(input,{input=it},label={Text("Allowed app package names")},modifier=Modifier.fillMaxWidth())

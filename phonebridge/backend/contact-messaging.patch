@@ -1,0 +1,169 @@
+--- a/BridgeMessages.qml
++++ b/BridgeMessages.qml
+@@ -1,4 +1,5 @@
+ import QtQuick
+ import QtQuick.Controls
++import QtCore
+ import QtQuick.Layouts
+ import qs.StatusbarApp.BarTheme
+@@ -8,5 +9,52 @@ ColumnLayout {
+     property string replyId:""
+     property string replyAction:""
+-    PhoneText {text:"Phone notifications";font.pixelSize:18;font.weight:Font.DemiBold}
++    Settings {
++        id: draft
++        category: "sms-composer"
++        location: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + "/quickshell/phone-companion.ini"
++        property string recipients: ""
++        property string body: ""
++    }
++    property bool pending: false
++    property string feedback: ""
++    RowLayout {
++        Layout.fillWidth: true
++        PhoneText {text:"Messages";font.pixelSize:18;font.weight:Font.DemiBold;Layout.fillWidth:true}
++        CallButton {text:"Compose SMS";objectName:"compose-sms";onClicked:{ page.feedback=""; composer.open() }}
++    }
++    Dialog {
++        id: composer; title: "Compose SMS"; anchors.centerIn: Overlay.overlay; modal: true
++        width: Math.min(410,page.width-8)
++        closePolicy: page.pending ? Popup.NoAutoClose : Popup.CloseOnEscape
++        contentItem: ColumnLayout {
++            Label { text:"Recipients" }
++            TextField { id: addresses; objectName:"sms-recipients"; Layout.fillWidth:true; maximumLength:1000
++                placeholderText:"Phone numbers, separated by commas"; text:draft.recipients; onTextEdited:draft.recipients=text }
++            Label { text:"Message" }
++            ScrollView { Layout.fillWidth:true; Layout.preferredHeight:100
++                TextArea { id:body;objectName:"sms-body";wrapMode:TextEdit.Wrap;text:draft.body;onTextChanged:{if(text.length>8000)remove(8000,length);draft.body=text} }
++            }
++            Label { Layout.fillWidth:true;wrapMode:Text.Wrap
++                text:page.feedback || (!page.live.connected ? "Draft saved on this PC. Connect the phone to continue."
++                    : !page.live.capabilities.smsDrafts ? "Enable Desktop SMS drafts in Companion → Messages on the phone."
++                    : "The phone will show a notification to review and send this SMS.") }
++            RowLayout {
++                Button { text:"Close";enabled:!page.pending;onClicked:composer.close() }
++                Button { text:page.pending ? "Sending draft…" : "Review on phone";objectName:"sms-review"
++                    enabled:!page.pending && page.live.connected && !!page.live.capabilities.smsDrafts && !!draft.body.trim() && !!draft.recipients.trim()
++                    onClicked:{page.pending=true;page.feedback="";page.live.send({op:"sms.compose",payload:{recipients:draft.recipients,body:draft.body}})}
++                }
++            }
++        }
++        Connections {
++            target:page.live
++            function onSmsDraftFinished(ok,reason) {
++                page.pending=false
++                page.feedback=ok ? "Draft ready. Tap the PhoneBridge notification on your phone." : (reason || "The phone could not receive this draft.")
++            }
++            function onConnectedChanged(){ if(!page.live.connected) page.pending=false }
++        }
++    }
++    PhoneText {text:"Phone notifications";font.weight:Font.DemiBold}
+     PhoneText {visible:!live.notices.length;text:live.connected?"No shared notifications":"PhoneBridge is disconnected";color:Theme.muted}
+     ListView {Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:live.notices;spacing:8
+--- a/LivePhoneBridge.qml
++++ b/LivePhoneBridge.qml
+@@ -37,4 +37,6 @@ Item {
+     signal presentationRequested(string callId)
+     signal spamEvent(string event, var data)
++    signal smsDraftFinished(bool ok, string reason)
++    signal contactEditFinished(bool ok, string reason)
+     signal pearResult(var result)
+     signal preferencesChanged(string name)
+@@ -91,4 +93,6 @@ Item {
+             else if(m.event==="result"){
+                 const op=d.operation || ""
++                if (op === "sms.compose") live.smsDraftFinished(!!d.ok, d.reason || "")
++                if (op === "contacts.edit") live.contactEditFinished(!!d.ok, d.reason || "")
+                 if (op.startsWith("files.") || op.startsWith("clipboard.") || op==="p2p.choose") {
+                     live.sharingNotice=d.ok ? (op==="clipboard.push"?"Clipboard sent.":op==="files.name"?"PC sharing name saved.":"")
+--- a/PhoneBook.qml
++++ b/PhoneBook.qml
+@@ -17,5 +17,5 @@ Item {
+     property var favoriteOverrides: ({})
+     readonly property var remoteContacts: live.contacts.reduce((all,row)=>all.concat((row.numbers?.length ? row.numbers : [{}]).map((n,index)=>({
+-        contactId:row.id,
++        contactId:row.id, lookup:row.lookup, updatedAt:row.updatedAt, dataId:n.dataId, originalName:row.name || "",
+         name:row.name||n.raw||"Unnamed contact", number:n.normalized||n.raw||"", original:n.raw, label:n.label,
+         photo:row.photo||"", favorite:favoriteOverrides[key(n.normalized||n.raw)] ?? !!row.favorite, tone:index%6}))),[])
+@@ -69,4 +69,18 @@ Item {
+         return true
+     }
++    function editContact(person, name, number) {
++        const label = name.trim(), value = number.trim(), original = person.original || person.number || ""
++        if (!label || (value !== original && !dialable(value))) return false
++        if (person.contactId) {
++            if (!live.connected || !live.capabilities.contactEditing || (!!person.number && !person.dataId)) return false
++            live.send({op:"contacts.edit", payload:{id:String(person.contactId), lookup:person.lookup, updatedAt:person.updatedAt,
++                dataId:String(person.dataId || ""), originalName:person.originalName, originalNumber:original, name:label, number:value}})
++        } else {
++            if (key(value) !== key(person.number) && book.person(value)) return false
++            write("contacts", localContacts.map(p => key(p.number) === key(person.number)
++                ? Object.assign({}, p, {name:label, number:value}) : p))
++        }
++        return true
++    }
+     function favorite(number) {
+         const remote=remoteContacts.find(p=>key(p.number)===key(number))
+--- a/PhoneContacts.qml
++++ b/PhoneContacts.qml
+@@ -48,4 +48,41 @@ Item {
+         PhoneText { Layout.fillWidth: true; text: view.results.length + (view.results.length === 1 ? " contact" : " contacts"); color: Theme.muted; font.pixelSize: 11 }
+     }
++    Dialog {
++        id: editor; title: "Edit contact"; modal: true; anchors.centerIn: Overlay.overlay
++        width: Math.min(340, view.width - 12)
++        property var target: null
++        property string error: ""
++        property bool saving: false
++        closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
++        contentItem: ColumnLayout {
++            Label { text: "Name" }
++            TextField { id: editName; objectName: "edit-contact-name"; Layout.fillWidth: true; maximumLength: 256 }
++            Label { text: "Phone number" }
++            TextField { id: editNumber; objectName: "edit-contact-number"; Layout.fillWidth: true; maximumLength: 64 }
++            Label { visible: editor.error !== ""; text: editor.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
++            RowLayout {
++                Button { text: "Cancel"; objectName: "edit-contact-cancel"; enabled: !editor.saving; onClicked: editor.close() }
++                Button { objectName: "edit-contact-save"; text: editor.saving ? "Saving…" : "Save"; enabled: !editor.saving && !!editName.text.trim() && (!!editNumber.text.trim() || !editor.target?.number)
++                    onClicked: {
++                        if (!view.book.editContact(editor.target, editName.text, editNumber.text)) editor.error = "Check the name, number and connection."
++                        else if (editor.target.contactId) editor.saving = true
++                        else { editor.close(); view.selected(editNumber.text.trim()) }
++                    }
++                }
++            }
++        }
++        Connections {
++            target: view.book.live
++            function onContactEditFinished(ok, reason) {
++                if (!editor.saving) return
++                editor.saving = false
++                if (ok) { editor.close(); view.selected(editNumber.text.trim()) }
++                else editor.error = reason || "The phone could not save this contact."
++            }
++            function onConnectedChanged() {
++                if (!view.book.live.connected && editor.opened && editor.target?.contactId) { editor.saving = false; editor.close() }
++            }
++        }
++    }
+     Rectangle { id: divider; x: contactList.width + view.gutter; width: 1; height: parent.height; color: "#474355" }
+     Item {
+@@ -68,4 +105,9 @@ Item {
+             PhoneText { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: view.person?.number || "No phone number"; color: Theme.muted; font.features: {"tnum":1} }
+             Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
++            CallButton {
++                Layout.fillWidth: true; text: "Edit contact"; objectName: "edit-contact"; implicitHeight: 32
++                enabled: !!view.person && (!view.person.contactId || (view.book.live.connected && !!view.book.live.capabilities.contactEditing && (!view.person.number || !!view.person.dataId)))
++                onClicked: { editor.target = view.person; editName.text = view.person.name; editNumber.text = view.person.original || view.person.number; editor.error = ""; editor.open() }
++            }
+             PhoneDialActions { Layout.fillWidth: true; enabled: view.available && !!view.person?.number; prefix: "contact"; compact: view.width < 440; onDial: mode => view.dial(mode,view.person.number) }
+             CallButton { Layout.fillWidth: true; enabled: !!view.person?.number; symbol: "more"; text: "Quick actions"; implicitHeight: 33; objectName: "open-quick"; onClicked: view.quick(view.person.number) }
+--- a/phonebridge_client.py
++++ b/phonebridge_client.py
+@@ -106,5 +106,5 @@ async def widget():
+                     import_job = asyncio.create_task(report_spam_import(msg["url"]))
+                     continue
+-                if operation.startswith("spam."):
++                if operation.startswith("spam.") or operation in ("contacts.edit", "sms.compose"):
+                     msg.setdefault("id", str(uuid.uuid4()))
+                 if msg.get("op")=="action":msg.setdefault("id",str(uuid.uuid4()))

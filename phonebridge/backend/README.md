@@ -39,6 +39,34 @@ If Samsung Phone is selected instead, Companion can use the separate call-screen
 
 Call signaling crosses the direct Wi-Fi link. Android provides the phone's call-audio endpoints. PhoneBridge Phone asks the widget to confirm that its incoming card is visible for this call before keeping the locked handset asleep. If presentation is lost while ringing, Phone restores its local alert. [Android call-screening response](https://developer.android.com/reference/android/telecom/CallScreeningService.CallResponse.Builder#setSilenceCall(boolean))
 
+## Call automation
+
+Run `companionctl watch` to subscribe to local IPC events. `companionctl automation.get` returns the rules, private scripts directory, and audio policy currently requested by active calls. To install rules, save a JSON file and run `companionctl automation.set - < rules.json`. The daemon validates and persists the whole file. An empty `{"rules":[]}` disables custom actions. Existing ringtone and media preferences still work without rules.
+
+```json
+{
+  "rules": [
+    {
+      "on": "call.incoming",
+      "match": {"provider": "cellular"},
+      "actions": [
+        {"type": "media.pause"},
+        {"type": "audio.switch", "output": "alsa_output.your_headset"},
+        {"type": "audio.duck", "application": "Music Player", "percent": 25},
+        {"type": "lua", "file": "ring.lua"}
+      ]
+    },
+    {"on": "call.ended", "actions": [{"type": "fish", "file": "finished.fish"}]}
+  ]
+}
+```
+
+Use actual PipeWire node names from `wpctl status -n` for `output` or `input`. Ducking matches the exact PipeWire application name, ID, or process binary and scales each playback channel by the specified percentage. New matching streams join an active call. With overlapping calls, the newest matching route and lowest matching volume percentage apply. When the last owner releases a setting, the worker restores its prior value and preserves subsequent manual adjustments. Unconfigured device defaults return to automatic selection.
+
+Scripts are local files in the `scripts` directory reported by `automation.get`. Install `lua` or `fish` for the languages you use. Each invocation receives one JSON object on stdin with `event` and `call`, plus `PHONEBRIDGE_EVENT`, `PHONEBRIDGE_CALL_ID` and `PHONEBRIDGE_NUMBER` environment variables. A script runs for up to ten seconds. Script outcomes and audio errors appear in `companionctl watch`.
+
+For example, `ring.lua` can run `local event = os.getenv("PHONEBRIDGE_EVENT")` and use Lua’s standard libraries. A `finished.fish` script can run `notify-send "PhoneBridge" "Call ended"`. Rules support `call.incoming`, `call.active`, `call.ended` and `call.lost`. A disconnect triggers `call.lost`. An empty match accepts all eligible calls, or match exact `provider`, `direction`, `number` or `simId` values. Desktop Mode must be active on the authenticated phone. The engine skips protected calls and reconciles incoming snapshots when a connection resumes.
+
 ## Media and stored data
 
 Existing desktop ringtone settings support synchronized audio, imported files, built-ins and Pear. Previews last 20 seconds and Pear excerpts can start up to 240 seconds into a song. Greeting recording, file import, text-to-speech, per-number defaults and playback of saved messages are local desktop features. Call-audio injection and collection are unavailable over the direct Wi-Fi link.

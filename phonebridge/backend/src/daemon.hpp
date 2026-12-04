@@ -1,5 +1,6 @@
 #pragma once
 #include "link.hpp"
+#include "automation.hpp"
 #include "files.hpp"
 #include "remote_mount.hpp"
 #include "enhanced.hpp"
@@ -25,6 +26,7 @@ private:
   Audio audio;
   Media media;
   Pear pear;
+  CallAutomation automation;
   bool isolated, armed, controlBusy = false, shuttingDown = false;
   QLocalServer ipc;
   QSet<QLocalSocket *> subscribers, presenters;

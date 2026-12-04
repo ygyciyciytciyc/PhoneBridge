@@ -24,6 +24,18 @@ Open **Settings → Caller ID and blocking** on the phone. **Warn** is the defau
 
 On a paired PC, open **Settings → Spam protection** in the standalone companion or Quickshell panel. The desktop can change screening options, manage personal rules, import or remove a list, and preview a number. Enable Desktop Mode and Cellular calls in Companion and select PhoneBridge Phone as the default dialer. Both interfaces edit the same policy on the phone.
 
+## Call journal and SMS
+
+Open **⋮ → Call journal** to search names, numbers, conversation notes and comma-separated tags. Open **Contact journal** from a contact or a visible number in Recents to see call counts, talk time, and notes across that contact’s saved numbers. Tap a dated call to annotate that conversation. The unlocked incoming call screen shows the contact note, or the latest call note when there is no general note.
+
+The **Missed queue** groups outstanding calls. **Mark handled** clears the displayed occurrences. A later missed call puts that caller back in the queue. Marking a call handled keeps it in Android call history. Existing desktop follow-up reminders remain available under **Quick actions**.
+
+**Settings → Backup and restore** includes CSV export and the existing JSON backup. Both include journal entries. Restoring JSON recovers missing notes and keeps newer local edits. CSV quotes multiline text and protects numbers and text beginning with spreadsheet formula characters.
+
+Open **⋮ → Compose SMS**, or choose **Text** on a recent call or **Send message** on a contact. Enter one or more recipients, pick a contact number, and type the message. Drafts survive closing the app. The composer estimates SMS segments for the entered text and lets you choose an active SIM. **Review SMS → Send SMS** sends a separate carrier text to each recipient. The phone records Android’s send result for each part. **Open in messaging app** is available when Android or the carrier restricts direct SMS. [Android SMS API](https://developer.android.com/reference/android/telephony/SmsManager)
+
+Enable **Companion → Messages → Desktop SMS drafts** and notifications to compose from the paired PC. Use **Messages → Compose SMS → Review on phone**, then open the handset notification to finish. To edit a synced contact, enable **Companion → Data sync → Contacts → Allow desktop contact editing** and grant Contacts write access. Open **Contacts → Edit contact** on the desktop. The phone checks for conflicting edits before saving.
+
 ## Phone features and platform limits
 
 | Area | Behavior |

@@ -72,7 +72,7 @@ def audio_links(links, config, current, release, frontend):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--frontend", choices=("both", "standalone", "bar"), default="both",
+    parser.add_argument("--frontend", choices=("both", "standalone", "bar", "webcam"), default="both",
                         help="Register launchers for the selected desktop interface (default: both)")
     parser.add_argument("--user-home", type=Path, help="Stage a test installation in this directory")
     parser.add_argument("--ui-only", action="store_true",
@@ -85,16 +85,29 @@ def main():
     current = base / "current"
     version, entries = read_manifest()
     verify(SOURCE, entries)
+    webcam_only = args.frontend == "webcam"
+    if webcam_only:
+        launchers = {Path("bin/phonebridge-webcam"), Path("dev.localworkbench.PhoneBridge.Webcam.desktop")}
+        entries = {path: digest for path, digest in entries.items()
+                   if path in launchers or path.is_relative_to("desktop/webcam")}
+        if not launchers.issubset(entries) or Path("desktop/webcam/main.py") not in entries:
+            raise SystemExit("This archive does not contain PhoneBridge Webcam.")
+        manifest = "".join(f"{digest}  {path}\n" for path, digest in entries.items()).encode()
+        version = hashlib.sha256(manifest).hexdigest()[:20]
     releases = base / "releases"
     releases.mkdir(parents=True, exist_ok=True)
-    release = releases / ("bundle-" + version)
+    release = releases / (("webcam-" if webcam_only else "bundle-") + version)
     if not release.exists():
         with tempfile.TemporaryDirectory(dir=releases) as work:
             prepared = Path(work) / "bundle"
-            for name in [*entries, Path("FILES.sha256")]:
+            for name in entries:
                 target = prepared / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(SOURCE / name, target)
+            if webcam_only:
+                (prepared / "FILES.sha256").write_bytes(manifest)
+            else:
+                shutil.copy2(SOURCE / "FILES.sha256", prepared / "FILES.sha256")
             verify(prepared, entries)
             try:
                 prepared.rename(release)
@@ -103,9 +116,10 @@ def main():
                     raise
     verify(release, entries)
     backup = base / "install-backups" / uuid4().hex[:12]
-    ui = release if args.ui_only else current
+    ui_only = args.ui_only or webcam_only
+    ui = release if ui_only else current
     links = {}
-    if not args.ui_only:
+    if not ui_only:
         links = {
             home / ".local/bin/companionctl": current / "bin/companionctl",
             config / "systemd/user/phonebridge.service": current / "systemd/phonebridge.service",
@@ -114,6 +128,8 @@ def main():
             current: Path("releases") / release.name,
         }
         audio_links(links, config, current, release, args.frontend)
+    links[home / ".local/bin/phonebridge-webcam"] = ui / "bin/phonebridge-webcam"
+    links[data / "applications/dev.localworkbench.PhoneBridge.Webcam.desktop"] = ui / "dev.localworkbench.PhoneBridge.Webcam.desktop"
     if args.frontend in ("both", "bar"):
         links[home / ".local/bin/phonebridge-bar"] = ui / "bin/phonebridge-bar"
         links[config / "systemd/user/phonebridge-bar.service"] = ui / "systemd/phonebridge-bar.service"
@@ -131,7 +147,10 @@ def main():
     print(f"Installed {release}")
     if backup.exists():
         print(f"Previous launchers and unit definitions are in {backup}")
-    print("Start phonebridge.service and your selected interface using the steps in README.md.")
+    if args.frontend == "webcam":
+        print("Open PhoneBridge Webcam from your application menu or run phonebridge-webcam.")
+    else:
+        print("Start phonebridge.service and your selected interface using the steps in README.md.")
 
 
 if __name__ == "__main__":

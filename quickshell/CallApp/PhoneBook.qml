@@ -16,7 +16,7 @@ Item {
     property var localHistory: []
     property var favoriteOverrides: ({})
     readonly property var remoteContacts: live.contacts.reduce((all,row)=>all.concat((row.numbers?.length ? row.numbers : [{}]).map((n,index)=>({
-        contactId:row.id,
+        contactId:row.id, lookup:row.lookup, updatedAt:row.updatedAt, dataId:n.dataId, originalName:row.name || "",
         name:row.name||n.raw||"Unnamed contact", number:n.normalized||n.raw||"", original:n.raw, label:n.label,
         photo:row.photo||"", favorite:favoriteOverrides[key(n.normalized||n.raw)] ?? !!row.favorite, tone:index%6}))),[])
     readonly property var contacts: remoteContacts.concat(localContacts.filter(p=>
@@ -66,6 +66,20 @@ Item {
         const label = name.trim()
         if (!label || !dialable(number) || person(number)) return false
         write("contacts", localContacts.concat([{name: label, number: number.trim(), favorite: false, tone: contacts.length % 6}]))
+        return true
+    }
+    function editContact(person, name, number) {
+        const label = name.trim(), value = number.trim(), original = person.original || person.number || ""
+        if (!label || (value !== original && !dialable(value))) return false
+        if (person.contactId) {
+            if (!live.connected || !live.capabilities.contactEditing || (!!person.number && !person.dataId)) return false
+            live.send({op:"contacts.edit", payload:{id:String(person.contactId), lookup:person.lookup, updatedAt:person.updatedAt,
+                dataId:String(person.dataId || ""), originalName:person.originalName, originalNumber:original, name:label, number:value}})
+        } else {
+            if (key(value) !== key(person.number) && book.person(value)) return false
+            write("contacts", localContacts.map(p => key(p.number) === key(person.number)
+                ? Object.assign({}, p, {name:label, number:value}) : p))
+        }
         return true
     }
     function favorite(number) {

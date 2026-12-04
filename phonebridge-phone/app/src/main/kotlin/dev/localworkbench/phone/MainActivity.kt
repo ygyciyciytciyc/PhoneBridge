@@ -109,6 +109,13 @@ class MainActivity:ComponentActivity(){
     var preparedLine:Line?=null
     var carrierResponse by mutableStateOf("")
     var historyNumber by mutableStateOf("")
+    var journalNumber by mutableStateOf("")
+    var journalName by mutableStateOf("")
+    var journalParent by mutableStateOf("Recents")
+    fun openJournal(number: String = "", name: String = "") {
+        if (page != "Call journal") journalParent = page
+        journalNumber = number; journalName = name; page = "Call journal"
+    }
     private var onPermission:(()->Unit)?=null
     private var onFile:((Uri)->Unit)?=null
     private var ringKey=""
@@ -120,6 +127,10 @@ class MainActivity:ComponentActivity(){
         runCatching {contentResolver.takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION)};callback?.invoke(u)
     }}
     private val save=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){u->if(u!=null)job{"Saved ${app.book.exportHistory(u)} call entries"}}
+    private val csv = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) job { "Exported notes and ${app.book.exportCsv(uri)} calls" }
+    }
+    fun saveCsv() = csv.launch("phone-call-journal.csv")
     private val tonePicker=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
         if(r.resultCode==RESULT_OK){val u=r.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI,Uri::class.java)
             app.book.prefs.edit().putString(ringKey,u?.toString()).apply();rev++}
@@ -127,8 +138,11 @@ class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);enableEdgeToEdge()
         if (savedInstanceState == null) route(intent) else {
             page = savedInstanceState.getString("page", page).takeIf { saved ->
-                saved in settingsSections || tabs.any { it.first == saved } || saved in listOf("Settings", "Call screen style", "Number rules", "Community lists")
+                saved in settingsSections || tabs.any { it.first == saved } || saved in listOf("Settings", "Call screen style", "Number rules", "Community lists", "Call journal")
             } ?: "Keypad"
+            journalNumber = savedInstanceState.getString("journalNumber").orEmpty()
+            journalName = savedInstanceState.getString("journalName").orEmpty()
+            journalParent = savedInstanceState.getString("journalParent", "Recents")
             dial = savedInstanceState.getString("dial", dial)
             dialEntry = dialEntry.copy(selection = TextRange(
                 savedInstanceState.getInt("dialStart", dial.length).coerceIn(0, dial.length),
@@ -149,6 +163,9 @@ class MainActivity:ComponentActivity(){
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString("journalNumber", journalNumber)
+        outState.putString("journalName", journalName)
+        outState.putString("journalParent", journalParent)
         outState.putString("page", page)
         outState.putString("dial", dial)
         outState.putBoolean("redial", redial)
@@ -183,7 +200,7 @@ class MainActivity:ComponentActivity(){
         .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,app.book.prefs.getString(key,null)?.let(Uri::parse)?:Settings.System.DEFAULT_RINGTONE_URI))}
     fun copy(s:String){getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Phone number",s));notice="Copied"}
     fun paste(){val s=getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty();appendDigits(dialString(s))}
-    fun sms(n:String)=open(Intent(Intent.ACTION_SENDTO,Uri.fromParts("smsto",n,null)))
+    fun sms(n:String)=open(Intent(this,SmsActivity::class.java).putExtra("recipients",n))
     fun externalVideo(contact:Long){
         app.main.launch {
             val actions=withContext(Dispatchers.IO){

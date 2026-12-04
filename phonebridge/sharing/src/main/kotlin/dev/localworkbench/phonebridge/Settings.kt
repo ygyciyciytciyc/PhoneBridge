@@ -17,7 +17,7 @@ enum class BluetoothDiscovery(val label: String) {
     val desktopMode: Boolean = false, val contacts: Boolean = false, val history: Boolean = false,
     val ringtones: Boolean = false, val calls: Boolean = false, val quiet: Boolean = false,
     val notifications: Boolean = false, val voip: Boolean = false, val accessibility: Boolean = false, val carrierVideo:Boolean=false,
-    val telecomFallback:Boolean=false,
+    val telecomFallback:Boolean=false, val desktopContactEdits:Boolean=false, val desktopSmsDrafts:Boolean=false,
     val notificationApps: Set<String> = emptySet(), val priority: Set<String> = emptySet(),
     val associations: Map<String, String> = emptyMap(), val zenId: String = "",
     val shareName:String = "", val shareContacts:List<ShareContact> = emptyList(),

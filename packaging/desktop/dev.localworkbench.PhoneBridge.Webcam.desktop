@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=PhoneBridge Webcam
+Comment=Use an Android camera and microphone over Wi-Fi Direct
+Exec=phonebridge-webcam
+Icon=camera-web
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Audio;
+StartupWMClass=PhoneBridge Webcam

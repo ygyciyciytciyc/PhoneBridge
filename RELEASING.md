@@ -1,6 +1,6 @@
 # Publishing PhoneBridge on GitHub
 
-The `main` branch contains the Android projects, desktop sources, Quickshell bar, build tools and documentation. A release attaches three signed APKs and one installable Linux archive to the tag for the matching source commit.
+The `main` branch contains the Android projects, desktop sources, Quickshell bar, build tools and documentation. The example below covers the three APKs and Linux archive from the 1.9 preview. For releases with the standalone webcam, place the signed `PhoneBridge-Webcam.apk` in the input directory. The release preparer includes it in the assets and checksums. Attach it alongside the other APKs.
 
 ## Push the source
 

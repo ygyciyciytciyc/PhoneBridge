@@ -130,6 +130,10 @@ def main():
         if sys.argv[2:] == ["--call-owner"]: env["WIREPLUMBER_DEBUG"] = "3"
         start("policy", ["wireplumber", "--profile", "policy"])
         time.sleep(0.5)
+        if sys.argv[2:] == ["--automation"]:
+            from automation_audio import check
+            check(exe, env, root, stack, start, sourceNames, sinkNames)
+            return 0
         if sys.argv[2:] == ["--call-owner"]:
             try: check_call_owner(exe, env, stack, sinkNames[0], sourceNames[0])
             except BaseException:

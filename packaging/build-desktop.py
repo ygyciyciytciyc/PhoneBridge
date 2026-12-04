@@ -30,6 +30,7 @@ def archive(build, output):
             "enhanced_files.py": BACKEND / "wifi/enhanced_files.py",
             "file_accessory.py": BACKEND / "wifi/file_accessory.py",
             "file_web.py": BACKEND / "wifi/file_web.py",
+            "automation_audio.py": BACKEND / "automation_audio.py",
             "voice_routes.py": BACKEND / "voice_routes.py",
             "share_bluetooth.py": BACKEND / "share_bluetooth.py",
             "clipboard_wayland.py": BACKEND / "clipboard_wayland.py",

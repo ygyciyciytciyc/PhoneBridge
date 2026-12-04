@@ -16,11 +16,15 @@ serialization = "1.12.0"
 coroutines = "1.11.0"
 libphone = "9.0.44"
 webrtc = "150.7871.09"
+camera = "1.6.2"
 
 zxingCore = "3.5.4"
 zxingEmbedded = "4.3.0"
 
 [libraries]
+camera-core = { module = "androidx.camera:camera-core", version.ref = "camera" }
+camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camera" }
+camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camera" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxingCore" }
 zxing-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxingEmbedded" }
 webrtc = { module = "io.github.webrtc-sdk:android", version.ref = "webrtc" }

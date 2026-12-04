@@ -172,7 +172,8 @@ val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","
                 Section("Direct Voicemail");Text("Samsung’s local greeting, delayed answer and pickup require its privileged answering service. Decline to voicemail uses your carrier mailbox.",color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             "Backup and restore"->{
-                RowAction("Export call history","Choose where to save your JSON backup"){a.allow(READ_CALL_LOG){a.saveHistory()}}
+                RowAction("Export call history","Save calls and journal notes in a JSON backup"){a.allow(READ_CALL_LOG){a.saveHistory()}}
+                RowAction("Export call journal as CSV","Save calls, conversation notes and tags"){a.allow(READ_CALL_LOG){a.saveCsv()}}
                 RowAction("Restore call history","Import missing entries from a PhoneBridge Phone backup"){a.choose(arrayOf("application/json","text/*")){u->confirm="Add missing calls from this backup?" to {a.allow(READ_CALL_LOG,WRITE_CALL_LOG){a.job{"Restored ${app.book.restoreHistory(u)} entries"}}}}}
                 RowAction("Samsung Smart Switch","Open the installed transfer app"){val i=a.packageManager.getLaunchIntentForPackage("com.sec.android.easyMover");if(i!=null)a.open(i)else a.notice="Smart Switch is unavailable"}
             }

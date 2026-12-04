@@ -34,7 +34,7 @@ internal val tabs = listOf("Keypad" to R.drawable.dial_keypad, "Recents" to R.dr
     "Contacts" to R.drawable.dial_person, "Favorites" to R.drawable.dial_star)
 @Composable internal fun Home(a:MainActivity, style: DialerStyle){
     var appearanceParent by rememberSaveable { mutableStateOf("Settings") }
-    fun back() { a.page = when (a.page) { "Settings", "Voicemail" -> "Keypad"; "Dialer appearance" -> appearanceParent; "Call screen style" -> "Call appearance"; "Number rules", "Community lists" -> "Caller ID and blocking"; else -> "Settings" } }
+    fun back() { if (a.page == "Call journal") { if (a.journalNumber.isNotEmpty()) a.openJournal() else a.page = a.journalParent; return }; a.page = when (a.page) { "Settings", "Voicemail" -> "Keypad"; "Dialer appearance" -> appearanceParent; "Call screen style" -> "Call appearance"; "Number rules", "Community lists" -> "Caller ID and blocking"; else -> "Settings" } }
     val page=a.page;val tabsPage=tabs.any{it.first==page}
     var menu by remember{mutableStateOf(false)}
     var searchOn by rememberSaveable(page){mutableStateOf(false)}
@@ -76,11 +76,14 @@ internal val tabs = listOf("Keypad" to R.drawable.dial_keypad, "Recents" to R.dr
                 if(page=="Recents"){DropdownMenuItem({Text(if(select)"Done selecting" else "Select entries")},{menu=false;select=!select;marked.clear()})
                     DropdownMenuItem({Text("Clear call history")},{menu=false;val ids=log.map{it.id};confirm="Remove all ${ids.size} call entries?" to {a.job{"Removed ${a.app.book.deleteHistory(ids)} entries"}}})}
                 if (page == "Keypad") DropdownMenuItem({ Text("Dialer appearance") }, { appearanceParent = page; go("Dialer appearance") })
+                DropdownMenuItem({ Text("Compose SMS") }, { menu = false; a.sms("") })
+                if (page != "Call journal") DropdownMenuItem({ Text("Call journal") }, { menu = false; a.openJournal() })
                 listOf("Voicemail","Settings").forEach{n->DropdownMenuItem({Text(n)},{go(n)})}
             }}
         }
         if(a.app.calls.entries.isNotEmpty())RowAction("Return to call",icon=R.drawable.i_call){a.open(Intent(a,CallActivity::class.java))}
         when(page){
+            "Call journal" -> JournalPage(a)
             "Keypad"->DialerKeypad(a, style, list){look=it}
             "Dialer appearance"->DialerAppearancePage(a, style)
             "Call screen style"->DialerAppearancePage(a, rememberPhoneStyle(a.app.book.prefs, calls = true), calls = true) {
@@ -131,6 +134,7 @@ internal val tabs = listOf("Keypad" to R.drawable.dial_keypad, "Recents" to R.dr
     }}
     look?.let{person->val numbers=list.filter{it.id==person.id}.distinctBy{it.number};val opts=buildList<Pair<String,()->Unit>>{
         numbers.forEach{p->add("Call "+p.label+" · "+p.number to {a.call(p.number)});add("Video call "+p.number to {a.call(p.number,true)})}
+        add("Contact journal" to { a.openJournal(person.number,person.name) })
         add("Send message" to {a.sms(person.number)});add("Copy number" to {a.copy(person.number)})
         add((if(person.favorite)"Remove from favorites" else "Add to favorites") to {a.allow(WRITE_CONTACTS){a.job{a.app.book.favorite(person);"Favorites updated"}}})
         add("Open contact card" to {a.open(Intent(Intent.ACTION_VIEW,ContactsContract.Contacts.getLookupUri(person.id,person.lookup)))})
@@ -149,6 +153,7 @@ internal val tabs = listOf("Keypad" to R.drawable.dial_keypad, "Recents" to R.dr
     val e=g.first();val n=e.number.takeIf{e.presentation==TelecomManager.PRESENTATION_ALLOWED}.orEmpty();val sims=remember{a.lines()}
     AlertDialog(onDismissRequest=close,title={Text(e.caller)},text={Column(Modifier.verticalScroll(rememberScrollState())){
         if(n.isNotEmpty()){Text(n);Row{IconAction(R.drawable.i_call,"Call back"){close();a.call(n)};TextButton(onClick={a.sms(n)}){Text("Text")};IconAction(R.drawable.i_video,"Video call"){close();a.call(n,true)};TextButton(onClick={a.copy(n)}){Text("Copy")}}
+            RowAction("Contact journal", "Conversation notes, tags and call statistics") { close(); a.openJournal(n,e.name) }
             RowAction("Block number"){confirm("Block $n?"){a.job{a.app.book.block(n);"Number blocked"}}}
             RowAction("Recordings for this number"){a.historyNumber=n;a.page="Recordings";close()}}
         Section("Call details");Text("Total duration · "+elapsedLabel(g.sumOf{it.duration}))

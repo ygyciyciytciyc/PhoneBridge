@@ -5,13 +5,13 @@ int main(int argc, char **argv) {
   QCoreApplication app(argc, argv);
   QCommandLineParser p;
   p.setApplicationDescription("Control the local PhoneBridge daemon. Supply a "
-                              "command and an optional JSON object.");
+                              "command and an optional JSON object. Use automation.set - to read rules from stdin.");
   p.addHelpOption();
   p.addOption(
       {"runtime-dir", "Companion socket directory", "path", runtimeRoot()});
   p.addPositionalArgument(
       "command",
-      "status, watch, diagnostics, device.list, calls.arm or an IPC method");
+      "status, watch, automation.get, automation.set, device.list or an IPC method");
   p.addPositionalArgument("payload", "JSON object", "[payload]");
   p.process(app);
   auto args = p.positionalArguments();
@@ -19,7 +19,14 @@ int main(int argc, char **argv) {
   Obj params;
   if (args.size() > 1) {
     QJsonParseError err;
-    auto d = QJsonDocument::fromJson(args[1].toUtf8(), &err);
+    auto raw = args[1].toUtf8();
+    if (op == "automation.set" && raw == "-") {
+      QFile input;
+      if (!input.open(stdin, QIODevice::ReadOnly)) return 2;
+      raw = input.read(120001);
+      if (raw.size() > 120000) { std::cerr << "Rule file exceeds 120000 bytes\\n"; return 2; }
+    }
+    auto d = QJsonDocument::fromJson(raw, &err);
     if (!d.isObject() || err.error != QJsonParseError::NoError) {
       std::cerr << "Invalid JSON object\n";
       return 2;

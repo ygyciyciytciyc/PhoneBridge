@@ -2,6 +2,8 @@
 
 Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call on Android and Companion connects it to the PC. The standalone app shows calls, phone alerts and file transfers through your desktop’s notification service. The optional Quickshell interface presents calls and transfers in its bar. Bluetooth hands-free carries the call audio. Call controls and contacts use authenticated Wi-Fi Direct. Nearby file transfers can continue over a direct internet connection when the devices move apart.
 
+**PhoneBridge Webcam** is a standalone Android and Linux app that turns a phone into a wireless camera and microphone over Wi-Fi Direct. [Setup and supported formats](phonebridge/WEBCAM.md)
+
 ## What to install
 
 **PhoneBridge 1.9.0 developer preview** adds a standalone Linux companion and live transfer notifications. If you already use 1.8.1, the Linux archive is the only download you need for this upgrade. [GitHub release](https://github.com/ygyciyciytciyc/PhoneBridge/releases/tag/v1.9.0-preview.1) · [Release notes and SHA-256 checksums](docs/releases/1.9.0-preview.md#sha-256-checksums)
@@ -135,10 +137,10 @@ Your keyboard stays unchanged. Android sends and accepts clipboard changes while
 
 ```sh
 (cd phonebridge-phone && ./gradlew :app:assembleRelease)
-(cd phonebridge && ./gradlew :app:assembleRelease :share:assembleRelease)
+(cd phonebridge && ./gradlew :app:assembleRelease :share:assembleRelease :webcam:assembleRelease)
 ```
 
-Find the unsigned files in each module’s `build/outputs/apk/release/` directory. Sign all three with the same Android key using the SDK’s `apksigner`. Phone and Companion use signature-protected permissions, and co-installed Share delegates to the matching Companion. For local development, replace `assembleRelease` with `assembleDebug` in all three tasks and build using the same user account.
+Find the unsigned files in each module’s `build/outputs/apk/release/` directory. Sign the APKs with the SDK’s `apksigner`. Phone, Companion and Share use the same Android key. Phone and Companion use signature-protected permissions, and co-installed Share delegates to the matching Companion. For local development, replace `assembleRelease` with `assembleDebug` in the Android tasks and build using the same user account.
 
 **Desktop.** Install the runtime packages in the desktop guide plus `base-devel cmake ninja pkgconf`. These commands build the daemon and CLI and package both desktop interfaces. To run the standalone app directly against a running daemon, use `python3 -B desktop/app.py`.
 

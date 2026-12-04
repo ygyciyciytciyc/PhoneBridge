@@ -76,11 +76,14 @@ class Bridge:SharingApplication() {
         if(prefs.value.peers.none { it.id==id }) return
         pendingPair=false;link.stop();scope.launch { settings.edit { it.copy(active=id,enabled=true) };runService() }
     }
+    private val smsDrafts by lazy { DesktopSmsDraft(this) }
+    private fun canEditContacts() = prefs.value.desktopMode && prefs.value.desktopContactEdits &&
+        sync.allowed("contacts") && permissions.has(WRITE_CONTACTS)
     fun capabilities():JsonObject {
         val p=prefs.value
         val local=localDialer.selected
         val native=localDialer.ready.value
-        return obj("spamManagement" to (native && localDialer.spamManagement), "defaultPhoneIntegration" to native,"cellularSource" to if(local)"phone-app" else "android", "screening" to (p.calls && permissions.screening),"cellularEvents" to (p.calls && (if(local)native else permissions.has(READ_PHONE_STATE))),
+        return obj("smsDrafts" to smsDrafts.available(), "contactEditing" to canEditContacts(), "spamManagement" to (native && localDialer.spamManagement), "defaultPhoneIntegration" to native,"cellularSource" to if(local)"phone-app" else "android", "screening" to (p.calls && permissions.screening),"cellularEvents" to (p.calls && (if(local)native else permissions.has(READ_PHONE_STATE))),
             "dial" to (p.calls && (if(local)localDialer.canDial else permissions.has(CALL_PHONE))),"telecomControl" to (p.calls && (if(local)native else permissions.inCall)),
             "phoneBridgeDialer" to (local && native),"maxFiles" to p.fileLimit,
             "ringingCallFallback" to (p.calls && !local && controller.basicTelecom && permissions.screening),
@@ -143,6 +146,16 @@ class Bridge:SharingApplication() {
                 "device.status.request"->{ snapshot();true }
                 "desktop.mode.set"->{ if(f.payload.b("enabled")) prefs.value.desktopMode else { settings.edit { it.copy(desktopMode=false) };true } }
                 "desktop.hfp"->false
+                "sms.compose" -> smsDrafts.offer(f.id,f.payload)
+                "contacts.edit" -> {
+                    if (!canEditContacts()) { callFailure = "Enable desktop contact editing on the phone"; false }
+                    else {
+                        val saved = withContext(Dispatchers.IO) { runCatching { sync.contacts.edit(f.payload) }.isSuccess }
+                        if (!saved) callFailure = "Contact changed or is read-only. Refresh contacts and try again."
+                        sync.request("contacts",true)
+                        saved
+                    }
+                }
                 "contacts.sync","history.sync","ringtone.sync"->{ val k=f.type.substringBefore('.')
                     if(sync.allowed(k)) { sync.request(k,true);true } else false }
                 "notification.action","notification.dismiss","notification.reply"->notifications?.execute(f.type,f.payload)==true
