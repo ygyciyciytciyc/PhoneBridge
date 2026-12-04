@@ -30,3 +30,11 @@ The desktop bundle includes the receiver. Run `python3 install.py --frontend web
 After installing the test APK, `python3 -B phonebridge/tools/verify_webcam.py` runs an opt-in live check on the USB-selected S26 Ultra. ADB starts the test and WebRTC carries the media on Wi-Fi Direct. The check reads and discards four V4L2 frames and a block of microphone samples, tests a live bitrate change, and reports the consumer format and counters. Use `--capture Camera2 --codec H265 --size 1920x1080 --fps 24`, `--audio-only` or `--video-only` to exercise individual modes.
 
 Run `python3 -B phonebridge/tools/verify_webcam_receiver.py` for the Linux AV1 check. It sends a generated test pattern and tone over loopback WebRTC, then opens the real virtual devices. This check also works on a workstation whose phone lacks an AV1 hardware encoder.
+
+### Workstation results
+
+On the Galaxy S26 Ultra and the PC’s FastConnect 7800, CameraX delivered hardware H.264 at 1280 × 720 and 30 fps. Camera2 delivered hardware HEVC at 1920 × 1080 and 24 fps. Each session supplied both Linux inputs and accepted a live bitrate change from 4 to 2 Mbit/s. Separate 640 × 480 camera-only and 48 kHz microphone-only sessions passed. The S26 exposed H.264 and HEVC hardware encoders for the tested 720p30 preset.
+
+A generated AV1 stream delivered a 320 × 240 pattern and a tone through WebRTC to the same Linux devices. OBS Studio 33.0.1 opened both native sources. Chromium and an isolated instance of the Discord desktop renderer opened both inputs through local media capture and returned decoded video frames and nonzero audio samples. The Discord test used a temporary profile with loopback networking. All streams ended, both phone sensors were released, and the PC returned to ordinary Wi-Fi.
+
+The installed desktop launcher also connected using a freshly typed one-time code and, separately, connection details from an existing group. Disconnect restored the same NetworkManager profile on the FastConnect adapter. The on-device `WebcamDeviceTest#recoverInterruptedGroup` check passed with `-e directRecovery true`, replacing an idle group owned by a previous webcam session.

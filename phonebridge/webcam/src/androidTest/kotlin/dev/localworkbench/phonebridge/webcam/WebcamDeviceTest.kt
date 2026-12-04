@@ -1,6 +1,8 @@
 package dev.localworkbench.phonebridge.webcam
 
 import android.content.Intent
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import android.os.Bundle
 import android.util.Size
 import android.os.SystemClock
@@ -25,6 +27,31 @@ class WebcamDeviceTest {
             putString("hardwareEncoders",supported.joinToString(","){it.name})
         })
     }
+    @Test fun recoverInterruptedGroup() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("directRecovery") == "true")
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        runBlocking {
+            withTimeout(35000) {
+                val first = DirectGroup(ctx)
+                try {
+                    val firstCode = randomHex(12)
+                    val group = first.prepare(firstCode)
+                    assumeTrue("This test requires an idle radio.", group.ssid == groupName(firstCode))
+                    // Keep the first channel open to reproduce a stale Android group.
+                    val next = DirectGroup(ctx)
+                    try {
+                        val nextCode = randomHex(12)
+                        val fresh = next.prepare(nextCode)
+                        assertNotEquals(group.ssid, fresh.ssid)
+                        assertEquals(groupName(nextCode), fresh.ssid)
+                        assertEquals(proof(nextCode, "wifi").take(32), fresh.pass)
+                    } finally { next.release() }
+                } finally { first.release() }
+            }
+        }
+    }
+
     @Test fun streamForDesktop() {
         val args=InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("physical")=="true")

@@ -66,7 +66,7 @@ class WebcamActivity : ComponentActivity() {
                 val signal=withContext(Dispatchers.IO) { Signaling(route,secret).also { signaling=it } }
                 code=secret.uppercase().chunked(4).joinToString("-"); invitation=route.invitation(secret)
                 address=requireNotNull(route.ip.hostAddress); stage="Waiting for desktop"
-                message=if (route.ssid==groupName(secret)) "Enter this code in PhoneBridge Webcam on Linux."
+                message=if (route.ssid == groupName(secret) && route.pass == proof(secret, "wifi").take(32)) "Enter this code in PhoneBridge Webcam on Linux."
                     else "An existing Wi-Fi Direct group is active. Use Copy connection details, or enter the code on a desktop already in the group."
                 val remote=withContext(Dispatchers.IO) { signal.authenticate() }
                 paired = true
@@ -94,14 +94,28 @@ class WebcamActivity : ComponentActivity() {
                 if (e is TimeoutCancellationException) message="The direct connection timed out."
                 throw e
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 message=e.localizedMessage?.take(160) ?: "The desktop disconnected."
                 if (paired) withContext(Dispatchers.IO) {
                     runCatching { signaling?.send(JSONObject().put("error", message)) }
                 }
             } finally {
-                signaling?.close(); signaling=null; media?.close(); media=null; group?.close(); group=null
-                code=""; invitation=""; address=""; stage="Ready"; session=null
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                stage = "Stopping"
+                code = ""; invitation = ""; address = ""
+                try {
+                    signaling?.close()
+                    media?.close()
+                } finally {
+                    signaling = null
+                    media = null
+                    withContext(NonCancellable) {
+                        runCatching { group?.release() }.onFailure { message = "Android could not release the webcam group." }
+                    }
+                    group = null
+                    stage = "Ready"
+                    session = null
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
             }
         }
         session?.start()

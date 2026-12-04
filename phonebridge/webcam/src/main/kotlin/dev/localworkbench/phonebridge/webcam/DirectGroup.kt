@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.wifi.p2p.*
 import android.os.Looper
 import android.util.Base64
+import androidx.core.content.edit
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.net.Inet4Address
@@ -31,59 +32,83 @@ internal data class DirectRoute(val iface: String, val ip: Inet4Address, val ssi
     }
 }
 
-/** A session may borrow an existing P2P group. Only remove a group created by this instance. */
+/** Track our own group across process death. Other applications can keep using their groups. */
 @SuppressLint("MissingPermission")
-internal class DirectGroup(ctx: Context) : AutoCloseable {
+internal class DirectGroup(ctx: Context) {
     private val manager = requireNotNull(ctx.getSystemService(WifiP2pManager::class.java)) { "Wi-Fi Direct is unavailable." }
     private val channel = requireNotNull(manager.initialize(ctx, Looper.getMainLooper(), null))
+    private val ownership = ctx.getSharedPreferences("webcam-direct", Context.MODE_PRIVATE)
     private var ours: String? = null
-    private var closed = false
 
     private suspend fun current(): WifiP2pGroup? = suspendCancellableCoroutine { cont ->
         manager.requestGroupInfo(channel) { if (cont.isActive) cont.resume(it) }
     }
-    suspend fun prepare(code: String): DirectRoute = withTimeout(18000) {
+
+    private suspend fun remove(name: String): Boolean {
+        val group = current() ?: return false
+        if (!group.isGroupOwner || group.networkName != name) return false
+        val accepted = suspendCancellableCoroutine { cont ->
+            manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() { if (cont.isActive) cont.resume(true) }
+                override fun onFailure(reason: Int) { if (cont.isActive) cont.resume(false) }
+            })
+        }
+        if (accepted) {
+            while (current()?.networkName == name) delay(100)
+        }
+        return accepted || current()?.networkName != name
+    }
+
+    suspend fun prepare(code: String): DirectRoute = withTimeout(20000) {
         val name = groupName(code)
-        val initial = current()
+        var initial = current()
+        if (initial?.isGroupOwner == true && initial.clientList.isEmpty() &&
+            initial.networkName == ownership.getString("owned", null)) {
+            check(remove(initial.networkName)) { "Android could not release the previous webcam session." }
+            initial = current()
+        }
         if (initial == null) {
             val config = WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(proof(code, "wifi").take(32))
                 .enablePersistentMode(false).build()
             ours = name
-            suspendCancellableCoroutine<Unit> { c ->
+            // Only the public SSID is retained. The one-time code and group password stay in memory.
+            ownership.edit { putString("owned", name) }
+            suspendCancellableCoroutine<Unit> { cont ->
                 manager.createGroup(channel, config, object : WifiP2pManager.ActionListener {
-                    override fun onSuccess() { if (c.isActive) c.resume(Unit) }
+                    override fun onSuccess() { if (cont.isActive) cont.resume(Unit) }
                     override fun onFailure(reason: Int) {
-                        if (c.isActive) c.resumeWith(Result.failure(IllegalStateException("Android could not start Wi-Fi Direct ($reason). Check that Wi-Fi is on.")))
+                        if (cont.isActive) cont.resumeWith(Result.failure(IllegalStateException(
+                            "Android could not start Wi-Fi Direct ($reason). Check that Wi-Fi is on.")))
                     }
                 })
             }
         }
         var route: DirectRoute? = null
         while (route == null) {
-            val g = current()
-            if (g != null && (initial != null || g.networkName == name)) {
-                val iface = g.getInterface()
+            val group = current()
+            if (group != null && (initial != null || group.networkName == name)) {
+                val iface = group.getInterface()
                 val ip = NetworkInterface.getByName(iface)?.inetAddresses?.asSequence()
                     ?.filterIsInstance<Inet4Address>()?.firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
-                if (ip != null && g.networkName.startsWith("DIRECT-")) {
-                    route = DirectRoute(iface, ip, g.networkName, if (g.isGroupOwner) g.passphrase.orEmpty() else "", g.isGroupOwner)
+                if (ip != null && group.networkName.startsWith("DIRECT-")) {
+                    route = DirectRoute(iface, ip, group.networkName,
+                        if (group.isGroupOwner) group.passphrase.orEmpty() else "", group.isGroupOwner)
                 }
             }
             if (route == null) delay(200)
         }
         route
     }
-    override fun close() {
-        if (closed) return
-        closed = true
+
+    suspend fun release() {
         val name = ours
-        if (name == null) { channel.close(); return }
-        manager.requestGroupInfo(channel) { group ->
-            if (group?.networkName != name || !group.isGroupOwner) channel.close()
-            else manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() = channel.close()
-                override fun onFailure(reason: Int) = channel.close()
-            })
+        try {
+            if (name != null && withTimeoutOrNull(4500) { remove(name) } == true &&
+                ownership.getString("owned", null) == name) {
+                ownership.edit { remove("owned") }
+            }
+        } finally {
+            channel.close()
         }
     }
 }
