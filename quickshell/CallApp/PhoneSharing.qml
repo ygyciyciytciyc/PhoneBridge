@@ -10,13 +10,18 @@ ColumnLayout {
     readonly property var transfer: live.shareState
     readonly property var discovery: live.shareDiscovery
     readonly property var clip: live.clipboardState
+    readonly property bool enhanced: transfer.engine === "enhanced"
+    readonly property var filePhones: transfer.phones || []
+    property string chosenPhone: ""
+    readonly property var receiver: filePhones.find(p => p.id === chosenPhone) || (filePhones.length === 1 ? filePhones[0] : null)
+    readonly property bool fileReady: enhanced ? !!receiver : online
     readonly property bool serviceReady: !!transfer.phase
     readonly property bool online: serviceReady && live.connected
     readonly property string handset: online ? (live.status.model || "Connected phone") : "Phone offline"
     readonly property bool sending: transfer.phase === "Sending"
     readonly property bool receiving: transfer.phase === "Receiving"
-    readonly property bool busy: sending || receiving
-    readonly property bool finished: ["Sent","Received","Failed","Cancelled","Unavailable"].includes(transfer.phase)
+    readonly property bool busy: sending || receiving || transfer.phase === "Preparing"
+    readonly property bool finished: ["Sent","Received","Failed","Stopped","Cancelled","Unavailable"].includes(transfer.phase)
     readonly property var nearby: discovery.nearby || []
     readonly property bool canConnect: serviceReady && !online && !busy && !live.calls.length
     readonly property real doneBytes: Math.max(0,Number(transfer.transferredBytes ?? transfer.bytes ?? 0))
@@ -41,6 +46,13 @@ ColumnLayout {
         if (!serviceReady) return
         live.sharingNotice = ""
         live.send({op:op,payload:payload || {}})
+    }
+    function deliverDrop(event: var): void {
+        if (!enhanced || busy || !receiver || !event.hasUrls) return
+        const urls = Array.from(event.urls, url => url.toString())
+        if (!urls.length || !urls.every(url => url.startsWith("file:"))) return
+        command("files.send",{urls:urls,phone:receiver.id})
+        event.acceptProposedAction()
     }
     function selectSection(next: string): void {
         section=next
@@ -130,24 +142,68 @@ ColumnLayout {
             width: scroller.width - (scroller.contentHeight>scroller.height?10:0); spacing:8
             Card {
                 visible:view.section==="Files"
+                Title { text:"File transfer engine" }
+                RowLayout {
+                    Repeater {
+                        model: ["classic","enhanced"]
+                        delegate: CallButton {
+                            required property string modelData
+                            objectName: "file-engine-"+modelData
+                            text: modelData === "classic" ? "Classic" : "Enhanced"
+                            active: (view.enhanced ? "enhanced" : "classic") === modelData
+                            enabled: view.serviceReady && !view.busy
+                            Accessible.role:Accessible.RadioButton; Accessible.checkable:true; Accessible.checked:active
+                            onClicked: view.command("files.engine.set",{engine:modelData})
+                        }
+                    }
+                }
+                Caption { visible:view.enhanced; text:"Desktop IP: "+(view.transfer.addresses || []).join(", ") }
+                CallButton { visible:view.enhanced; text:"Connect USB cable"; enabled:!view.busy
+                    onClicked:view.command("files.usb",{}) }
+                Caption { visible:view.enhanced && !!view.transfer.usbStatus; text:view.transfer.usbStatus || "" }
+            }
+            Card {
+                visible:view.section==="Files" && view.enhanced
+                Title { text:"Receiving phone" }
+                Caption { visible:!view.filePhones.length; text:"Open Share on a paired phone with Enhanced enabled." }
+                Repeater {
+                    model:view.filePhones
+                    delegate:CallButton {
+                        required property var modelData
+                        text:modelData.name; active:view.receiver?.id===modelData.id; enabled:!view.busy
+                        onClicked:view.chosenPhone=modelData.id
+                    }
+                }
+                Rectangle {
+                    Layout.fillWidth:true; implicitHeight:52; radius:8
+                    color:drop.containsDrag?"#53425f":"#242333"; border.color:drop.containsDrag?Theme.primary:"#595369"
+                    Caption { anchors.centerIn:parent; text:"Drop files to send"; color:Theme.muted }
+                    DropArea {
+                        id:drop; anchors.fill:parent; enabled:view.fileReady && !view.busy
+                        onDropped: event => view.deliverDrop(event)
+                    }
+                }
+            }
+            Card {
+                visible:view.section==="Files"
                 RowLayout {
                     Layout.fillWidth:true; spacing:9
                     Mark { glyph:view.receiving?"received":"sent" }
                     ColumnLayout {
                         Layout.fillWidth:true; spacing:2
                         Title { text:view.sending?"Sending files":view.receiving?"Receiving files":"Send files" }
-                        Caption { text:view.busy?(view.transfer.method || "Wi-Fi Direct"):view.online?"Choose files for "+view.handset+".":"Connect a saved phone over Wi-Fi Direct." }
+                        Caption { text:view.busy?(view.transfer.method || "Wi-Fi Direct"):view.enhanced?(view.receiver?"Choose files for "+view.receiver.name+".":"Choose a receiving phone."):(view.online?"Choose files for "+view.handset+".":"Connect a saved phone over Wi-Fi Direct.") }
                     }
                     CallButton {
-                        objectName:"sharing-send"; visible:view.online && !view.busy
-                        text:"Choose files…"; fill:"#644c7b"; onClicked:view.command("files.pick",{})
+                        objectName:"sharing-send"; visible:view.fileReady && !view.busy
+                        text:"Choose files…"; fill:"#644c7b"; onClicked:view.command("files.pick",view.enhanced?{phone:view.receiver.id}:{})
                     }
                     CallButton {
-                        objectName:"sharing-find-phone"; visible:!view.online && !view.busy
+                        objectName:"sharing-find-phone"; visible:!view.enhanced && !view.online && !view.busy
                         text:"Find a phone"; enabled:view.serviceReady; fill:"#644c7b"; onClicked:view.selectSection("Devices")
                     }
                     CallButton {
-                        objectName:"sharing-cancel-send"; visible:view.sending && view.transfer.canCancel===true
+                        objectName:"sharing-cancel-send"; visible:view.busy && view.transfer.canCancel===true
                         text:"Cancel"; onClicked:view.command("files.cancelSend",{})
                     }
                 }
@@ -188,7 +244,7 @@ ColumnLayout {
                 }
             }
             Card {
-                visible:view.section==="Files"
+                visible:view.section==="Files" && !view.enhanced
                 Title { text:"When devices move apart" }
                 RowLayout { Layout.fillWidth:true
                     Caption { text:"Continue over a direct internet connection" }

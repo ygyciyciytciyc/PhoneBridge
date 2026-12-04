@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import dev.localworkbench.sharing.R
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 private enum class Page(val title: String) {
     LOCATION("Location"), CONTACT("Contact card"), CLIPBOARD("Clipboard"), HOME(""), PICK("Select files"), NEARBY("Send to nearby device"), RECEIVE("Receive files"),
@@ -59,8 +60,19 @@ private fun topIcon(page: Page) = when(page) {
     LaunchedEffect(a.personalPage,personalNav) { (a.personalPage ?: personalNav)?.let { page=personalPage(it);a.personalPage=null;app.personal.navigate.value=null } }
     val active = current?.takeIf { it.finishedAt == 0L }
     val nearby = share.nearby()
-    val fileNearby = nearby || (share.fileAccess && prefs.phoneFileTransport!=PhoneFileTransport.DIRECT)
+    val hub=app.enhanced
+    val inbox by hub.inbox.collectAsState()
+    val usbPort by hub.usb.port.collectAsState()
+    val hubStatus by hub.status.collectAsState()
+    LaunchedEffect(a.resumed,prefs.enhancedFiles,prefs.fileLimit,prefs.filePeer,prefs.fileAddresses,usbPort){
+        if(!prefs.enhancedFiles){hub.reset();hub.usb.close();return@LaunchedEffect}
+        if(a.resumed)while(true){hub.poll(prefs);kotlinx.coroutines.delay(3000)}
+    }
+    val enhancedAvailable=prefs.enhancedFiles && (usbPort!=0 || inbox!=null)
+    val fileNearby = enhancedAvailable || nearby || (share.fileAccess && prefs.phoneFileTransport!=PhoneFileTransport.DIRECT)
     fun requestPickerAccess(){
+        if(prefs.enhancedFiles && !app.localNetworkAllowed && usbPort==0){a.requestNearby();return}
+        if(enhancedAvailable)return
         if(prefs.phoneFileTransport!=PhoneFileTransport.DIRECT){if(!share.fileAccess)a.requestFileAccess(false)}
         else if(!nearby || (prefs.hasSharePeers && !share.fileAccess && prefs.bluetoothDiscovery!=BluetoothDiscovery.OFF))a.requestDiscovery(prefs.bluetoothDiscovery)
     }
@@ -160,19 +172,37 @@ private fun topIcon(page: Page) = when(page) {
                                 if(!sending){Spacer(Modifier.height(18.dp));Radar(Modifier.width(168.dp))}
                                 Text(if(sending) "Choose a receiver" else if(fileNearby) "Ready to receive" else "Allow nearby access",Modifier.padding(top=16.dp),
                                     fontSize=23.sp,fontWeight=FontWeight.SemiBold)
-                                Text(if(sending)"Choose a nearby saved device or tap phones with NFC."
+                                Text(if(enhancedAvailable) (if(sending)"Choose the desktop or a phone connected through it." else "Choose this phone on the sending device, then accept the files here.")
+                                    else if(sending)"Choose a nearby saved device or tap phones with NFC."
                                     else if(fileNearby) "Choose this phone on a saved device, or tap phones with NFC." else "Allow nearby Wi-Fi to receive files from another device.",
                                     Modifier.padding(horizontal=14.dp,vertical=10.dp),textAlign=TextAlign.Center,color=ShareMuted)
                                 if(!fileNearby)ShareButton("Allow nearby access",R.drawable.share_devices,click=::requestPickerAccess)
                                 else if(prefs.hasSharePeers && !share.fileAccess && (prefs.bluetoothDiscovery!=BluetoothDiscovery.OFF || prefs.phoneFileTransport!=PhoneFileTransport.DIRECT))
                                     ShareButton("Allow Bluetooth phone transfers",R.drawable.share_devices,primary=false) { a.requestFileAccess(false) }
+                                if(!sending && prefs.enhancedFiles) {
+                                    val offer=inbox?.offer
+                                    if(offer!=null) {
+                                        val count=offer.files.size
+                                        Text(offer.name+" wants to send "+count+if(count==1)" file" else " files")
+                                        ShareButton("Accept files",R.drawable.share_receive){share.receiveEnhanced(offer)}
+                                        val scope=rememberCoroutineScope()
+                                        TextButton(onClick={scope.launch{runCatching{hub.endpoint(prefs).post("cancel",obj("id" to offer.id));hub.poll(prefs)}}}){Text("Decline")}
+                                    } else Text(hubStatus.ifBlank{"Waiting for the paired desktop"},color=ShareMuted)
+                                }
                                 if(sending) {
                                     Spacer(Modifier.height(15.dp))
                                     Panel {
-                                        if(link.authenticated)ItemLine(R.drawable.share_laptop, app.link.desktop?.shareName?.ifBlank { link.peer } ?: link.peer,
+                                        if(prefs.enhancedFiles){
+                                            val pc=prefs.filePeer
+                                            ItemLine(R.drawable.share_laptop,pc?.name ?: "Paired desktop",hubStatus,
+                                                if(inbox!=null && pc!=null)({share.sendEnhanced("desktop",pc.name)}) else null)
+                                            inbox?.phones?.forEach{phone->ItemLine(R.drawable.share_phone,phone.name,"Via "+(pc?.name ?: "desktop"),
+                                                {share.sendEnhanced(phone.id,phone.name)})}
+                                        }
+                                        if(!prefs.enhancedFiles && link.authenticated)ItemLine(R.drawable.share_laptop, app.link.desktop?.shareName?.ifBlank { link.peer } ?: link.peer,
                                             if ("pc/" + app.link.peerId in bluetooth) "Nearby · Bluetooth · Wi-Fi Direct connected" else "Paired desktop",
                                             if(nearby) share::sendDesktop else null)
-                                        prefs.peers.filter { !link.authenticated || app.link.peerId != it.id }.forEach { pc ->
+                                        if(!prefs.enhancedFiles)prefs.peers.filter { !link.authenticated || app.link.peerId != it.id }.forEach { pc ->
                                             ItemLine(R.drawable.share_laptop,pc.name,if (pc.discoveryId in bluetooth) "Nearby · Bluetooth" else "Saved desktop · Connect over Wi-Fi Direct",
                                                 if(nearby) ({share.sendToDesktop(pc)}) else null)
                                         }
@@ -184,7 +214,7 @@ private fun topIcon(page: Page) = when(page) {
                                     if(!link.authenticated && online.isEmpty() && !bluetoothCandidates)Text("Looking for saved devices…",Modifier.padding(18.dp),color=ShareMuted)
                                     if(ui.retryNfc)TextButton(onClick=share::retryNfc){Text("Try NFC again")}
                                 }
-                                if(ui.status.isNotBlank() && !ui.busy && ui.status!="Ready to share")Text(ui.status,Modifier.padding(10.dp),color=ShareMuted)
+                                if((sending || inbox?.offer==null) && ui.status.isNotBlank() && !ui.busy && ui.status!="Ready to share")Text(ui.status,Modifier.padding(10.dp),color=ShareMuted)
                                 if(ui.connectingDesktop)TextButton(onClick=share::cancelDesktopWait){Text("Cancel")}
                                 Spacer(Modifier.height(16.dp))
                             }

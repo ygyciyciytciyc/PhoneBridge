@@ -31,7 +31,22 @@ fun Prefs.withShareChoice(choice: ContactSaveChoice, peer: ShareContact): Prefs 
 }
 
 @Serializable data class FileMeta(val name: String, val size: Long, val mime: String, val hash: String = "")
-data class ShareSource(val meta: FileMeta, val file: File)
+class ShareSource(val meta: FileMeta, val file: File?, private val reader: () -> InputStream) {
+    constructor(meta: FileMeta, file: File) : this(meta, file, file::inputStream)
+    fun open(offset: Long = 0): InputStream {
+        require(offset in 0..meta.size)
+        val stream = reader()
+        try {
+            var left = offset
+            while (left > 0) {
+                val skipped = stream.skip(left)
+                if (skipped > 0) left -= skipped
+                else if (stream.read() >= 0) left-- else throw java.io.EOFException("Source file changed")
+            }
+            return stream
+        } catch (e: Throwable) { stream.close(); throw e }
+    }
+}
 @Serializable data class ShareGrant(val id: String, val ssid: String, val psk: String, val token: String,
     val pin: String, val port: Int = 43891, val version:Int = 1, val bands:Int=0) {
     fun check() {
@@ -66,9 +81,9 @@ fun checkManifest(files: List<FileMeta>, limit:Int = SHARE_MAX_FILES) {
     require(files.isNotEmpty() && files.all { it.size in 0..SHARE_MAX_BYTES && it.name.isNotBlank() && it.name.length<=256 && it.mime.length<=128 })
     require(files.sumOf { it.size } <= SHARE_MAX_BYTES)
 }
-suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File): List<ShareSource> {
+suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File, direct: Boolean = false): List<ShareSource> {
     checkFileCount(uris.size,(ctx.applicationContext as? SharingApplication)?.loadedPrefs()?.fileLimit ?: SHARE_DEFAULT_FILES)
-    require(dir.mkdirs())
+    if (!direct) require(dir.mkdirs())
     val resolver=ctx.contentResolver
     var total=0L
     fun metadata(uri: Uri): Pair<String,String> {
@@ -78,27 +93,29 @@ suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File)
         }
         return cleanShareName(name ?: "Shared file") to (resolver.getType(uri) ?: "application/octet-stream")
     }
-    suspend fun stage(index:Int,name:String,mime:String,input:InputStream): ShareSource {
+    suspend fun stage(index:Int,name:String,mime:String,reader:()->InputStream): ShareSource {
         val file=File(dir,index.toString())
         val hash=MessageDigest.getInstance("SHA-256")
-        input.use { stream -> file.outputStream().use { out ->
+        var size=0L
+        reader().use { stream -> (if(direct) null else file.outputStream()).use { out ->
             val buf=ByteArray(128*1024)
             while(true) {
                 currentCoroutineContext().ensureActive()
                 val n=stream.read(buf); if(n<0)break
                 total+=n; require(total<=SHARE_MAX_BYTES) { "Selection exceeds 1 TiB" }
-                out.write(buf,0,n); hash.update(buf,0,n)
+                size+=n;out?.write(buf,0,n); hash.update(buf,0,n)
             }
         } }
-        return ShareSource(FileMeta(name,file.length(),mime.take(128),hash.digest().hexShare()),file)
+        val meta=FileMeta(name,size,mime.take(128),hash.digest().hexShare())
+        return if(direct) ShareSource(meta,null,reader) else ShareSource(meta,file)
     }
     return try {
         if(uris.isEmpty()) {
             require(!text.isNullOrEmpty())
-            listOf(stage(0,"Shared text.txt","text/plain",text.byteInputStream()))
+            listOf(stage(0,"Shared text.txt","text/plain"){text.byteInputStream()})
         } else uris.mapIndexed { index,uri ->
             val (name,mime)=metadata(uri)
-            stage(index,name,mime,requireNotNull(resolver.openInputStream(uri)))
+            stage(index,name,mime){requireNotNull(resolver.openInputStream(uri))}
         }
     } catch (e:Throwable) { dir.deleteRecursively(); throw e }
 }

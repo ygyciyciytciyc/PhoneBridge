@@ -1,6 +1,7 @@
 #pragma once
 #include "link.hpp"
 #include "files.hpp"
+#include "enhanced.hpp"
 #include "clipboard.hpp"
 #include "media.hpp"
 #include "pear.hpp"
@@ -16,6 +17,7 @@ private:
   Store &store;
   Link &link;
   FileShares files;
+  EnhancedFiles enhanced;
   DesktopClipboard clipboard;
   Platform platform;
   Audio audio;

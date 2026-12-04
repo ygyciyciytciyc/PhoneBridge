@@ -29,6 +29,21 @@ TestCase {
     name:"FilesPerTransfer";width:430;height:720;when:windowShown
     LivePhoneBridge{id:service}
     PhoneSharing{id:panel;anchors.fill:parent;live:service}
+    function test_enginesAndDrop() {
+        const classic=findChild(panel,"file-engine-classic"), enhanced=findChild(panel,"file-engine-enhanced")
+        verify(classic.active);verify(!enhanced.active)
+        enhanced.clicked();compare(service.lastRequest.op,"files.engine.set");compare(service.lastRequest.payload.engine,"enhanced")
+        service.shareState={phase:"Idle",engine:"enhanced",phones:[{id:"peer",name:"Test phone"}]}
+        verify(enhanced.active);verify(panel.fileReady);compare(panel.receiver.id,"peer")
+        let accepted=false
+        const event={hasUrls:true,urls:["file:///tmp/one%20file","file:///tmp/two"],acceptProposedAction:()=>{accepted=true}}
+        panel.deliverDrop(event);verify(accepted);compare(service.lastRequest.op,"files.send")
+        compare(service.lastRequest.payload.phone,"peer");compare(service.lastRequest.payload.urls,event.urls)
+        accepted=false;event.urls=["https://example.invalid/"];panel.deliverDrop(event);verify(!accepted)
+        service.shareState={phase:"Receiving",engine:"enhanced",phones:[{id:"peer",name:"Test phone"}]}
+        event.urls=["file:///tmp/two"];panel.deliverDrop(event);verify(!accepted);verify(!classic.enabled)
+        service.shareState={phase:"Idle",maxFiles:256,maxFileLimit:2048}
+    }
     function test_localLimit() {
         const field=findChild(panel,"sharing-file-limit"), button=findChild(panel,"sharing-save-limit")
         verify(field!==null && button!==null);verify(!button.enabled)

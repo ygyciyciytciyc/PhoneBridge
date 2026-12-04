@@ -15,6 +15,7 @@ add_test(NAME saved-desktop-radio-readiness COMMAND "/usr/bin/python3" -B "${CMA
 add_test(NAME clipboard-event-filter COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/clipboard_worker.py")
 add_test(NAME file-internet-handoff COMMAND "/usr/bin/python3" -B "${CMAKE_CURRENT_SOURCE_DIR}/internet_files.py")
 set_tests_properties(file-internet-handoff PROPERTIES TIMEOUT 175)
+add_test(NAME enhanced-file-transfers COMMAND "/usr/bin/python3" -B "${CMAKE_CURRENT_SOURCE_DIR}/enhanced_transfers.py")
 add_test(NAME file-sharing-integrity COMMAND "/usr/bin/python3" -B "${CMAKE_CURRENT_SOURCE_DIR}/file_sharing.py")
 add_test(NAME direct-wifi-radio COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/direct_wifi.py")
 add_test(NAME dedicated-phone-owner-station COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/phone_owned.py")

@@ -5,6 +5,7 @@ class FileShares : public QObject {
 public:
   FileShares(Link &link, bool isolated);
   Obj state() const;
+  bool canChangeEngine() const;
   int fileBands=0;
   static constexpr int defaultFileLimit=256, maximumFileLimit=2048, legacyFileLimit=32;
   static constexpr qint64 maximumTransferBytes=qint64{1} << 40;

@@ -4,7 +4,10 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.DragEvent
+import android.view.DragAndDropPermissions
 import androidx.activity.*
+import kotlinx.coroutines.launch
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
@@ -20,6 +23,7 @@ class ShareExperienceActivity : ComponentActivity() {
     var started by mutableStateOf(false); private set
     var accessVersion by mutableIntStateOf(0); private set
     var invitation by mutableStateOf<Invitation?>(null)
+    private var dropGrant:DragAndDropPermissions?=null
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { result ->
         if (result.isNotEmpty()) app.sharing.select(result)
     }
@@ -30,6 +34,24 @@ class ShareExperienceActivity : ComponentActivity() {
         if (!app.link.authenticated) app.recover()
     }
     fun pick(mime: String = "*/*") { picker.launch(arrayOf(mime)) }
+    private val syncPicker=registerForActivityResult(ActivityResultContracts.OpenDocumentTree()){tree->
+        val pc=app.prefs.value.filePeer
+        if(tree!=null && pc!=null && app.prefs.value.enhancedFiles)app.scope.launch {
+            runCatching {
+                contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                app.settings.edit{it.copy(syncTree=tree.toString(),syncDesktop=pc.id)}
+                startForegroundService(Intent(this@ShareExperienceActivity,FileFolderSync::class.java))
+            }.onFailure{app.notice.value="Could not start sync for the selected folder."}
+        }
+    }
+    fun chooseSyncFolder(){syncPicker.launch(null)}
+    fun stopSync(){
+        val p=app.prefs.value
+        stopService(Intent(this,FileFolderSync::class.java))
+        app.set{it.copy(syncTree="",syncDesktop="")}
+        if(p.syncTree.isNotEmpty() && p.syncTree !in p.fileRoutes.values)
+            runCatching{contentResolver.releasePersistableUriPermission(android.net.Uri.parse(p.syncTree),Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+    }
     fun requestNearby() {
         val names = mutableListOf(Manifest.permission.NEARBY_WIFI_DEVICES)
         if (Build.VERSION.SDK_INT >= 37) names.add("android.permission.ACCESS_LOCAL_NETWORK")
@@ -80,11 +102,32 @@ class ShareExperienceActivity : ComponentActivity() {
             navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         consume(intent)
         setContent { ShareExperience(this) }
+        window.decorView.setOnDragListener { _,event ->
+            when(event.action){
+                DragEvent.ACTION_DRAG_STARTED -> app.prefs.value.enhancedFiles && !app.sharing.ui.value.busy
+                DragEvent.ACTION_DROP -> {
+                    val clip=event.clipData
+                    if(clip==null || clip.itemCount !in 1..app.prefs.value.fileLimit || app.sharing.ui.value.busy) false
+                    else {
+                        val uris=(0 until clip.itemCount).mapNotNull{clip.getItemAt(it).uri?.takeIf{u->u.scheme=="content"}}
+                        val grant=if(uris.size==clip.itemCount)requestDragAndDropPermissions(event) else null
+                        if(grant==null)false else {
+                            dropGrant?.release();dropGrant=grant;app.sharing.select(uris);true
+                        }
+                    }
+                }
+                else -> true
+            }
+        }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); consume(intent) }
     override fun onStart() { super.onStart();started=true }
     override fun onResume() {
         super.onResume(); resumed = true; app.transferApproval.resumed(this)
+        app.scope.launch {
+            val p=app.loadedPrefs()
+            if(resumed)FileFolderSync.resume(app,p)
+        }
         if (!app.link.authenticated) app.recover()
     }
     override fun onWindowFocusChanged(hasFocus:Boolean) { super.onWindowFocusChanged(hasFocus); app.personal.clip.focus(hasFocus && resumed) }

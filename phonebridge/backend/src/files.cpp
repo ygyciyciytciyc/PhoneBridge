@@ -118,6 +118,7 @@ Obj FileShares::cancelSend() {
   return outcome(true);
 }
 bool FileShares::busy() const { return phase=="Sending" || phase=="Receiving"; }
+bool FileShares::canChangeEngine() const { return !busy() && picker.state()==QProcess::NotRunning; }
 void FileShares::publish(QString next,QString text) {
   phase=std::move(next);detail=std::move(text);
   if (!busy()) { meter.stop(); speed=0; }

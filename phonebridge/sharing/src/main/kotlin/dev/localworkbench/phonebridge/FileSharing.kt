@@ -202,7 +202,7 @@ class FileSharing(private val app: SharingApplication) {
     }
     private fun saveSelection() {
         val dir=staged ?: return
-        val list=sources.map{it.file.name to it.meta}
+        val list=sources.map{(it.file ?: return).name to it.meta}
         val tmp=File(dir,"selection.tmp");tmp.writeText(wire.encodeToString(list));check(tmp.renameTo(File(dir,"selection.json")))
     }
     fun retrySelection(wanted:List<FileMeta>):Boolean {
@@ -223,7 +223,9 @@ class FileSharing(private val app: SharingApplication) {
         ui.value=ShareView(preparing=true,status="Preparing files…",sequence=ui.value.sequence+1)
         prepare=app.scope.launch {
             try {
-                sources=withContext(Dispatchers.IO) { stageShares(app,uris,text,path) }
+                val direct=app.loadedPrefs().enhancedFiles
+                sources=withContext(Dispatchers.IO) { stageShares(app,uris,text,path,direct) }
+                if(direct)staged=null
                 saveSelection()
                 ui.update { it.copy(preparing=false,files=sources.map(ShareSource::meta),status="Ready to share") };refresh()
             } catch(e:CancellationException){throw e}
@@ -533,6 +535,43 @@ class FileSharing(private val app: SharingApplication) {
             else {reserving=false;ui.update { it.copy(status="Device is no longer reachable") };refresh()}
         }
     }
+    fun sendEnhanced(target:String,name:String) {
+        if(!canSendSelection()) return
+        val files=sources.toList()
+        enhancedTransfer(name,files.map{it.meta},true) { api ->
+            api.upload(files,target,::progress)
+        }
+    }
+    fun receiveEnhanced(offer:FileOffer) {
+        if(!foreground || !accepting || sources.isNotEmpty() || app.enhanced.inbox.value?.offer?.id!=offer.id)return
+        enhancedTransfer(offer.name,offer.files,false) { api ->
+            api.download(app,offer,::progress){app.prefs.value.enhancedFiles && app.prefs.value.filePeer==api.peer}
+        }
+    }
+    private fun enhancedTransfer(name:String,files:List<FileMeta>,sending:Boolean,body:suspend(FileEndpoint)->Unit) {
+        if(!app.prefs.value.enhancedFiles || reserving || ui.value.busy || ui.value.preparing || personalRadio)return
+        val id=UUID.randomUUID().toString()
+        ui.update{it.copy(busy=true,bytes=0,method=if(app.enhanced.usb.port.value!=0)"USB cable" else "Local network",role="")}
+        transfers.begin(id,name,sending,files)
+        job=app.scope.launch {
+            var success=false
+            var detail="Transfer cancelled"
+            try {
+                checkManifest(files,app.loadedPrefs().fileLimit)
+                val api=app.enhanced.endpoint(app.prefs.value)
+                check(allowed(sending,name,id)){"Verification incomplete"}
+                activityStart();transfers.data(files)
+                body(api)
+                success=true;detail=if(sending)"Receiver confirmed delivery" else "Saved "+count(files.size)+" to your folders"
+                if(sending){sources=emptyList();staged?.deleteRecursively();staged=null}
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception){detail=e.message?.take(150) ?: "Transfer interrupted"}
+            finally {
+                transfers.finish(success,detail);ui.update{it.copy(busy=false,status=detail,files=sources.map{f->f.meta})}
+                job=null;activityStop();refresh()
+            }
+        }
+    }
     fun sendToDesktop(peer: Peer) {
         if (app.link.authenticated && app.link.peerId == peer.id) { sendDesktop(); return }
         if (!readyToSend() || !isSavedDesktop(peer)) return
@@ -615,7 +654,7 @@ class FileSharing(private val app: SharingApplication) {
             val id=p.s("id");require(UUID.fromString(id).toString()==id)
             if(type=="share.begin"){
                 desktopPlanReply="unavailable"
-                if(ui.value.busy || reserving || app.prefs.value.shareName.isBlank())return@withLock false
+                if(app.prefs.value.enhancedFiles || ui.value.busy || reserving || app.prefs.value.shareName.isBlank())return@withLock false
                 val files=wire.decodeFromJsonElement<List<FileMeta>>(p.getValue("files"))
                 val limit=app.loadedPrefs().fileLimit
                 if(files.size>limit){desktopPlanReply="limit/"+limit;return@withLock false}

@@ -29,6 +29,7 @@ import dev.localworkbench.sharing.R
         Panel { ItemLine(R.drawable.share_folder,"Files per transfer",prefs.fileLimit.toString()+" on this device", {
             limitText=prefs.fileLimit.toString();editLimit=true
         }) }
+        EnginePreferences(a,prefs,!state.busy && !state.preparing && pending==null)
         ReceiveSettings(a,prefs)
         FileInternetPreferences(app,prefs)
         Text("Background receiving",fontSize=18.sp,fontWeight=FontWeight.SemiBold)

@@ -50,6 +50,8 @@ All three apps require Android 15 (API 35) or newer. A file-sharing-only phone c
 
 Open **PhoneBridge → Sharing** in the standalone app, run `phonebridge-desktop --sharing`, or select **Sharing** in the bar’s phone panel. Both interfaces report live transfer progress, speed, route and the final result while the sharing page is closed.
 
+In the current source build, **Settings → File transfer engine** lets you switch between **Classic** (the default) and **Enhanced**. Select the same engine under **Share → Settings** on each phone. Enhanced streams selected documents, sends up to four files concurrently and supports desktop drag and drop, local Wi-Fi or Ethernet, USB cable, USB tethering, phone-to-phone delivery through the desktop and continuous folder sync. [Enhanced setup and transfer steps](phonebridge/FILE-SHARING.md#enhanced-file-transfers)
+
 | Tab | What you can do |
 | --- | --- |
 | **Files** | Choose files for the connected phone, see progress and speed in bits per second, cancel an outgoing transfer, or open the received files folder. |

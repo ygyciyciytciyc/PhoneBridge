@@ -44,9 +44,10 @@ object ShareStream {
         if(web)setup(true,h.takeIf { files.indices.any{j->plan[j].offset<files[j].size} },i,o)
         withContext(Dispatchers.Main.immediate){started(files);reused(plan)}
         var nBytes=0L;val buffer=ByteArray(128*1024)
-        for((index,src) in sources.withIndex())src.file.inputStream().use{file->
-            check(file.channel.size()==src.meta.size);file.channel.position(plan[index].offset)
-            while(true){currentCoroutineContext().ensureActive();val n=file.read(buffer,0,if(web && nBytes==0L)32768 else buffer.size);if(n<0)break;o.write(buffer,0,n);if(web && nBytes==0L)o.flush();nBytes+=n;progress(nBytes)}
+        for((index,src) in sources.withIndex())src.open(plan[index].offset).use{file->
+            var remaining=src.meta.size-plan[index].offset
+            while(remaining>0){currentCoroutineContext().ensureActive();val n=file.read(buffer,0,minOf(remaining,if(web && nBytes==0L)32768L else buffer.size.toLong()).toInt());if(n<0)throw EOFException("Source file changed");o.write(buffer,0,n);if(web && nBytes==0L)o.flush();remaining-=n;nBytes+=n;progress(nBytes)}
+            check(file.read()==-1){"Source file changed"}
         }
         o.flush();require(header(i)=="saved/"+g.id){"Receiver did not confirm delivery"}
     }

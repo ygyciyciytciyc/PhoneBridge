@@ -14,8 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def run(work):
-    from PySide6.QtCore import QLibraryInfo, QMetaObject, QTimer, QUrl
-    from PySide6.QtGui import QGuiApplication, QWindow
+    from PySide6.QtCore import QLibraryInfo, QMetaObject, QMimeData, QPointF, Qt, QTimer, QUrl
+    from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QGuiApplication, QWindow
     from PySide6.QtQml import QQmlApplicationEngine, QQmlComponent, QQmlEngine, QQmlExpression
     from PySide6.QtQuick import QQuickWindow
     from PySide6.QtWidgets import QApplication, QGroupBox, QProgressBar, QPushButton
@@ -82,7 +82,7 @@ def run(work):
             items = [window.contentItem()]
             while items:
                 item = items.pop()
-                if item.objectName() == name:
+                if item.objectName() == name or item.inherits(name):
                     return item
                 items.extend(item.childItems())
             raise AssertionError(name)
@@ -112,6 +112,24 @@ def run(work):
         for button in ("nav-keypad", "nav-contacts", "nav-recents", "nav-voicemail", "nav-messages", "nav-settings", "nav-sharing"):
             assert QMetaObject.invokeMethod(find(main, button), "clicked")
         assert sharing.property("visible")
+        QMetaObject.invokeMethod(find(main,"nav-settings"),"clicked")
+        QMetaObject.invokeMethod(find(main,"settings-sharing"),"clicked")
+        send("state", {"connected":False, "sharing":{"engine":"enhanced","phase":"Idle",
+             "phones":[{"id":"test-phone","name":"Fixture phone"}]}})
+        drop = find(main,"QQuickDropArea")
+        wait(lambda: drop.isVisible() and drop.isEnabled(), "file drop area for the available phone")
+        point=drop.mapToScene(QPointF(drop.width()/2,drop.height()/2))
+        urls=[QUrl.fromLocalFile(str(work/f)) for f in ("one file.bin","another#.bin")]
+        mime=QMimeData()
+        mime.setUrls(urls)
+        drag=(Qt.DropAction.CopyAction,mime,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
+        for event_type in (QDragEnterEvent,QDragMoveEvent,QDropEvent):
+            event=event_type(point,*drag)
+            QApplication.sendEvent(main,event)
+            assert event.isAccepted(),event_type
+        wait(lambda:any(c["op"]=="files.send" for c in commands), "desktop accepted the file URLs")
+        request=next(c["payload"] for c in commands if c["op"]=="files.send")
+        assert request["phone"]=="test-phone" and [QUrl(u).toLocalFile() for u in request["urls"]]==[u.toLocalFile() for u in urls]
         main.close()
         assert not main.isVisible()
 

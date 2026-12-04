@@ -51,7 +51,9 @@ class ShareDiscoveryResume : BroadcastReceiver() {
         val pending = goAsync()
         app.scope.launch {
             try {
-                if (ShareDiscoveryService.eligible(app, app.loadedPrefs())) ShareDiscoveryService.start(app)
+                val prefs=app.loadedPrefs()
+                if (ShareDiscoveryService.eligible(app, prefs)) ShareDiscoveryService.start(app)
+                FileFolderSync.resume(app,prefs)
             } finally { pending.finish() }
         }
     }

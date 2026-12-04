@@ -26,6 +26,8 @@ def archive(build, output):
             "wifi_p2p.py": BACKEND / "wifi/wifi_p2p.py",
             "receive_share.py": BACKEND / "wifi/receive_share.py",
             "file_rtc.py": BACKEND / "wifi/file_rtc.py",
+            "enhanced_files.py": BACKEND / "wifi/enhanced_files.py",
+            "file_accessory.py": BACKEND / "wifi/file_accessory.py",
             "file_web.py": BACKEND / "wifi/file_web.py",
             "voice_routes.py": BACKEND / "voice_routes.py",
             "share_bluetooth.py": BACKEND / "share_bluetooth.py",

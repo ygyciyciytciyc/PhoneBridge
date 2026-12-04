@@ -151,21 +151,25 @@ Item {
                     Repeater {
                         model: [
                             {page:"ringtone",label:"Ringtone",icon:"bell"},
-                            {page:"voicemail-settings",label:"Voicemail",icon:"voicemail"}
+                            {page:"voicemail-settings",label:"Voicemail",icon:"voicemail"},
+                            {page:"sharing",label:"File transfer engine",icon:"switch"}
                         ]
                         delegate: AbstractButton {
                             id: setting
                             required property var modelData
                             Layout.fillWidth:true; implicitHeight:58; padding:0; hoverEnabled:true
-                            Accessible.name:modelData.label; objectName:"settings-"+(modelData.page==="ringtone"?"ringtone":"voicemail")
-                            onClicked:phone.page=modelData.page
+                            Accessible.name:modelData.label; objectName:"settings-"+(modelData.page==="voicemail-settings"?"voicemail":modelData.page)
+                            onClicked:{
+                                if(modelData.page==="sharing")sharingPanel.selectSection("Files")
+                                phone.page=modelData.page
+                            }
                             background:Rectangle { radius:11;color:setting.hovered?"#393449":"#2d2b3d";border.color:setting.visualFocus?Theme.primary:"#4a4358" }
                             contentItem:Item {
                                 RowLayout { anchors.fill:parent;anchors.margins:11;spacing:10
                                     CallIcon { symbol:setting.modelData.icon;ink:Theme.primary;Layout.preferredWidth:19;Layout.preferredHeight:19 }
                                     ColumnLayout { Layout.fillWidth:true;spacing:1
                                         PhoneText { text:setting.modelData.label;font.pixelSize:15;font.weight:Font.DemiBold }
-                                        PhoneText { Layout.fillWidth:true;text:setting.modelData.page==="ringtone"?phone.sound.sourceName:"Global fallback · "+phone.session.voicemailStore.fallback().name;color:Theme.muted;font.pixelSize:12 }
+                                        PhoneText { Layout.fillWidth:true;text:setting.modelData.page==="sharing"?(phone.live.shareState.engine==="enhanced"?"Enhanced":"Classic"):setting.modelData.page==="ringtone"?phone.sound.sourceName:"Global fallback · "+phone.session.voicemailStore.fallback().name;color:Theme.muted;font.pixelSize:12 }
                                     }
                                     CallIcon { symbol:"chevron";ink:Theme.muted;Layout.preferredWidth:16;Layout.preferredHeight:16 }
                                 }
@@ -210,7 +214,7 @@ Item {
                     onDial: (mode,number) => phone.dial(mode,number)
                     onAddRequested: number => phone.startAdd(number)
                 }
-                PhoneSharing { anchors.fill:parent; visible:phone.page==="sharing"; live:phone.live }
+                PhoneSharing { id:sharingPanel; anchors.fill:parent; visible:phone.page==="sharing"; live:phone.live }
                 BridgeMessages { anchors.fill:parent; visible:phone.page==="messages"; live:phone.live }
                 BridgeMailbox { anchors.fill:parent; visible:phone.page==="voicemail" && (phone.live.connected || phone.live.mailbox.length>0); live:phone.live }
                 ColumnLayout {

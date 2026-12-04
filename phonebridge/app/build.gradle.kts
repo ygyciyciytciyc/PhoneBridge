@@ -7,6 +7,7 @@ plugins {
 
 android {
     sourceSets.getByName("androidTest").kotlin.srcDir(rootProject.file("sharing/device-tests"))
+    sourceSets.getByName("androidTest").java.srcDir(rootProject.file("sharing/device-tests"))
     namespace = "dev.localworkbench.phonebridge"
     compileSdk { version = release(37) { minorApiLevel = 0 } }
     buildToolsVersion = "37.0.0"

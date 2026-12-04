@@ -60,7 +60,7 @@ bool mediaFile(const QString &s) {
 }
 } // namespace
 Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
-    : store(s), link(l), files(l,test), clipboard(s,l,test), platform(!test), audio(!test), media(!test),
+    : store(s), link(l), files(l,test), enhanced(s,test), clipboard(s,l,test), platform(!test), audio(!test), media(!test),
       pear(s.home), isolated(test),
       armed(s.get("callsArmed").isEmpty() ? !defer
                                           : s.get("callsArmed") == "true") {
@@ -111,6 +111,8 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
   clipboard.changed = [this]{refresh();sendState();};
   const int savedLimit=store.get("maxShareFiles").toInt();
   if(savedLimit>=1 && savedLimit<=FileShares::maximumFileLimit)files.maxFiles=savedLimit;
+  enhanced.updateLimit(files.maxFiles);
+  enhanced.changed = [this]{sendState();};
   files.changed = [this]{sendState();};
   link.message = [this](const QString &t, const Obj &p, Done done) {
     receive(t, p, std::move(done));
@@ -184,6 +186,7 @@ void Daemon::shutdown() {
   ipc.close();
   presenters.clear();
   subscribers.clear();
+  enhanced.shutdown();
   clipboard.reset();
   presence.stop();
   if (shareRadio.state() != QProcess::NotRunning) {
@@ -266,7 +269,7 @@ void Daemon::publish(const QString &event, QJsonValue data) {
 }
 void Daemon::sendState() { publish("state", snapshot()); }
 Obj Daemon::snapshot() const {
-  return {{"clipboard",clipboard.state()},{"sharing",files.state()},{"shareDiscovery",shareDiscovery},{"connected", !link.phone.isEmpty()},
+  return {{"clipboard",clipboard.state()},{"sharing",enhanced.state(files.state())},{"shareDiscovery",shareDiscovery},{"connected", !link.phone.isEmpty()},
           {"status", status},
           {"capabilities", caps},
           {"desktop", desktop}, {"voice", voice},
@@ -277,7 +280,7 @@ Obj Daemon::snapshot() const {
           {"ringtone", media.state}};
 }
 Obj Daemon::brief() const {
-  return {{"sharing",files.state()},{"backend", "cachyos-companiond"},
+  return {{"sharing",enhanced.state(files.state())},{"backend", "cachyos-companiond"},
           {"protocol", 1},
           {"port", link.port},
           {"connected", !link.phone.isEmpty()},
@@ -503,7 +506,7 @@ void Daemon::processCalls() {
 void Daemon::receive(const QString &t, const Obj &p, Done done) {
   if(t.startsWith("clipboard.")) { clipboard.receive(t,p,std::move(done));return; }
   if(t=="share.p2pOffer" || t=="share.connectedOffer") {
-    done(files.receive(p["grant"].toObject(),t=="share.connectedOffer"),"file-receiver");
+    done(!enhanced.enabled() && files.receive(p["grant"].toObject(),t=="share.connectedOffer"),"file-receiver");
     return;
   }
   if (t == "device.connected") {
@@ -808,17 +811,32 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
   if(op=="files.limit.set"){
     const auto n=p["maxFiles"].toInt(-1);
     if(n<1 || n>FileShares::maximumFileLimit){reply(outcome(false,QString("Enter a whole number from 1 to %1").arg(FileShares::maximumFileLimit)));return;}
-    store.set("maxShareFiles",QString::number(n));files.maxFiles=n;refresh(true);sendState();reply(outcome(true));return;
+    store.set("maxShareFiles",QString::number(n));files.maxFiles=n;enhanced.updateLimit(n);refresh(true);sendState();reply(outcome(true));return;
   }
   if(op=="files.network.set"){reply(files.setNetworkPolicy(p));return;}
   if(op=="files.network"){reply(files.networkPolicy());return;}
-  if(op=="files.pick") {reply(files.pick());return;}
+  if(op=="files.engine.set"){
+    auto name=p["engine"].toString();
+    if((name!="classic" && name!="enhanced") || !files.canChangeEngine())reply(outcome(false,"Select an engine while file sharing is idle"));
+    else reply(enhanced.select(name=="enhanced"));
+    return;
+  }
+  if(op=="files.usb"){reply(enhanced.usb());return;}
+  if(op=="files.pick") {reply(enhanced.enabled()?enhanced.pick(p["phone"].toString()):files.pick());return;}
   if(op=="files.folder") {reply(files.openFolder());return;}
-  if(op=="files.cancelSend") {reply(files.cancelSend());return;}
-  if(op=="files.status") {reply(files.state());return;}
+  if(op=="files.cancelSend") {reply(enhanced.enabled()?enhanced.cancel():files.cancelSend());return;}
+  if(op=="files.status") {reply(enhanced.state(files.state()));return;}
   if(op=="files.send") {
     QStringList paths;for(auto item:p["paths"].toArray())paths<<item.toString();
-    reply(files.send(paths));return;
+    if(p.contains("urls")){
+      if(!enhanced.enabled() || !paths.isEmpty()){reply(outcome(false,"Select Enhanced to drop files"));return;}
+      for(auto item:p["urls"].toArray()){
+        QUrl url(item.toString(),QUrl::StrictMode);
+        if(!url.isLocalFile() || !url.host().isEmpty()){reply(outcome(false,"Drop local files"));return;}
+        paths<<url.toLocalFile();
+      }
+    }
+    reply(enhanced.enabled()?enhanced.send(paths,p["phone"].toString()):files.send(paths));return;
   }
   if (op == "p2p.choose") {
     const auto phase = files.state()["phase"].toString();

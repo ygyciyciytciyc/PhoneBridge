@@ -4,6 +4,8 @@ Choose the standalone **PhoneBridge** application or the custom Quickshell bar. 
 
 Open **Sharing** in PhoneBridge or in the bar’s phone/battery popup. Use **Files** to send files, see transfer speed or open your received folder. Under **Devices**, turn Bluetooth discovery on or off, connect to a nearby saved phone over Wi-Fi Direct, or set your PC’s sharing name.
 
+Choose **Settings → File transfer engine → Enhanced** to enable the paired file listener on TCP port `43892`. Select Enhanced in each phone’s Sharing settings and enter the desktop interface address shown under **Sharing → Files** for LAN, Ethernet, Wi-Fi or USB tethering. For cable-only transfers, use **Connect USB cable** on the PC and phone and approve the Android prompt. Use **Classic** for the original transfer engine.
+
 Under **Sharing → Files → When devices move apart**, choose whether a nearby transfer can resume over the internet and how this PC handles metered connections. Internet continuation starts on and asks before using metered data. Calls stay on their existing connection.
 
 For clipboard sharing, pair the phone and choose **Sharing → Clipboard → Allow clipboard**. Start two-way auto-sync from Share on the phone. The PC does not watch the clipboard until an authorized phone starts a session. Choose **Turn off** in the popup to revoke access.
@@ -20,7 +22,7 @@ The standalone app uses Qt and the freedesktop notification service in your grap
    sudo pacman -S --needed qt6-base qt6-declarative qt6-wayland qt6-svg qt6-5compat qt6-multimedia \
      libdatachannel libsoup3 libphonenumber openssl sqlite libpipewire libpulse gstreamer libsndfile \
      pipewire pipewire-pulse wireplumber bluez bluez-utils networkmanager wpa_supplicant dnsmasq iw iproute2 \
-     xdg-utils xdg-user-dirs wl-clipboard python python-gobject python-dbus python-cryptography qrencode zenity mpv ffmpeg gst-plugins-good
+     xdg-utils xdg-user-dirs wl-clipboard python python-gobject python-dbus python-cryptography qrencode zenity libusb mpv ffmpeg gst-plugins-good
    ```
 
    For the standalone app, also install `sudo pacman -S --needed pyside6 libnotify`. For the bar, install `sudo pacman -S --needed quickshell`.

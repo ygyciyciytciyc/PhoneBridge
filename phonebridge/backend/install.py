@@ -48,6 +48,7 @@ NAMES = (
 )
 TRANSFER_QML = PROJECT.parent / "quickshell/CallApp/TransferNotice.qml"
 TRANSFER_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "transfer-notice.patch"))
+ENGINE_SETTINGS_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "file-engine-settings.patch"))
 
 
 def run(*a, **kw):
@@ -215,12 +216,14 @@ def install():
         raise SystemExit("Build both targets before installing.")
     p2p_helper = (ROOT / "wifi/wifi_p2p.py").read_bytes()
     file_receiver = (ROOT / "wifi/receive_share.py").read_bytes()
+    enhanced_files = (ROOT / "wifi/enhanced_files.py").read_bytes()
+    file_accessory = (ROOT / "wifi/file_accessory.py").read_bytes()
     file_web = (ROOT / "wifi/file_web.py").read_bytes()
     file_rtc = (ROOT / "wifi/file_rtc.py").read_bytes()
     voice_routes = (ROOT / "voice_routes.py").read_bytes()
     share_radio = (ROOT / "share_bluetooth.py").read_bytes()
     clipboard_worker = (ROOT / "clipboard_wayland.py").read_bytes()
-    release_hash = sha("".join(sha(blob) for blob in (binary.read_bytes(), cli.read_bytes(), p2p_helper, file_receiver, file_web, file_rtc, voice_routes, share_radio, clipboard_worker)).encode())[:20]
+    release_hash = sha("".join(sha(blob) for blob in (binary.read_bytes(), cli.read_bytes(), p2p_helper, file_receiver, enhanced_files, file_accessory, file_web, file_rtc, voice_routes, share_radio, clipboard_worker)).encode())[:20]
     release = Path.home() / ".local/lib/phonebridge/releases" / release_hash
     # Keep history across binary upgrades. Refuse to overwrite an unrelated command or unit alias.
     if BIN.exists() and not BIN.is_symlink():
@@ -236,6 +239,8 @@ def install():
         temp = Path(tmp)
         for n in NAMES:
             shutil.copy2(WIDGET / n, temp / n)
+        if subprocess.run([*ENGINE_SETTINGS_PATCH, "--dry-run", "--reverse"], cwd=temp, capture_output=True).returncode == 0:
+            run(*ENGINE_SETTINGS_PATCH, "--reverse", cwd=temp)
         if subprocess.run([*TRANSFER_PATCH, "--dry-run", "--reverse"], cwd=temp, capture_output=True).returncode == 0:
             run(*TRANSFER_PATCH, "--reverse", cwd=temp)
         alert_patch=("patch","--force","--silent","--fuzz=0","-p1","-i",str(ROOT/"ringtone-alert.patch"))
@@ -290,6 +295,7 @@ def install():
         extras = {WIDGET / name:(ROOT / "widget" / name).read_bytes()
                   for name in ("pear_ringtone.py", "PhoneSharing.qml")}
         run(*TRANSFER_PATCH, cwd=temp)
+        run(*ENGINE_SETTINGS_PATCH, cwd=temp)
         extras[WIDGET / TRANSFER_QML.name] = TRANSFER_QML.read_bytes()
         extras.update({dest:(ROOT/"wireplumber"/dest.name).read_bytes() for dest in WP_FILES})
         if any(path.is_symlink() for path in WP_FILES):
@@ -343,6 +349,8 @@ def install():
             run("systemctl", "--user", "stop", "phonebridge.service")
             managed_file(release / "wifi_p2p.py",p2p_helper,0o700)
             managed_file(release / "receive_share.py",file_receiver,0o700)
+            managed_file(release / "enhanced_files.py",enhanced_files,0o700)
+            managed_file(release / "file_accessory.py",file_accessory,0o700)
             managed_file(release / "file_web.py",file_web,0o600)
             managed_file(release / "file_rtc.py",file_rtc,0o600)
             managed_file(release / "voice_routes.py",voice_routes,0o700)

@@ -15,6 +15,11 @@ async def run():
         await lab.start()
         try:
             assert not (await lab.local("status"))["connected"]
+            assert (await lab.local("files.status"))["engine"]=="classic"
+            assert not (await lab.local("files.engine.set",{"engine":"unknown"}))["ok"]
+            assert (await lab.local("files.engine.set",{"engine":"enhanced"}))["ok"]
+            assert (await lab.local("files.status"))["engine"]=="enhanced"
+            assert (await lab.local("files.engine.set",{"engine":"classic"}))["ok"]
             assert (await lab.local("files.status"))["maxFiles"]==256
             for invalid in [0,-1,2049,2.1,True,"1500"]:
                 assert not (await lab.local("files.limit.set",{"maxFiles":invalid}))["ok"]

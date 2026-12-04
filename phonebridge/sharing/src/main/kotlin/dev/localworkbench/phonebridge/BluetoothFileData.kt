@@ -18,10 +18,11 @@ internal object BluetoothFileData {
         val manifest=files.map{it.meta};val plan=if(resume)validateCursors(manifest,wire.decodeFromString<List<FileCursor>>(ch.readMetadata(CURSOR_BYTES))) else manifest.map{FileCursor()}
         withContext(Dispatchers.Main.immediate){reused(plan)};beat()
         var count=0L;val buf=ByteArray(SavedFileChannel.CHUNK)
-        for((i,file) in files.withIndex())file.file.inputStream().use { input->
-            input.channel.position(plan[i].offset)
-            while(true){currentCoroutineContext().ensureActive();val n=input.read(buf);if(n<0)break
-                ch.write(buf,n);beat();count+=n;progress(count)}
+        for((i,file) in files.withIndex())file.open(plan[i].offset).use { input->
+            var remaining=file.meta.size-plan[i].offset
+            while(remaining>0){currentCoroutineContext().ensureActive();val n=input.read(buf,0,minOf(remaining,buf.size.toLong()).toInt());if(n<0)throw IOException("Source file changed")
+                ch.write(buf,n);beat();remaining-=n;count+=n;progress(count)}
+            check(input.read()==-1){"Source file changed"}
         }
         check(ch.text(128)=="saved/"+id){"Receiver did not confirm delivery"}
         runCatching { ch.text("ack/"+id) };Unit

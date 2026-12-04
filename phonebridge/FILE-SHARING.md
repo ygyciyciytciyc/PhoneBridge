@@ -10,6 +10,24 @@ Install the **PhoneBridge Share** APK to use the file picker, nearby devices, NF
 
 Build both from the project root using `./gradlew :app:assembleDebug :share:assembleDebug :sharing:testDebugUnitTest`. The two Android apps depend on the same `:sharing` library.
 
+## Enhanced file transfers
+
+**Classic** is the default on existing installations and new devices. To use **Enhanced**, select it in **Settings → File transfer engine** on the PC and **Share → Settings → File transfer engine** on each participating phone. The PC also has this switch under **Sharing → Files**. Pair each phone with the desktop in **Devices**. Older pairings may need one Wi-Fi Direct reconnection to exchange the file-sharing key.
+
+| Connection | Setup |
+| --- | --- |
+| Wi-Fi, Ethernet or a mixed LAN | On the phone, enter the PC’s numeric IPv4 address from **Sharing → Files** and choose **Save address**. Use the interface attached to the same network as the phone. A phone on Wi-Fi can reach a wired PC through the router. If a replacement router assigns the PC a new address, update it here. |
+| Wi-Fi Direct | Leave the desktop address blank and establish the paired Wi-Fi Direct connection. |
+| USB cable | Connect a data-capable cable. In the desktop Files panel, choose **Connect USB cable** and select the phone. In the phone’s Sharing settings choose **Connect USB cable** and approve Android’s accessory prompt. Linux needs libusb and permission to open the selected USB device. USB debugging is unnecessary. |
+| USB tethering/IP | Enable USB tethering in Android. Find the IPv4 address assigned to the PC’s USB network interface in **Sharing → Files** and save that address on the phone. |
+
+The desktop listens on TCP port `43892` while Enhanced is selected. If a desktop firewall filters inbound connections, allow the participating phones on the chosen LAN or tether interface. The phone verifies the paired desktop’s TLS certificate and the desktop authenticates each phone. Android’s send and receive verification preferences apply to interactive transfers.
+
+- **Send from Android.** Pick documents, share from another app or drop documents onto the open Share activity. Under **Choose a receiver**, select the desktop. Android reads each source to calculate its SHA-256, then reopens it to stream the contents. A batch transfers up to four files at a time without making full outgoing cache copies. Keep the source documents available until delivery completes.
+- **Send from the desktop.** Open Share on the phone. In **Sharing → Files** on the PC, select the receiving phone and drop files on **Drop files to send**, or choose **Choose files…**. On Android, open **Receive files** and select **Accept files**.
+- **Send through the desktop.** Select the same paired desktop on both phones and open Share on both. On the sender, choose the phone listed as **Via** that desktop. The desktop holds a private temporary copy while the recipient accepts and verifies the files. The sender sees completion after the recipient confirms saving them.
+- **Sync a folder.** Choose **Continuous folder sync → Choose folder to sync** on Android and grant access to one folder. The phone checks the folder and its subfolders every 30 seconds after each scan. It sends new or modified files into the PC’s Downloads folder under `PhoneBridge Sync/<phone ID>/<folder ID>/`, preserving relative paths. Removing a source file keeps the desktop copy. The foreground notification shows sync status. **Stop folder sync** ends the subscription, as does switching the phone to Classic.
+
 ## Send and receive
 
 On first launch, give each phone a sharing name. You can rename it later under **File sharing → Sharing profile**. An unfamiliar phone cannot discover your PhoneBridge name through a nearby-device search.
@@ -22,7 +40,7 @@ On first launch, give each phone a sharing name. You can rename it later under *
 
 ## Large selections
 
-The default is **256 files per transfer**. On a phone, open **Share → Settings → Files per transfer**. On a PC, open the bar’s **Sharing → Files → Files per transfer**. Both settings accept a whole number from **1 through 2,048** and apply to sending and receiving. The lower of the two devices’ limits applies. For example, set both devices to 1,500 to send 1,001 photos in one selection. The **1 TiB** combined limit (1,099,511,627,776 bytes) applies to both phone-to-phone transports, paired desktop transfers in either direction and internet continuation. A single file may use the whole limit. Android needs sufficient storage to stage outgoing data, and the receiving device needs space for the actual files. An older endpoint can still enforce its earlier 64 GiB limit.
+The default is **256 files per transfer**. On a phone, open **Share → Settings → Files per transfer**. On a PC, open the bar’s **Sharing → Files → Files per transfer**. Both settings accept a whole number from **1 through 2,048** and apply to sending and receiving. The lower of the two devices’ limits applies. For example, set both devices to 1,500 to send 1,001 photos in one selection. The **1 TiB** combined limit (1,099,511,627,776 bytes) applies to both phone-to-phone transports, paired desktop transfers in either direction and internet continuation. A single file may use the whole limit. Classic needs Android storage to stage outgoing data. Enhanced reads outgoing documents directly. Both engines need space on the receiving device for the delivered files. An older endpoint can still enforce its earlier 64 GiB limit.
 
 If a saved Galaxy stays on **Connecting** before a batch starts, open **Settings → Connections → Wi-Fi → ⋮ → Wi-Fi Direct** on the phone and select the PC while the desktop is connecting to the saved phone. Samsung may display a hardware address. On the PC, `iw dev` shows the matching address next to `type P2P-device`. After the connection forms, return to Share. Pairing keys and saved networks can stay in place. The [hardware audit](../docs/sharing-batch-audit.md) records the verified roles and transfers.
 
