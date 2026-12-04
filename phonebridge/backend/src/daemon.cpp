@@ -60,7 +60,7 @@ bool mediaFile(const QString &s) {
 }
 } // namespace
 Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
-    : store(s), link(l), files(l,test), enhanced(s,test), clipboard(s,l,test), platform(!test), audio(!test), media(!test),
+    : store(s), link(l), files(l,test), enhanced(s,test), folders(s,l,runtime,test), clipboard(s,l,test), platform(!test), audio(!test), media(!test),
       pear(s.home), isolated(test),
       armed(s.get("callsArmed").isEmpty() ? !defer
                                           : s.get("callsArmed") == "true") {
@@ -112,6 +112,7 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
   const int savedLimit=store.get("maxShareFiles").toInt();
   if(savedLimit>=1 && savedLimit<=FileShares::maximumFileLimit)files.maxFiles=savedLimit;
   enhanced.updateLimit(files.maxFiles);
+  folders.changed = [this]{sendState();};
   enhanced.changed = [this]{sendState();};
   files.changed = [this]{sendState();};
   link.message = [this](const QString &t, const Obj &p, Done done) {
@@ -126,7 +127,7 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
     updateShareRadio();
     if (!link.phone.isEmpty()) {
       refresh(true);
-    } else if (!isolated && link.interfaceName.isEmpty() &&
+    } else if (!isolated && !folders.usingRadio() && link.interfaceName.isEmpty() &&
                (elapsed() >= nextWifiAttempt || !requestedWifiProfile.isEmpty() || (!readyWifiProfiles.isEmpty() && elapsed()>=nextReadyWifiAttempt)) &&
                files.state()["phase"] != "Receiving" && files.state()["phase"] != "Sending" &&
                calls.isEmpty() && wifiReconnect.state() == QProcess::NotRunning && wifiPicker.state()==QProcess::NotRunning &&
@@ -186,6 +187,7 @@ void Daemon::shutdown() {
   ipc.close();
   presenters.clear();
   subscribers.clear();
+  folders.shutdown();
   enhanced.shutdown();
   clipboard.reset();
   presence.stop();
@@ -269,7 +271,9 @@ void Daemon::publish(const QString &event, QJsonValue data) {
 }
 void Daemon::sendState() { publish("state", snapshot()); }
 Obj Daemon::snapshot() const {
-  return {{"clipboard",clipboard.state()},{"sharing",enhanced.state(files.state())},{"shareDiscovery",shareDiscovery},{"connected", !link.phone.isEmpty()},
+  auto sharing = enhanced.state(files.state());
+  sharing["folder"] = folders.state();
+  return {{"clipboard",clipboard.state()},{"sharing",sharing},{"shareDiscovery",shareDiscovery},{"connected", !link.phone.isEmpty()},
           {"status", status},
           {"capabilities", caps},
           {"desktop", desktop}, {"voice", voice},
@@ -446,6 +450,7 @@ void Daemon::refresh(bool force) {
     processCalls();
 }
 void Daemon::remoteGone() {
+  folders.disconnected();
   audio.setCallOwner({});
   clipboard.reset();
   media.stopRing();
@@ -504,6 +509,7 @@ void Daemon::processCalls() {
   }
 }
 void Daemon::receive(const QString &t, const Obj &p, Done done) {
+  if(t=="fs.export" || t=="fs.result") { folders.receive(t,p); done(true,{}); return; }
   if(t.startsWith("clipboard.")) { clipboard.receive(t,p,std::move(done));return; }
   if(t=="share.p2pOffer" || t=="share.connectedOffer") {
     done(!enhanced.enabled() && files.receive(p["grant"].toObject(),t=="share.connectedOffer"),"file-receiver");
@@ -784,6 +790,19 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
   auto op = request["op"].toString();
   auto p = request["payload"].toObject();
   QString pub = owner(store, link);
+  if(op == "files.mount.connect") {
+    if (!calls.isEmpty() || !link.phone.isEmpty() || !files.canChangeEngine() ||
+        wifiPicker.state() != QProcess::NotRunning || enhanced.state(files.state())["canCancel"].toBool()) {
+      reply(outcome(false, "Finish the current connection or transfer first.")); return;
+    }
+    if (wifiReconnect.state() != QProcess::NotRunning) {
+      wifiReconnect.terminate();
+      wifiReconnect.waitForFinished(500);
+    }
+    if (store.get("selectedPhone").isEmpty() && store.devices().size()==1)
+      store.set("selectedPhone", store.get("lastPhone"));
+  }
+  if(op.startsWith("files.mount.")) { folders.local(op,p,std::move(reply)); return; }
   if(op=="clipboard.status") {reply(clipboard.state());return;}
   if(op=="clipboard.allow") {reply(p["enabled"].isBool()?clipboard.allow(p["enabled"].toBool()):outcome(false,"Choose a setting"));return;}
   if(op=="clipboard.push") {clipboard.push([reply](bool ok,QString why){reply(outcome(ok,why));});return;}
@@ -804,7 +823,7 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
     for (const auto &phone : shareDiscovery["nearby"].toArray())
       if (phone.toObject()["id"] == id) nearby = true;
     const auto phase = files.state()["phase"].toString();
-    if (isolated || selected.isEmpty() || QUuid(profile).isNull() || !nearby || !link.phone.isEmpty() ||
+    if (isolated || folders.usingRadio() || selected.isEmpty() || QUuid(profile).isNull() || !nearby || !link.phone.isEmpty() ||
         !calls.isEmpty() || phase == "Sending" || phase == "Receiving" || wifiPicker.state() != QProcess::NotRunning) {
       reply(outcome(false,"The saved Wi-Fi Direct connection is unavailable or in use")); return;
     }

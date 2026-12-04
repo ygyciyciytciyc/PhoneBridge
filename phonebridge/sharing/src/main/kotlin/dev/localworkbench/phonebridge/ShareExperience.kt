@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private enum class Page(val title: String) {
-    LOCATION("Location"), CONTACT("Contact card"), CLIPBOARD("Clipboard"), HOME(""), PICK("Select files"), NEARBY("Send to nearby device"), RECEIVE("Receive files"),
+    FOLDER("Desktop folder"), LOCATION("Location"), CONTACT("Contact card"), CLIPBOARD("Clipboard"), HOME(""), PICK("Select files"), NEARBY("Send to nearby device"), RECEIVE("Receive files"),
     TRANSFER("Transfer"), HISTORY("Transfers"), DEVICES("Devices"), SETTINGS("Sharing settings")
 }
 private val roots = listOf(Page.HOME, Page.HISTORY, Page.DEVICES)
@@ -157,10 +157,15 @@ private fun topIcon(page: Page) = when(page) {
                                 requestPickerAccess()
                             }
                             Spacer(Modifier.height(10.dp))
+                            TextButton(onClick={page=Page.FOLDER}) {
+                                ShareIcon(R.drawable.share_folder, size=20)
+                                Text("Share a folder with desktop", Modifier.padding(start=8.dp))
+                            }
                             PersonalHome { page=personalPage(it) }
                             if(live.id.isNotEmpty())TextButton(onClick={page=Page.LOCATION}){Text("Live location · "+live.seconds/60+"m remaining")}
                             Spacer(Modifier.height(12.dp))
                         }
+                        Page.FOLDER -> DesktopFolderPage(a, prefs)
                         Page.LOCATION,Page.CONTACT,Page.CLIPBOARD -> PersonalPage(a,requireNotNull(mode))
                         Page.PICK -> PickFiles(a,ui) {
                             page=Page.NEARBY
@@ -290,4 +295,33 @@ private fun topIcon(page: Page) = when(page) {
         a.app.sharing.keepSelected(selected); next()
     }
     Spacer(Modifier.height(16.dp))
+}
+
+
+@Composable private fun DesktopFolderPage(a: ShareExperienceActivity, prefs: Prefs) {
+    val grant by a.app.desktopFolder.grant.collectAsState()
+    var selected by rememberSaveable { mutableStateOf("") }
+    val pc = prefs.peers.find { it.id == selected } ?: prefs.peer ?: prefs.peers.firstOrNull()
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=12.dp),
+        verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        grant?.let { g ->
+            Panel {
+                Column(Modifier.padding(horizontal=14.dp, vertical=10.dp), verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                    Text(g.name, fontWeight=FontWeight.Bold)
+                    val desktop = prefs.peers.find { it.id == g.peer }?.name ?: "Paired desktop"
+                    Text(desktop + if (g.edit) " can read and edit this folder." else " can read this folder.", color=ShareMuted)
+                    TextButton(onClick=a.app.desktopFolder::stop) { Text("Stop sharing folder") }
+                }
+            }
+        }
+        if (pc == null) Text("Pair a desktop over Wi-Fi Direct to share a folder.", color=ShareMuted)
+        else {
+            if (prefs.peers.size > 1) prefs.peers.forEach { peer ->
+                TextButton(onClick={selected=peer.id}) { Text((if (peer == pc) "✓ " else "") + peer.name) }
+            }
+            Text("Choose the Android folder " + pc.name + " can open over Wi-Fi Direct.", color=ShareMuted)
+            ShareButton("Choose read-only folder", R.drawable.share_folder) { a.chooseDesktopFolder(pc, false) }
+            ShareButton("Choose folder for editing", R.drawable.share_document, primary=false) { a.chooseDesktopFolder(pc, true) }
+        }
+    }
 }

@@ -10,14 +10,28 @@ Install the **PhoneBridge Share** APK to use the file picker, nearby devices, NF
 
 Build both from the project root using `./gradlew :app:assembleDebug :share:assembleDebug :sharing:testDebugUnitTest`. The two Android apps depend on the same `:sharing` library.
 
+## Open an Android folder on Linux
+
+In **PhoneBridge Share → Share a folder with desktop**, choose a paired desktop and use the Android picker to grant read-only or editing access to one folder. In Companion, **File sharing** opens the same screen. On the PC open **Sharing → Files → Android folder**, choose **Mount folder**, then **Open folder**. This works with either transfer engine. **Stop sharing folder** on the phone revokes the export.
+
+If the PC radio is already connected to ordinary Wi-Fi, the Files view offers **Use PC Wi-Fi for phone**. It joins the selected phone’s private Wi-Fi Direct group for this session. Unmount the folder or choose **Restore PC Wi-Fi** to return to your previous network. Ethernet can stay connected throughout. If UFW is active, this phone-owned connection needs TCP 41846 from 192.168.49.1 to 192.168.49.250 on the chosen wireless interface.
+
+The Files view shows the native Linux path. **Open in…** lists installed file managers among Dolphin, Thunar and Yazi. Yazi opens in a terminal. Shell commands can use the same path. The mount uses the paired Wi-Fi Direct connection, reads requested file ranges and writes changes back to the Android document provider. The read cache defaults to 16 MiB and can be disabled or resized in Files. Cached blocks are validated with the phone before reuse. If the link drops, reconnecting the same phone restores the directory. Reopen files that were already open during the disconnect. Provider support determines which edits and seeks are available.
+
+For shell use, run `companionctl files.mount.start` and read the returned `path`. `companionctl files.mount.status` reports the current mount. `companionctl files.mount.stop` unmounts it. Linux needs FUSE 3, a usable `/dev/fuse` and a user systemd session.
+
+The Galaxy S26 Ultra and the PC’s FastConnect 7800 passed the physical mount test over the phone’s 5 GHz Wi-Fi Direct group. The desktop read selected ranges, copied a 256 KiB file, edited it in place and moved it across folders. The same mount recovered after the radio link was interrupted. The Galaxy verified the edit, then revoked the folder. Linux unmounted it and restored the PC’s previous Wi-Fi connection. Ethernet stayed connected throughout.
+
+To repeat with generated files, install the Companion debug and Android test APKs on the paired Galaxy. From `phonebridge/`, run `python3 -B tools/verify_desktop_mount.py --use-pc-wifi --check-reconnect`. USB carries the test controls. The mounted file data crosses Wi-Fi Direct.
+
 ## Enhanced file transfers
 
 **Classic** is the default on existing installations and new devices. To use **Enhanced**, select it in **Settings → File transfer engine** on the PC and **Share → Settings → File transfer engine** on each participating phone. The PC also has this switch under **Sharing → Files**. Pair each phone with the desktop in **Devices**. Older pairings may need one Wi-Fi Direct reconnection to exchange the file-sharing key.
 
 | Connection | Setup |
 | --- | --- |
-| Wi-Fi, Ethernet or a mixed LAN | On the phone, enter the PC’s numeric IPv4 address from **Sharing → Files** and choose **Save address**. Use the interface attached to the same network as the phone. A phone on Wi-Fi can reach a wired PC through the router. If a replacement router assigns the PC a new address, update it here. |
-| Wi-Fi Direct | Leave the desktop address blank and establish the paired Wi-Fi Direct connection. |
+| Wi-Fi Direct | Connect the paired phone to the PC over Wi-Fi Direct. The app selects this group automatically, including when a wired address was saved earlier. |
+| Ethernet | Connect the phone’s Ethernet interface and enter the PC’s on-link wired address in **Sharing settings**. |
 | USB cable | Connect a data-capable cable. In the desktop Files panel, choose **Connect USB cable** and select the phone. In the phone’s Sharing settings choose **Connect USB cable** and approve Android’s accessory prompt. Linux needs libusb and permission to open the selected USB device. USB debugging is unnecessary. |
 | USB tethering/IP | Enable USB tethering in Android. Find the IPv4 address assigned to the PC’s USB network interface in **Sharing → Files** and save that address on the phone. |
 

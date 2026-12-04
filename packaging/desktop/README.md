@@ -22,7 +22,7 @@ The standalone app uses Qt and the freedesktop notification service in your grap
    sudo pacman -S --needed qt6-base qt6-declarative qt6-wayland qt6-svg qt6-5compat qt6-multimedia \
      libdatachannel libsoup3 libphonenumber openssl sqlite libpipewire libpulse gstreamer libsndfile \
      pipewire pipewire-pulse wireplumber bluez bluez-utils networkmanager wpa_supplicant dnsmasq iw iproute2 \
-     xdg-utils xdg-user-dirs wl-clipboard python python-gobject python-dbus python-cryptography qrencode zenity libusb mpv ffmpeg gst-plugins-good
+     fuse3 xdg-utils xdg-user-dirs wl-clipboard python python-gobject python-dbus python-cryptography qrencode zenity libusb mpv ffmpeg gst-plugins-good
    ```
 
    For the standalone app, also install `sudo pacman -S --needed pyside6 libnotify`. For the bar, install `sudo pacman -S --needed quickshell`.

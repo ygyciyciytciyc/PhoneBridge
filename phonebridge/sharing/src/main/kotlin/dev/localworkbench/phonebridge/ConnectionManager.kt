@@ -18,13 +18,13 @@ class ConnectionManager(private val app: SharingApplication) {
     val ui = MutableStateFlow(Link())
     private var socket: WebSocket? = null
     private var client: OkHttpClient? = null
-    private var generation = 0
+    @Volatile private var generation = 0
     private var retry: Job? = null
     private var watchdog: Job? = null
     private var delayMs = 1000L
     private var running = false
     private var connecting: Peer? = null
-    private var revoking=""
+    @Volatile private var revoking=""
     private var invitation: Invitation? = null
     private var inviteExpiry = 0L
     @Volatile var authenticated = false; private set
@@ -59,6 +59,7 @@ class ConnectionManager(private val app: SharingApplication) {
         invitation=null; revoking=""; clear(); ui.value=Link()
     }
     fun revoke(id: String, fromDesktop:Boolean=false) {
+        if (app.desktopFolder.grant.value?.peer == id) app.desktopFolder.stop()
         val active=id==peerId && authenticated
         if(active) { revoking=id;app.resetDesktopSync() }
         app.scope.launch {
@@ -75,6 +76,7 @@ class ConnectionManager(private val app: SharingApplication) {
         watchdog?.cancel(); socket?.cancel(); socket=null
         client?.connectionPool?.evictAll(); client?.dispatcher?.executorService?.shutdown(); client=null
         acks.values.forEach { it.complete(false) }; acks.clear()
+        app.desktopFolder.disconnected()
         app.personal.clip.desktopLost()
         app.onLinkLost()
     }
@@ -122,7 +124,7 @@ class ConnectionManager(private val app: SharingApplication) {
                                 val secret=f.payload.s("shareDiscoveryKey")
                                 val enrolled=if(secret.matches(Regex("[A-Za-z0-9_-]{43}"))) p.copy(discoveryKey=secret) else p
                                 app.settings.edit { it.copy(active=p.id,enabled=true,peers=it.peers.filter { old->old.id!=p.id }+enrolled) }
-                                if (gen==generation) { app.onAuthenticated(); app.personal.clip.resumePC() }
+                                if (gen==generation) { app.onAuthenticated(); app.personal.clip.resumePC(); app.desktopFolder.announce() }
                             }
                             else -> fail("Pairing was not accepted. Use a fresh desktop invitation.")
                         }
@@ -133,6 +135,8 @@ class ConnectionManager(private val app: SharingApplication) {
                             if (match!=null) { beatAt=now;ping=null;ui.update { it.copy(latency=now-match.second) };app.refresh() }
                             if (f.ack) send(ProtocolManager.reply(f,true))
                         }
+                        "fs.release" -> app.desktopFolder.disconnected()
+                        "fs.request" -> app.desktopFolder.request(f.payload, p.id, gen)
                         "desktop.status" -> { desktop=wire.decodeFromJsonElement<DesktopStatus>(f.payload);statusAt=SystemClock.elapsedRealtime(); app.refresh(); if (f.ack) send(ProtocolManager.reply(f,true)) }
                         "ack" -> acks.remove(f.payload.s("ref"))?.complete(f.payload.b("ok"))
                         "share.returnNetwork" -> Unit // Legacy AP return offers are ignored on P2P.

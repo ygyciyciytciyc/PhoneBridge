@@ -1,6 +1,7 @@
 package dev.localworkbench.phonebridge.share;
 
 import android.content.ContentProvider;
+import android.content.Intent;
 import android.content.ContentValues;
 import android.content.pm.PackageManager;
 import android.database.MatrixCursor;
@@ -27,6 +28,24 @@ public class SyncFixtureProvider extends ContentProvider {
     @Override public Bundle call(String method, String arg, Bundle extras) {
         checkCaller();
         try {
+            if (method.equals("grant-folder") || method.equals("revoke-folder")) {
+                if (arg == null || !arg.matches("[a-f0-9-]{36}")) throw new IllegalArgumentException();
+                String pkg = getContext().getPackageName();
+                File folder = new File(new File(getContext().getCacheDir(), "filesystem-fixtures"), arg);
+                Uri tree = DocumentsContract.buildTreeDocumentUri(pkg + ".folders", "root/" + arg);
+                int rights = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                if (method.equals("grant-folder")) {
+                    Files.createDirectories(folder.toPath());
+                    getContext().grantUriPermission(pkg.substring(0, pkg.length() - 5), tree,
+                        rights | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                } else {
+                    getContext().revokeUriPermission(tree, rights);
+                    try (var files = Files.walk(folder.toPath())) {
+                        for (var path : files.sorted(java.util.Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList())) Files.delete(path);
+                    }
+                }
+                return Bundle.EMPTY;
+            }
             switch (method) {
                 case "first", "second" -> Files.write(file().toPath(), document(method));
                 case "clear" -> Files.deleteIfExists(file().toPath());

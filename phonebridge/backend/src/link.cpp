@@ -42,7 +42,7 @@ Link::Link(Store &s, bool isolated, int requested)
             soup_message_headers_get_one(
                 soup_server_message_get_request_headers(msg), "Origin") ||
             !(self.interfaceName.isEmpty() ? QHostAddress(remote).isLoopback()
-               : self.interfaceName == "pb-share0" ? remote == "192.168.49.1" : directClient(remote)) ||
+               : self.host == "192.168.49.250" ? remote == "192.168.49.1" : directClient(remote)) ||
             self.clients.size() >= 8) {
           closeWs(c);
           return;
@@ -147,6 +147,24 @@ bool Link::listenOn(const QString &iface) {
   return true;
 }
 
+// For a single-station adapter, NetworkManager can join the actual Android GO
+// with the enrolled group's WPA key. The fixed /32, signed phone identity and
+// an exact associated SSID are required before this station can carry a mount.
+static bool pairedGroupStation(const QString &iface, Store &store) {
+  const auto selected = store.get("selectedPhone");
+  const auto key = store.discoveryPeers()[b64(digest(selected.toUtf8()))].toString().toLatin1();
+  if (selected.isEmpty() || key.isEmpty()) return false;
+  const auto secret = QByteArray::fromBase64(key, QByteArray::Base64UrlEncoding);
+  const auto tag = QMessageAuthenticationCode::hash("PhoneBridge files v1\ndesktop/phone-group/ssid",
+      secret, QCryptographicHash::Sha256).toHex().left(14).toUpper();
+  const QByteArray ssid = "SSID: DIRECT-" + tag.left(2) + "-PBPH" + tag.mid(2);
+  QProcess iw;
+  iw.start("iw", {"dev", iface, "link"});
+  if (!iw.waitForFinished(600) || iw.exitCode()) return false;
+  for (const auto &line : iw.readAllStandardOutput().split('\n'))
+    if (line.trimmed() == ssid) return true;
+  return false;
+}
 void Link::radioChanged(const QByteArray &report) {
   QString candidate, wireless, address;
   int index = 0;
@@ -154,14 +172,15 @@ void Link::radioChanged(const QByteArray &report) {
     const auto line = raw.trimmed();
     if (line.startsWith("phy#") || line.startsWith("Unnamed/")) wireless.clear();
     if (line.startsWith("Interface ")) wireless = QString::fromUtf8(line.mid(10));
-    const bool station = wireless == "pb-share0" && line == "type managed";
+    const bool station = line == "type managed";
     if ((!station && line != "type P2P-GO") || wireless.isEmpty()) continue;
     const auto expected = station ? QStringLiteral("192.168.49.250") : QStringLiteral("10.77.42.1");
     const auto iface = QNetworkInterface::interfaceFromName(wireless);
     if (!iface.flags().testFlag(QNetworkInterface::IsUp)) continue;
     for (const auto &entry : iface.addressEntries()) {
       if (entry.ip() == QHostAddress(expected) && entry.prefixLength() == (station ? 32 : 29) &&
-          (candidate.isEmpty() || wireless == interfaceName || (station && candidate!=interfaceName))) {
+          (candidate.isEmpty() || wireless == interfaceName || (station && candidate!=interfaceName)) &&
+          (!station || wireless == "pb-share0" || pairedGroupStation(wireless, store))) {
         candidate = wireless; index = iface.index(); address = expected;
       }
     }
@@ -248,7 +267,7 @@ void Link::receive(SoupWebsocketConnection *c, int kind, const QByteArray &v) {
     if (store.get("connectionPaused") == "true")
       throw std::runtime_error("Connection is paused");
     auto selected = store.get("selectedPhone");
-    if (interfaceName=="pb-share0" && (selected.isEmpty() || p["publicKey"].toString()!=selected || !p["invite"].toString().isEmpty()))
+    if (host=="192.168.49.250" && (selected.isEmpty() || p["publicKey"].toString()!=selected || !p["invite"].toString().isEmpty()))
       throw std::runtime_error("The phone-owned group requires the selected saved phone");
     auto candidate = store.prove(p, clients[c].nonce);
     if (!selected.isEmpty() && candidate != selected)

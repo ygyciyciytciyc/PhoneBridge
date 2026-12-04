@@ -8,6 +8,7 @@ ColumnLayout {
     required property LivePhoneBridge live
     property string section: "Files"
     readonly property var transfer: live.shareState
+    readonly property var folder: transfer.folder || ({})
     readonly property var discovery: live.shareDiscovery
     readonly property var clip: live.clipboardState
     readonly property bool enhanced: transfer.engine === "enhanced"
@@ -224,6 +225,72 @@ ColumnLayout {
                     text:(view.transfer.phase==="Failed"?"Transfer failed · ":"") + (view.transfer.message || view.transfer.phase || "")
                           + (["Sent","Received"].includes(view.transfer.phase)?"  ·  "+view.sizeText(view.doneBytes):"")
                 }
+            }
+            Card {
+                visible:view.section==="Files"
+                Title { text:"Android folder" }
+                Caption {
+                    text:view.folder.mounted ? (view.folder.online ? view.folder.name : "Waiting for the paired phone over Wi-Fi Direct")
+                         : view.folder.available ? view.folder.name + (view.folder.edit ? " · Read and edit" : " · Read only")
+                         : view.online ? "On the phone, open Share and choose a folder to share with this desktop."
+                         : "Connect the paired phone over Wi-Fi Direct."
+                }
+                Caption {
+                    visible:!view.online && (!!view.folder.canConnect || !!view.folder.usingRadio)
+                    text:view.folder.usingRadio ? "Finding the paired phone’s Wi-Fi Direct group…"
+                         : "Use the PC’s Wi-Fi for the paired phone until you unmount. Your previous Wi-Fi connection resumes afterward."
+                }
+                CallButton {
+                    visible:!view.online && !!view.folder.canConnect && !view.folder.usingRadio
+                    objectName:"android-folder-connect"; text:"Use PC Wi-Fi for phone"; enabled:!view.busy
+                    onClicked:view.command("files.mount.connect",{})
+                }
+                CallButton {
+                    visible:!!view.folder.usingRadio && !view.folder.mounted
+                    text:"Restore PC Wi-Fi"; onClicked:view.command("files.mount.stop",{})
+                }
+                TextEdit {
+                    Layout.fillWidth:true; visible:!!view.folder.path; text:view.folder.path || ""
+                    color:Theme.muted; font.pixelSize:12; readOnly:true; selectByMouse:true; wrapMode:TextEdit.WrapAnywhere
+                    Accessible.name:"Linux mount path"
+                }
+                RowLayout {
+                    CallButton { objectName:"android-folder-mount"; visible:!view.folder.mounted; text:"Mount folder"
+                        enabled:!!view.folder.available && !view.folder.busy; onClicked:view.command("files.mount.start",{}) }
+                    CallButton { objectName:"android-folder-open"; visible:!!view.folder.mounted; text:"Open folder"
+                        enabled:!!view.folder.online; onClicked:view.command("files.mount.open",{}) }
+                    CallButton {
+                        id:openIn; visible:!!view.folder.mounted && (view.folder.browsers || []).length>0
+                        text:"Open in…"; enabled:!!view.folder.online; onClicked:browsers.open()
+                        Menu {
+                            id:browsers; y:openIn.height
+                            Repeater {
+                                model:view.folder.browsers || []
+                                delegate: MenuItem {
+                                    required property string modelData
+                                    text:modelData.charAt(0).toUpperCase()+modelData.slice(1)
+                                    onTriggered:view.command("files.mount.open",{browser:modelData})
+                                }
+                            }
+                        }
+                    }
+                    CallButton { visible:!!view.folder.mounted; text:"Unmount"; enabled:!view.folder.busy
+                        onClicked:view.command("files.mount.stop",{}) }
+                }
+                RowLayout {
+                    Layout.fillWidth:true
+                    Caption { text:"Read cache" }
+                    ComboBox {
+                        id:cacheSize; objectName:"android-folder-cache"; Accessible.name:"Read cache size"
+                        readonly property var sizes:[0,16,64,256]
+                        model:["Off","16 MiB","64 MiB","256 MiB"]
+                        currentIndex:sizes.indexOf(view.folder.cacheMiB ?? 16)
+                        displayText:currentIndex >= 0 ? currentText : view.folder.cacheMiB + " MiB"
+                        enabled:view.serviceReady
+                        onActivated:index=>view.command("files.mount.cache",{mib:sizes[index]})
+                    }
+                }
+                Caption { visible:!!view.folder.error; text:view.folder.error || "" }
             }
             Card {
                 visible:view.section==="Files"

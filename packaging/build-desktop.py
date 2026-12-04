@@ -22,6 +22,7 @@ def archive(build, output):
         shutil.copytree(ROOT / "desktop", payload / "desktop", ignore=shutil.ignore_patterns("__pycache__"))
         files = {
             "cachyos-companiond": build / "cachyos-companiond",
+            "phonebridge-fs": build / "phonebridge-fs",
             "companionctl": build / "companionctl",
             "wifi_p2p.py": BACKEND / "wifi/wifi_p2p.py",
             "receive_share.py": BACKEND / "wifi/receive_share.py",

@@ -186,6 +186,90 @@ def saved_secret(ident):
         rows=db.execute("SELECT secret FROM share_discovery d JOIN config c ON c.k='shareProfile/'||d.pub WHERE c.v=?",(ident,)).fetchall()
     return base64.urlsafe_b64decode(rows[0][0]+"=") if len(rows)==1 else None
 
+def supports_second_station(iface):
+    # Some radios support a station plus a P2P role but only one managed station.
+    # Keep the normal interface on its current connection and use the PC as group owner there.
+    try:
+        phy = (Path("/sys/class/net") / iface.removeprefix("p2p-dev-") / "phy80211/name").read_text().strip()
+    except OSError:
+        return True
+    if not re.fullmatch(r"phy[0-9]+", phy):
+        return True
+    limits = [int(limit) for modes, limit in re.findall(r"#\{([^}]+)\}\s*<=\s*(\d+)", command("iw", "phy", phy, "info", check=False))
+              if "managed" in (mode.strip() for mode in modes.split(","))]
+    return not limits or max(limits) >= 2
+
+
+def idle_station_session(iface, ident, take_radio=False):
+    """Use a free station, or lend it to the paired phone for an explicit Files session."""
+    station = iface.removeprefix("p2p-dev-")
+    import select
+    def current():
+        return command("nmcli", "-g", "GENERAL.CON-UUID", "device", "show", station)
+    def released():
+        return take_radio and bool(select.select([sys.stdin], [], [], 0)[0])
+    previous = current()
+    if not take_radio and command("nmcli", "-g", "GENERAL.STATE", "device", "show", station).split()[0] != "30":
+        return False
+    if previous not in ("", "--") and str(uuid.UUID(previous)) != previous: return False
+    secret = saved_secret(ident)
+    if secret is None: return False
+    from gi.repository import Gio, GLib
+    group = owner_credentials(secret, phone=True)
+    v = GLib.Variant
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    def call(method, params):
+        return bus.call_sync(NM, "/org/freedesktop/NetworkManager", NM, method, params,
+                             None, Gio.DBusCallFlags.NONE, 8000, None).unpack()
+    def invite():
+        announce_owner(secret, 0, int(time.time())//10, phone=True)
+    # Wait for this paired phone's P2P group to appear before taking the idle interface.
+    until = time.monotonic() + 30
+    while time.monotonic() < until:
+        invite()
+        if released() or current() != previous: return False
+        visible = command("nmcli", "--escape", "no", "-g", "SSID", "dev", "wifi", "list",
+                          "ifname", station, "--rescan", "yes", check=False, timeout=12)
+        if group["ssid"] in visible.splitlines(): break
+        time.sleep(1)
+    else: return False
+    profile = str(uuid.uuid4())
+    settings = {
+        "connection": {"id": v("s", "PhoneBridge paired Wi-Fi Direct"), "uuid": v("s", profile),
+                       "type": v("s", "802-11-wireless"), "interface-name": v("s", station),
+                       "autoconnect": v("b", False), "permissions": v("as", ["user:"+getpass.getuser()+":"])},
+        "802-11-wireless": {"ssid": v("ay", group["ssid"].encode()), "mode": v("s", "infrastructure")},
+        "802-11-wireless-security": {"key-mgmt": v("s", "wpa-psk"), "psk": v("s", group["passphrase"])},
+        "ipv4": {"method": v("s", "manual"), "never-default": v("b", True),
+                 "address-data": v("aa{sv}", [{"address": v("s", "192.168.49.250"), "prefix": v("u", 32)}]),
+                 "route-data": v("aa{sv}", [{"dest": v("s", "192.168.49.1"), "prefix": v("u", 32)}])},
+        "ipv6": {"method": v("s", "disabled")}}
+    device = call("GetDeviceByIpIface", v("(s)", (station,)))[0]
+    # The in-memory connection disappears on disconnect or loss of this exact D-Bus client.
+    options = {"persist": v("s", "volatile"), "bind-activation": v("s", "dbus-client")}
+    if released() or current() != previous: return False
+    active = None
+    try:
+        _, active, _ = call("AddAndActivateConnection2", v("(a{sa{sv}}ooa{sv})", (settings, device, "/", options)))
+        until = time.monotonic()+38
+        connected = False
+        while not released():
+            invite()
+            connection = current()
+            if connection not in ("", "--", profile, previous): break
+            if connection == profile and command("nmcli", "-g", "GENERAL.STATE", "device", "show", station).split()[0] == "100":
+                connected = True
+            elif connected or time.monotonic() >= until: break
+            time.sleep(2)
+        return connected
+    finally:
+        if active:
+            try: call("DeactivateConnection", v("(o)", (active,)))
+            except GLib.Error: pass
+        if take_radio and previous not in ("", "--") and current() in ("", "--", profile):
+            command("nmcli", "--wait", "25", "connection", "up", "uuid", previous, "ifname", station, timeout=30)
+
+
 def phone_owner_enabled(ident):
     try:return (STATE/"p2p-phone-owner").read_text().strip()==ident
     except OSError:return False
@@ -249,7 +333,7 @@ def wait_owner_ack(secret,frequency):
         time.sleep(.15)
     return False
 
-def owner_session(ident, managed_peer=None, frequency=0):
+def owner_session(ident, managed_peer=None, frequency=0, announce=False):
     """None means an older setup needs WPS. False means the paired owner helper refused."""
     endpoint=Path("/run/phonebridge-p2p-"+str(os.getuid())+".sock")
     if not endpoint.is_socket():return None
@@ -264,7 +348,19 @@ def owner_session(ident, managed_peer=None, frequency=0):
             conn.sendall(json.dumps(credentials).encode()+b"\n")
             with conn.makefile("rb") as stream:
                 if stream.readline(32)!=b"READY\n":return False
-                if managed_peer:announce_owner(secret,frequency,int(time.time())//10,True)
+                if managed_peer or announce:
+                    import select
+                    # Several scan cycles may elapse before Android sees a new radio.
+                    # Advertise the actual operating channel throughout association.
+                    until = time.monotonic() + 40
+                    while time.monotonic() < until:
+                        report = command("iw", "dev", check=False)
+                        blocks = re.split(r"(?m)^\s*Interface ", report)[1:]
+                        group = next((b for b in blocks if re.search(r"(?m)^\s*type P2P-GO$", b)
+                                      and ("ssid " + credentials["ssid"]) in b), "")
+                        channel = re.search(r"channel \d+ \((\d+) MHz\)", group)
+                        announce_owner(secret, int(channel[1]) if channel else frequency, int(time.time()) // 10, True)
+                        if select.select([conn], [], [], 2)[0]: return True
                 conn.settimeout(None)
                 stream.read(1)   # keep the owner lease until the last station leaves
         return True
@@ -301,7 +397,11 @@ def connect(iface, address, *, discover=False, requested=False, provisioned=Fals
     ident = profile_id(iface, address)
     with adapter_lock(iface):
         if prepare(iface, ident): return
-        if (provisioned or requested or discover) and phone_owner_enabled(ident) and (Path("/run/phonebridge-client-"+str(os.getuid())+".sock")).is_socket():
+        prefer_phone = phone_owner_enabled(ident)
+        needs_pc_owner = prefer_phone and not supports_second_station(iface)
+        if needs_pc_owner and (requested or provisioned or discover) and idle_station_session(iface, ident):
+            return
+        if (provisioned or requested or discover) and prefer_phone and not needs_pc_owner and (Path("/run/phonebridge-client-"+str(os.getuid())+".sock")).is_socket():
             # Only the selected, enrolled phone is permitted to host. Never borrow the primary WLAN.
             if provisioned or requested or phone_owner_visible(iface,ident):phone_owner_session(iface,ident)
             return
@@ -310,7 +410,12 @@ def connect(iface, address, *, discover=False, requested=False, provisioned=Fals
         if command("nmcli","-g","GENERAL.NM-MANAGED","device","show",iface,check=False)=="yes":
             # NetworkManager tears down supplicant groups it did not initiate. Scan
             # while idle; only invite on a user action or the saved phone's readiness signal.
-            if provisioned:
+            if needs_pc_owner and (provisioned or requested):
+                # On radios with a single managed station the dedicated P2P GO can
+                # run independently. Let the phone discover it for a full scan cycle.
+                if owner_session(ident, frequency=group_frequency(iface.removeprefix("p2p-dev-")), announce=True) is True:
+                    return
+            if provisioned or (needs_pc_owner and requested):
                 # The authenticated phone has already started a credentialed join;
                 # WPS is a separate smartphone negotiation, tried on a later window.
                 managed_owner(iface,address,ident)
@@ -349,10 +454,30 @@ def activate(iface,address,ident):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=("scan","choose","connect","resume","resume-selected","resume-requested","resume-provisioned","prefer-phone-owner","prefer-desktop-owner"))
+    parser.add_argument("action",choices=("scan","choose","connect","mount-station","resume","resume-selected","resume-requested","resume-provisioned","prefer-phone-owner","prefer-desktop-owner"))
     parser.add_argument("address",nargs="?")
     args = parser.parse_args()
     iface = p2p_device()
+    if args.action == "mount-station":
+        import signal
+        def stopped(*unused): raise SystemExit(0)
+        signal.signal(signal.SIGTERM, stopped)
+        ident, _ = saved_peer(iface, args.address)
+        import select
+        with adapter_lock(iface):
+            station = iface.removeprefix("p2p-dev-")
+            previous = command("nmcli", "-g", "GENERAL.CON-UUID", "device", "show", station)
+            established = False
+            while not select.select([sys.stdin], [], [], 0)[0]:
+                current = command("nmcli", "-g", "GENERAL.CON-UUID", "device", "show", station)
+                if current not in ("", "--", previous): break
+                if idle_station_session(iface, ident, take_radio=True):
+                    established = True
+                elif not established:
+                    if select.select([sys.stdin], [], [], 0)[0]: break
+                    raise ValueError("The paired phone’s Wi-Fi Direct group was unavailable.")
+                if select.select([sys.stdin], [], [], 2)[0]: break
+        return
     if args.action in ("prefer-phone-owner","prefer-desktop-owner"):
         ident,_=saved_peer(iface,args.address)
         marker=STATE/"p2p-phone-owner"

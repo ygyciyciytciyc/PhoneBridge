@@ -1,6 +1,7 @@
 #pragma once
 #include "link.hpp"
 #include "files.hpp"
+#include "remote_mount.hpp"
 #include "enhanced.hpp"
 #include "clipboard.hpp"
 #include "media.hpp"
@@ -18,6 +19,7 @@ private:
   Link &link;
   FileShares files;
   EnhancedFiles enhanced;
+  RemoteMount folders;
   DesktopClipboard clipboard;
   Platform platform;
   Audio audio;

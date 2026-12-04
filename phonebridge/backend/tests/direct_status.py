@@ -47,7 +47,7 @@ def verify():
         time.sleep(.5)
     iface, address, peer, port = (state[k] for k in ("interface","listenAddress","peerAddress","port"))
     assert re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}",iface)
-    phone_owner=iface=="pb-share0"
+    phone_owner=address=="192.168.49.250" and peer=="192.168.49.1"
     if phone_owner:assert (address,peer)==("192.168.49.250","192.168.49.1")
     else:assert address=="10.77.42.1" and peer in {f"10.77.42.{i}" for i in range(2,7)}
     assert state["transport"]=="wifi-p2p" and state["heartbeatAgeMs"]<15_000

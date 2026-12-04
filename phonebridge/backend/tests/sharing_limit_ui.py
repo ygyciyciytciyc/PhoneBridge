@@ -26,7 +26,7 @@ QtObject {
     (tmp/'tst_file_limit.qml').write_text('''import QtQuick
 import QtTest
 TestCase {
-    name:"FilesPerTransfer";width:430;height:720;when:windowShown
+    name:"FilesPerTransfer";visible:true;width:430;height:720;when:windowShown
     LivePhoneBridge{id:service}
     PhoneSharing{id:panel;anchors.fill:parent;live:service}
     function test_enginesAndDrop() {
@@ -42,6 +42,21 @@ TestCase {
         accepted=false;event.urls=["https://example.invalid/"];panel.deliverDrop(event);verify(!accepted)
         service.shareState={phase:"Receiving",engine:"enhanced",phones:[{id:"peer",name:"Test phone"}]}
         event.urls=["file:///tmp/two"];panel.deliverDrop(event);verify(!accepted);verify(!classic.enabled)
+        service.shareState={phase:"Idle",maxFiles:256,maxFileLimit:2048}
+    }
+    function test_folderInBothEngines() {
+        for (const engine of ["classic","enhanced"]) {
+            service.shareState={phase:"Idle",engine:engine,folder:{canConnect:true}}
+            const connect=findChild(panel,"android-folder-connect")
+            verify(connect.visible && connect.enabled);connect.clicked();compare(service.lastRequest.op,"files.mount.connect")
+            service.shareState={phase:"Idle",engine:engine,folder:{available:true,name:"Fixture",cacheMiB:64}}
+            const start=findChild(panel,"android-folder-mount"), cache=findChild(panel,"android-folder-cache")
+            verify(start.visible && start.enabled);start.clicked();compare(service.lastRequest.op,"files.mount.start")
+            compare(cache.currentIndex,2);cache.activated(0);compare(service.lastRequest.payload.mib,0)
+            service.shareState={phase:"Idle",engine:engine,folder:{mounted:true,online:true,path:"/test",browsers:["dolphin"]}}
+            const open=findChild(panel,"android-folder-open");verify(open.visible && open.enabled)
+            open.clicked();compare(service.lastRequest.op,"files.mount.open")
+        }
         service.shareState={phase:"Idle",maxFiles:256,maxFileLimit:2048}
     }
     function test_localLimit() {

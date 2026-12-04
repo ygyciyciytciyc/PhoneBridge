@@ -48,6 +48,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
     private var registered = false
     private var revision = 0L
     private var target = ""
+    private var candidateOwner = ""
     private var peerKey = ""
     private var nextTry = 0L
     private var nextDiscovery = 0L
@@ -167,6 +168,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
     }
 
     fun remember(id: String) {
+        if (candidateOwner.isNotEmpty()) target = candidateOwner
         if (target.isNotEmpty()) choices.edit().putString(id, target).apply()
         peerKey = id
     }
@@ -205,8 +207,8 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         val slug=ShareKeys.mac(key,path+"ssid").hexShare().take(14).uppercase()
         return "DIRECT-"+slug.take(2)+(if(phone)"-PBPH" else "-PBPC")+slug.drop(2)
     }
-    private fun savedGroupName():String?=app.prefs.value.peers.find{it.id==peerKey}?.let{p->
-        runCatching{ShareKeys.raw(p.discoveryKey).takeIf{it.size==32}?.let{groupName(it,true)}}.getOrNull()
+    private fun savedGroupName(phone: Boolean = true):String?=app.prefs.value.peers.find{it.id==peerKey}?.let{p->
+        runCatching{ShareKeys.raw(p.discoveryKey).takeIf{it.size==32}?.let{groupName(it,phone)}}.getOrNull()
     }
     private fun groupConfig(key:ByteArray,frequency:Int,phone:Boolean=false):WifiP2pConfig {
         val path=if(phone)"desktop/phone-group/" else "desktop/group/"
@@ -265,6 +267,29 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
             if(choices.getLong("host/"+peerKey,0L)==0L || choices.getInt("hostChannel/"+peerKey,-1)!=window.frequency)
                 choices.edit().putLong("host/"+peerKey,1L).putInt("hostChannel/"+peerKey,window.frequency).apply()
             hostForDesktop(peer,window.frequency);return
+        }
+        // A replacement PC adapter may need the GO role. Yield only our own idle
+        // saved group in response to the paired desktop's authenticated advertisement.
+        if (!window.live && canHost(peer) && route?.owner == true && !app.link.authenticated) {
+            val c = currentChannel() ?: return
+            manager.requestGroupInfo(c) { group ->
+                if (channel !== c || !canHost(peer) || app.link.authenticated || group?.isGroupOwner != true ||
+                    group.networkName != savedGroupName() || group.clientList.isNotEmpty()) return@requestGroupInfo
+                choices.edit().remove("host/"+peerKey).apply()
+                manager.removeGroup(c, object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() {
+                        if (channel !== c) return
+                        publish(null, 0)
+                        negotiating = true; waitingOnly = true
+                        nextTry = SystemClock.elapsedRealtime() + 45000
+                        provisionedUntil = nextTry; authorizedUntil = nextTry
+                        manager.discoverPeers(c, listener("Finding the paired desktop group") { readPeers() })
+                        ownerReady(peer, window, announcement)
+                    }
+                    override fun onFailure(reason: Int) { schedule(600) }
+                })
+            }
+            return
         }
         fun allowed()=peer==authorizedDesktop && joiningProvisioned && !fileGroup &&
             !app.sharing.fileRadioInUse && !app.personalCallInProgress
@@ -436,7 +461,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
                 return@requestGroupInfo
             }
             if (group == null || group.isGroupOwner ||
-                (target.isNotEmpty() && !target.equals(group.owner?.deviceAddress, true))) {
+                (target.isNotEmpty() && !target.equals(group.owner?.deviceAddress, true) && group.networkName != savedGroupName(false))) {
                 publish(null, 0)
                 if (group == null && target.isNotEmpty() &&
                     SystemClock.elapsedRealtime() >= nextTry && !app.sharing.fileRadioInUse) {
@@ -463,12 +488,14 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
                 }?.address }.getOrNull()
                 val link = if (info?.groupFormed == true && !info.isGroupOwner &&
                     host?.hostAddress == HOST && local != null) ShareRoute(false, iface, local, host) else null
+                candidateOwner = if (link != null && group.networkName == savedGroupName(false)) group.owner?.deviceAddress.orEmpty() else ""
                 publish(link, group.frequency)
             }
         }
     }
 
     private fun publish(selected: ShareRoute?, mhz: Int) {
+        if (selected == null || selected.owner) candidateOwner = ""
         val switched = route != selected
         if (!switched && frequency == mhz) return
         route = selected; frequency = mhz
@@ -477,9 +504,29 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
     }
 
     /** Android also supports local-only P2P groups without a ConnectivityManager Network. */
-    fun sockets(selected: ShareRoute): SocketFactory = object : SocketFactory() {
+    fun sockets(selected: ShareRoute): SocketFactory = boundSockets(selected) { route == selected }
+
+    /** USB tethering is a downstream interface and may not have a ConnectivityManager Network. */
+    @Suppress("DEPRECATION")
+    fun wiredRoute(host: InetAddress): ShareRoute? {
+        val ethernet = cm.allNetworks.filter { cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true }
+            .mapNotNull { cm.getLinkProperties(it)?.interfaceName }.toSet()
+        for (iface in NetworkInterface.getNetworkInterfaces().toList()) {
+            if (iface.name !in ethernet && !Regex("(rndis|usb|ncm)[0-9]+").matches(iface.name)) continue
+            for (addr in iface.interfaceAddresses) {
+                val bits = addr.networkPrefixLength.toInt()
+                if (bits <= 0 || addr.address.address.size != host.address.size || addr.address == host) continue
+                if (android.net.IpPrefix(addr.address, bits).contains(host))
+                    return ShareRoute(false, iface.name, addr.address, host)
+            }
+        }
+        return null
+    }
+    fun wiredSockets(selected: ShareRoute): SocketFactory = boundSockets(selected) { wiredRoute(selected.host) == selected }
+
+    private fun boundSockets(selected: ShareRoute, current: () -> Boolean): SocketFactory = object : SocketFactory() {
         override fun createSocket(): Socket {
-            if (route != selected) throw IOException("Wi-Fi Direct group changed")
+            if (!current()) throw IOException("The selected connection changed")
             val socket = Socket()
             try {
                 @Suppress("DEPRECATION")
@@ -489,7 +536,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
             } catch (e: Exception) { socket.close(); throw e }
         }
         private fun open(address: InetAddress, port: Int): Socket {
-            if (address != selected.host) throw IOException("Destination is outside the Wi-Fi Direct group")
+            if (address != selected.host) throw IOException("Destination is outside the selected connection")
             val socket = createSocket()
             try { socket.connect(InetSocketAddress(address, port)); return socket }
             catch (e: Exception) { socket.close(); throw e }

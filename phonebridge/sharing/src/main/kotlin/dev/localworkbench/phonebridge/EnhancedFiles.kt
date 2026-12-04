@@ -40,15 +40,27 @@ class EnhancedFiles(private val app:SharingApplication) {
         val route=app.link.wifi.route?.takeIf{app.link.authenticated && app.link.peerId==pc.id}
         val cable=usb.port.value
         val configured=p.fileAddresses[pc.id].orEmpty()
-        val host=if(cable!=0)"127.0.0.1" else configured.ifBlank{route?.host?.hostAddress ?: pc.host}
+        val host = when {
+            cable != 0 -> "127.0.0.1"
+            route != null -> requireNotNull(route.host.hostAddress)
+            configured.isNotBlank() -> configured
+            else -> error("Waiting for the paired desktop over Wi-Fi Direct.")
+        }
         val port=if(cable!=0)cable else 43892
         val addr=InetAddresses.parseNumericAddress(host)
         require(cable!=0 || localAddress(addr)){"Enter a local desktop IP address."}
         val bound=route?.takeIf{cable==0 && it.host==addr}
-        val key=listOf(pc.id,pc.pin,pc.discoveryKey,addr,port,bound)
+        val wired = if (cable == 0 && bound == null) requireNotNull(app.link.wifi.wiredRoute(addr)) {
+            "Waiting for Wi-Fi Direct, Ethernet or USB tethering."
+        } else null
+        val key=listOf(pc.id,pc.pin,pc.discoveryKey,addr,port,bound,wired)
         if(key!=connection){
             reset()
-            val sockets=bound?.let{app.link.wifi.sockets(it)} ?: javax.net.SocketFactory.getDefault()
+            val sockets = when {
+                bound != null -> app.link.wifi.sockets(bound)
+                wired != null -> app.link.wifi.wiredSockets(wired)
+                else -> javax.net.SocketFactory.getDefault() // Loopback endpoint of the USB accessory.
+            }
             current=FileEndpoint(pc,addr,port,BridgeSecurity.client(pc.pin,sockets))
             connection=key
         }
@@ -61,7 +73,7 @@ class EnhancedFiles(private val app:SharingApplication) {
             snapshot.offer?.let { checkManifest(it.files,p.fileLimit);UUID.fromString(it.id) }
             if(current===api){inbox.value=snapshot;status.value="Connected to "+api.peer.name}
         } catch(e:CancellationException){throw e}
-        catch(e:Exception){inbox.value=null;status.value=e.localizedMessage?.take(150) ?: "Desktop unavailable"}
+        catch(e:Exception){reset();status.value=e.localizedMessage?.take(150) ?: "Desktop unavailable"}
     }
 }
 

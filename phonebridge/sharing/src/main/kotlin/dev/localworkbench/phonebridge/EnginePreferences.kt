@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.*
     if(pc==null)return
     var host by remember(pc.id,p.fileAddresses){mutableStateOf(p.fileAddresses[pc.id].orEmpty())}
     val valid=host.isBlank() || runCatching{localAddress(InetAddresses.parseNumericAddress(host))}.getOrDefault(false)
-    OutlinedTextField(host,{host=it.trim()},label={Text("Desktop IP address")},supportingText={Text("Use the address shown in the desktop Files panel for Wi-Fi, Ethernet or USB tethering. Leave blank for Wi-Fi Direct.")},
+    OutlinedTextField(host,{host=it.trim()},label={Text("Desktop IP address")},supportingText={Text("Wi-Fi Direct connects automatically. Enter the desktop’s wired address for Ethernet or USB tethering.")},
         singleLine=true,isError=!valid,enabled=enabled)
     TextButton(enabled=enabled && valid && host!=p.fileAddresses[pc.id].orEmpty(),onClick={app.set{it.copy(fileAddresses=it.fileAddresses+(pc.id to host))}}){Text("Save address")}
     if(status.isNotBlank())Text(status,color=ShareMuted)

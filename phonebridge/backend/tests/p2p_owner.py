@@ -11,6 +11,18 @@ import wifi_p2p as wifi
 import group_owner as group
 
 class OwnerTests(unittest.TestCase):
+    def test_single_managed_station_uses_the_p2p_role(self):
+        with patch.object(Path, "read_text", return_value="phy0"):
+            with patch.object(wifi, "command", return_value="* #{ managed } <= 1, #{ P2P-client, P2P-GO } <= 16"):
+                self.assertFalse(wifi.supports_second_station("p2p-dev-wlan0"))
+            with patch.object(wifi, "command", return_value="* #{ managed, P2P-client } <= 2"):
+                self.assertTrue(wifi.supports_second_station("p2p-dev-wlan0"))
+
+    def test_automatic_station_keeps_existing_network(self):
+        with patch.object(wifi, "command", side_effect=["profile", "100 (connected)"]), patch.object(wifi, "saved_secret") as lookup:
+            self.assertFalse(wifi.idle_station_session("p2p-dev-wlan0", "fixture"))
+            lookup.assert_not_called()
+
     def test_managed_owner_only_provisions_the_current_saved_activating_profile(self):
         iface="wlan9";mac="02:00:00:00:00:7A";ident=wifi.profile_id("p2p-dev-"+iface,mac)
         c=wifi.owner_credentials(bytes(range(32)));row=dict(c,managedPeer=mac)

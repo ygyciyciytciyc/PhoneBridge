@@ -214,8 +214,9 @@ def install():
     os.umask(0o077)
     binary = ROOT / "build/cachyos-companiond"
     cli = ROOT / "build/companionctl"
-    if not binary.is_file() or not cli.is_file():
-        raise SystemExit("Build both targets before installing.")
+    mount_helper = ROOT / "build/phonebridge-fs"
+    if not all(p.is_file() for p in (binary, cli, mount_helper)):
+        raise SystemExit("Build the daemon, CLI and FUSE helper before installing.")
     p2p_helper = (ROOT / "wifi/wifi_p2p.py").read_bytes()
     file_receiver = (ROOT / "wifi/receive_share.py").read_bytes()
     enhanced_files = (ROOT / "wifi/enhanced_files.py").read_bytes()
@@ -225,7 +226,7 @@ def install():
     voice_routes = (ROOT / "voice_routes.py").read_bytes()
     share_radio = (ROOT / "share_bluetooth.py").read_bytes()
     clipboard_worker = (ROOT / "clipboard_wayland.py").read_bytes()
-    release_hash = sha("".join(sha(blob) for blob in (binary.read_bytes(), cli.read_bytes(), p2p_helper, file_receiver, enhanced_files, file_accessory, file_web, file_rtc, voice_routes, share_radio, clipboard_worker)).encode())[:20]
+    release_hash = sha("".join(sha(blob) for blob in (binary.read_bytes(), cli.read_bytes(), mount_helper.read_bytes(), p2p_helper, file_receiver, enhanced_files, file_accessory, file_web, file_rtc, voice_routes, share_radio, clipboard_worker)).encode())[:20]
     release = Path.home() / ".local/lib/phonebridge/releases" / release_hash
     # Keep history across binary upgrades. Refuse to overwrite an unrelated command or unit alias.
     if BIN.exists() and not BIN.is_symlink():
@@ -352,7 +353,7 @@ def install():
                 src.backup(dest)
         try:
             release.mkdir(parents=True, exist_ok=True)
-            for path in (binary, cli):
+            for path in (binary, cli, mount_helper):
                 managed_file(release / path.name, path.read_bytes(), 0o700)
             run("systemctl", "--user", "stop", "phonebridge.service")
             managed_file(release / "wifi_p2p.py",p2p_helper,0o700)

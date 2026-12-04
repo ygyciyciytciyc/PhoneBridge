@@ -34,6 +34,28 @@ class ShareExperienceActivity : ComponentActivity() {
         if (!app.link.authenticated) app.recover()
     }
     fun pick(mime: String = "*/*") { picker.launch(arrayOf(mime)) }
+    private var folderPeer = ""
+    private var folderPin = ""
+    private var folderEditing = false
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val pc = app.prefs.value.peers.find { it.id == folderPeer && it.pin == folderPin }
+        val data = result.data
+        val uri = data?.data
+        if (result.resultCode == RESULT_OK && pc != null && uri != null)
+            app.desktopFolder.select(pc, uri, data.flags, folderEditing)
+        folderPeer = ""; folderPin = ""
+    }
+    fun chooseDesktopFolder(pc: Peer, edit: Boolean) {
+        folderPeer = pc.id; folderPin = pc.pin; folderEditing = edit
+        folderPicker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                (if (edit) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)))
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("folderPeer", folderPeer); outState.putString("folderPin", folderPin)
+        outState.putBoolean("folderEditing", folderEditing)
+    }
     private val syncPicker=registerForActivityResult(ActivityResultContracts.OpenDocumentTree()){tree->
         val pc=app.prefs.value.filePeer
         if(tree!=null && pc!=null && app.prefs.value.enhancedFiles)app.scope.launch {
@@ -49,7 +71,7 @@ class ShareExperienceActivity : ComponentActivity() {
         val p=app.prefs.value
         stopService(Intent(this,FileFolderSync::class.java))
         app.set{it.copy(syncTree="",syncDesktop="")}
-        if(p.syncTree.isNotEmpty() && p.syncTree !in p.fileRoutes.values)
+        if(p.syncTree.isNotEmpty() && p.syncTree !in p.fileRoutes.values && p.syncTree != app.desktopFolder.grant.value?.tree?.toString())
             runCatching{contentResolver.releasePersistableUriPermission(android.net.Uri.parse(p.syncTree),Intent.FLAG_GRANT_READ_URI_PERMISSION)}
     }
     fun requestNearby() {
@@ -98,6 +120,9 @@ class ShareExperienceActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        folderPeer = savedInstanceState?.getString("folderPeer").orEmpty()
+        folderPin = savedInstanceState?.getString("folderPin").orEmpty()
+        folderEditing = savedInstanceState?.getBoolean("folderEditing") == true
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         consume(intent)

@@ -43,6 +43,7 @@ int main(int argc, char **argv) {
       if (s.state() == QLocalSocket::UnconnectedState)
         return 1;
       if (!s.waitForReadyRead(watch                    ? -1
+                              : op == "files.mount.start" ? 16000
                               : op == "bluetooth.pair" ? 50000
                                                        : 9000) &&
           !s.canReadLine())
