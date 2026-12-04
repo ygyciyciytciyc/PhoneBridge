@@ -23,7 +23,13 @@ async def run():
             fish = {"type":"fish","file":"finish.fish"}
             rules = {"rules":[{"on":"call.incoming","match":{"provider":"cellular"},"actions":[lua,{"type":"media.pause"},{"type":"audio.duck","application":"Fixture","percent":25}]},
                               {"on":"call.ended","actions":[fish]}, {"on":"call.lost","actions":[fish]}]}
-            assert (await lab.local("automation.set", rules))["ok"]
+            cli = await asyncio.create_subprocess_exec(str(lan.EXE.with_name("companionctl")), "--runtime-dir",
+                str(lab.socket.parent), "automation.set", "-", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+            config_bytes = json.dumps(rules).encode()
+            cli.stdin.write(config_bytes[:12]); await cli.stdin.drain()
+            await asyncio.sleep(.02)
+            stdout, _ = await cli.communicate(config_bytes[12:])
+            assert cli.returncode == 0 and json.loads(stdout)["ok"]
             assert not (await lab.local("automation.set", {"rules":[{"on":"call.incoming","actions":[{"type":"lua","file":"../bad.lua"}]}]}))["ok"]
             assert (await lab.local("automation.get"))["rules"] == rules["rules"]
             await lab.stop()

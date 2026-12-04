@@ -95,6 +95,17 @@ internal class CallJournal(private val context: Context, dbName: String = "call-
         writableDatabase.insertWithOnConflict("notes", null, values,
             if (overwrite) SQLiteDatabase.CONFLICT_REPLACE else SQLiteDatabase.CONFLICT_IGNORE)
     }
+    fun edit(note: JournalNote, expected: Long) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val current = db.rawQuery("SELECT updated FROM notes WHERE number=? AND call_key=?",
+                arrayOf(numberKeyFor(note.number),note.callKey)).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+            check(current == expected) { "This note changed. Reopen it to see the latest version." }
+            save(note.copy(updated=maxOf(System.currentTimeMillis(),current+1)))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
     fun markHandled(calls: List<Recent>) {
         val db = writableDatabase
         db.beginTransaction()

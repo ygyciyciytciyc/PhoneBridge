@@ -91,18 +91,20 @@ internal class SmsLedger(context: Context, name: String = "sms-results.db") : SQ
     }
 }
 
+internal fun smsResultIntent(app: PhoneApp, draft: String, recipient: Int, part: Int): PendingIntent {
+    val uri = Uri.Builder().scheme("phonebridge-sms").authority("sent").appendPath(draft)
+        .appendPath(recipient.toString()).appendPath(part.toString()).build()
+    val intent = Intent(app,SmsSentReceiver::class.java).setData(uri)
+    return PendingIntent.getBroadcast(app,0,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
+}
+
 internal fun sendSms(app: PhoneApp, draft: SmsDraft, subscription: Int) {
     require(SubscriptionManager.isValidSubscriptionId(subscription)) { "Choose a sending SIM" }
     check(app.granted(android.Manifest.permission.SEND_SMS)) { "Allow SMS access first" }
     val manager = app.getSystemService(SmsManager::class.java).createForSubscriptionId(subscription)
     val parts = manager.divideMessage(draft.body)
     app.smsLedger.submit(draft,parts) { number, recipient ->
-        val callbacks = ArrayList(parts.indices.map { part ->
-            val uri = Uri.Builder().scheme("phonebridge-sms").authority("sent").appendPath(draft.id)
-                .appendPath(recipient.toString()).appendPath(part.toString()).build()
-            val intent = Intent(app,SmsSentReceiver::class.java).setData(uri)
-            PendingIntent.getBroadcast(app,0,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
-        })
+        val callbacks = ArrayList(parts.indices.map { part -> smsResultIntent(app,draft.id,recipient,part) })
         if (parts.size == 1) manager.sendTextMessage(number,null,parts.first(),callbacks.first(),null)
         else manager.sendMultipartTextMessage(number,null,parts,callbacks,null)
     }

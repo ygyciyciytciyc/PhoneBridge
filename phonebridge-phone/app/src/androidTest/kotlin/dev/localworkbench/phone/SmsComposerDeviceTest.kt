@@ -47,6 +47,21 @@ class SmsComposerDeviceTest {
         }
     }
 
+    @Test fun androidSmsSegmentationAndSendCallbacksReachThePrivateReceiver() {
+        val app = ui.activity.applicationContext as PhoneApp
+        val draft = SmsDraft(recipients="+12025550196",body="明日".repeat(80))
+        val segments = app.getSystemService(android.telephony.SmsManager::class.java).divideMessage(draft.body)
+        Assert.assertTrue(segments.size > 1)
+        Assert.assertEquals(draft.body,segments.joinToString(""))
+        try {
+            app.smsLedger.submit(draft,segments) { _, recipient ->
+                // Deliver Android's sent callbacks locally. The radio is never invoked by this fixture.
+                segments.indices.forEach { part -> smsResultIntent(app,draft.id,recipient,part).send(Activity.RESULT_OK) }
+            }
+            ui.waitUntil(5000) { app.smsLedger.progress(draft.id).sent == segments.size }
+        } finally { app.smsLedger.forget(draft.id) }
+    }
+
     @Test fun multipartSendResultsAreDurableAndDuplicateSubmissionsAreRefused() {
         val context = ui.activity.applicationContext
         val db = "test-sms-" + UUID.randomUUID()

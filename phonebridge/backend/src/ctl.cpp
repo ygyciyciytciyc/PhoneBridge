@@ -21,10 +21,10 @@ int main(int argc, char **argv) {
     QJsonParseError err;
     auto raw = args[1].toUtf8();
     if (op == "automation.set" && raw == "-") {
-      QFile input;
-      if (!input.open(stdin, QIODevice::ReadOnly)) return 2;
-      raw = input.read(120001);
-      if (raw.size() > 120000) { std::cerr << "Rule file exceeds 120000 bytes\\n"; return 2; }
+      raw.resize(120001);
+      std::cin.read(raw.data(), raw.size());
+      raw.resize(std::cin.gcount());
+      if (raw.size() > 120000) { std::cerr << "Rule file exceeds 120000 bytes\n"; return 2; }
     }
     auto d = QJsonDocument::fromJson(raw, &err);
     if (!d.isObject() || err.error != QJsonParseError::NoError) {

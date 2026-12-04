@@ -51,6 +51,9 @@ class CallJournalDeviceTest {
                 val existing = journal.search("meeting").single()
                 journal.save(existing.copy(body="stale backup"),overwrite=false)
                 assertEquals(existing,journal.search("meeting").single())
+                journal.edit(existing.copy(body="New notes"),existing.updated)
+                assertTrue(runCatching { journal.edit(existing.copy(body="Stale edit"),existing.updated) }.isFailure)
+                assertEquals("New notes",journal.search("meeting").single().body)
             }
         } finally { context.deleteDatabase(db) }
     }

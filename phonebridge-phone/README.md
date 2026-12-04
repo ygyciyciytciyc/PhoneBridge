@@ -67,6 +67,14 @@ android screen capture --device="$galaxy" -o verification/keypad.png
 
 With the matching Companion and desktop installed, `companionctl device.dialer.probe` checks the entire PC → Companion → dialer → PC path using a read-only request. The Companion instrumentation argument `-e pairedDialer true` also exercises a stale call ID. The [Companion project](../phonebridge/README.md) contains the direct Wi-Fi, native backend and rollback workflows.
 
+### Journal, SMS and call automation verification
+
+The USB Galaxy S26 Ultra passed 31 dialer instrumentation tests. The Companion run passed 23 cases and skipped 25 scenarios that require opt-in fixtures or additional hardware. Its five provider tests passed, including conflict detection for contact edits and resolution of the signed desktop SMS draft activity. Both projects passed debug unit tests and lint.
+
+SMS tests used fictional recipients. They exercised Unicode segmentation, persistent drafts, partial failures, duplicate-submit protection and Android sent callbacks without invoking a carrier send. Journal tests covered tag and Unicode search, incoming note display, CSV escaping, stale edits and the missed-call queue. The signed desktop spam-import fixture also passed over USB.
+
+All 21 native desktop tests passed. The suite exercised incoming snapshots, real Lua and Fish interpreters, overlapping calls, disconnection, default input and output switching, per-application volume, and recovery after a worker crash on private PipeWire and D-Bus servers. The installed widget connected to the daemon. A live Galaxy Wi-Fi Direct acknowledgment and real carrier delivery remain unverified for this run. [Call automation configuration](../phonebridge/backend/README.md#call-automation)
+
 ### Spam protection verification
 
 On the USB Galaxy S26 Ultra running API 37, all 26 Phone instrumentation tests passed. The spam tests covered rule precedence, privacy and emergency handling, missing contact access, repeat-call expiry and deduplication, a 50,000-row import, source replacement and rollback, the screening deadline, and editing a rule in the dialer. The desktop importer also sent a two-chunk fixture through ADB to the signed Companion and Phone services. The test verified the handset’s entry count and removed the fixture. The native desktop suite passed all 18 tests, including its authenticated transport and Qt controls.
