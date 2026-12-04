@@ -200,7 +200,7 @@ void Link::ask(const QString &t, const Obj &p, Done done) {
     return;
   }
   auto f = envelope(t, p, true);
-  const qint64 timeout = (t == "share.begin" || t == "share.commit" || t == "share.endFile") ? 600000 : (t=="share.chunk" ? 180000 : 6000);
+  const qint64 timeout = (t == "share.begin" || t == "share.commit" || t == "share.endFile") ? 600000 : (t=="share.chunk" ? 180000 : t=="spam.import.commit" ? 60000 : 6000);
   waiting.insert(f["id"].toString(), {elapsed() + timeout, std::move(done)});
   writeWs(active, f);
 }

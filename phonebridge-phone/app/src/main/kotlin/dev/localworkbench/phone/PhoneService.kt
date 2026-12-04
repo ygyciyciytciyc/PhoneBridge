@@ -37,10 +37,31 @@ class PhoneService:InCallService(){
             nm.createNotificationChannel(NotificationChannel(key,title,importance).apply{if(key!="missed"){setSound(null,null);enableVibration(false)};lockscreenVisibility=Notification.VISIBILITY_PRIVATE})
         }
     }
-    override fun onCallAdded(call:Call){
-        if(callbacks.containsKey(call))return
+    private fun isRinging(call: Call) = call.details.state == Call.STATE_RINGING || call.details.state == Call.STATE_SIMULATED_RINGING
+    private val screeningJobs = mutableMapOf<Call, Job>()
+    override fun onCallAdded(call: Call) {
+        if (call in callbacks || call in screeningJobs) return
+        if (call.details.callDirection != Call.Details.DIRECTION_INCOMING || !isRinging(call)) {
+            present(call, null)
+            return
+        }
+        // Android omits withheld calls from CallScreeningService. The default dialer also
+        // covers incoming SIM calls when the user has selected a different screening app.
+        val job = app.main.launch(start = CoroutineStart.LAZY) {
+            try {
+                val decision = app.spam.screen(app, call.details, inDialer = true)
+                if (decision.reject && isRinging(call) && !Entry("", call).emergency(app)) {
+                    if (runCatching { call.reject(Call.REJECT_REASON_DECLINED) }.isSuccess) delay(900)
+                }
+                if (call.details.state !in listOf(Call.STATE_DISCONNECTED, Call.STATE_DISCONNECTING)) present(call, decision)
+            } finally { screeningJobs.remove(call) }
+        }
+        screeningJobs[call] = job
+        job.start()
+    }
+    private fun present(call: Call, decision: SpamDecision?) {
         cs.service=this
-        val e=cs.add(call)
+        val e=cs.add(call).also { it.screening = decision }
         if (call.details.callDirection == Call.Details.DIRECTION_OUTGOING && e.number.isNotBlank()) {
             app.book.prefs.edit().putString("lastDial", dialString(e.number))
                 .putLong("lastDialAt", e.details.creationTimeMillis).apply()
@@ -103,6 +124,7 @@ class PhoneService:InCallService(){
         scheduleHeadset();proximity();updateAccessories();cs.notifyChange()
     }
     override fun onCallRemoved(call:Call){
+        screeningJobs.remove(call)?.cancel()
         callbacks.remove(call)?.let(call::unregisterCallback)
         val e=cs.entries.find{it.call===call}?:return
         videos.remove(e.id)?.let{it.first.unregisterCallback(it.second)}
@@ -239,6 +261,7 @@ class PhoneService:InCallService(){
         nm.notify(id,n.build())
     }
     override fun onDestroy(){
+        screeningJobs.values.toList().forEach { it.cancel() }
         clearPresentation();timer.removeCallbacksAndMessages(null);stopRing();prox?.let{if(it.isHeld)it.release()};prox=null
         callbacks.keys.toList().forEach(::onCallRemoved);timer.removeCallbacksAndMessages(null);stopRing();hinge.watch(false);app.quiet.update(false);cs.service=null;cs.endpoints=emptyList();cs.endpoint=null;cs.muted=false;super.onDestroy()
     }

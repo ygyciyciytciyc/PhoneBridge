@@ -35,6 +35,7 @@ Item {
     readonly property var current: calls.find(c=>c.id === selectedId) || calls.find(c=>c.state === "INCOMING") || calls[0] || null
     readonly property bool incoming: !!current && ["INCOMING","RINGING"].includes(current.state) && current.direction !== "outgoing"
     signal presentationRequested(string callId)
+    signal spamEvent(string event, var data)
     signal pearResult(var result)
     signal preferencesChanged(string name)
     function send(value) { if (worker.running) worker.write(JSON.stringify(value)+"\n") }
@@ -67,6 +68,10 @@ Item {
         function onLineRead(line) {
             let m;try{m=JSON.parse(line)}catch(e){return}
             const d=m.data || {}
+            if (m.event === "spam.state" || m.event === "spam.preview" || (m.event === "result" && String(d.operation || "").startsWith("spam."))) {
+                live.spamEvent(m.event, d)
+                return
+            }
             if(m.event==="state"){
                 live.connected=!!d.connected; live.calls=d.calls || []; live.status=d.status||{};live.desktop=d.desktop||{};live.shareState=d.sharing||{};live.voice=d.voice||{};live.shareDiscovery=d.shareDiscovery||{};live.clipboardState=d.clipboard||{}
                 live.capabilities=d.capabilities||{};live.updateNotices(d.notifications||[], false)

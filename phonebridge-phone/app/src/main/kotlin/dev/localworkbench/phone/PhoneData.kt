@@ -22,7 +22,7 @@ data class Recent(val id:Long,val number:String,val name:String,val kind:Int,val
     val caller get()=name.ifBlank { if(presentation==TelecomManager.PRESENTATION_ALLOWED && number.isNotBlank()) number else "Private caller" }
 }
 data class MailRow(val id:Long,val number:String,val date:Long,val duration:Long,val audio:Boolean)
-data class Reputation(val label:String,val level:Int)
+data class Reputation(val label:String,val level:Int,val source:String? = null)
 fun numberKey(s:String) = PhoneNumberUtils.normalizeNumber(s)
 fun Cursor.str(i:Int) = if(isNull(i)) "" else getString(i).orEmpty()
 fun kindLabel(type:Int) = when(type) {

@@ -527,6 +527,12 @@ void Daemon::receive(const QString &t, const Obj &p, Done done) {
     done(true, {});
     return;
   }
+  if (t == "spam.state" || t == "spam.preview") {
+    if (!caps["spamManagement"].toBool()) { done(false, "spam-management-unavailable"); return; }
+    publish(t, p);
+    done(true, {});
+    return;
+  }
   if (t == "call.present") {
     auto id = p["callId"].toString();
     if (presenters.isEmpty() || !incoming(calls.value(id)) || calls.value(id)["protected"].toBool() ||
@@ -668,6 +674,13 @@ void Daemon::action(const QString &type, Obj p, Done done) {
                               "notification.reply",  "desktop.mode.set"};
   if (link.phone.isEmpty()) {
     done(false, "phone-disconnected");
+    return;
+  }
+  static const QStringList spamCommands = {"spam.get", "spam.option", "spam.rule", "spam.removeSource", "spam.check",
+                                          "spam.import.begin", "spam.import.chunk", "spam.import.commit", "spam.import.cancel"};
+  if (spamCommands.contains(type)) {
+    if (!caps["spamManagement"].toBool()) { done(false, "Spam management is unavailable on the phone"); return; }
+    link.ask(type, p, done);
     return;
   }
   if (remote.contains(type)) {

@@ -127,7 +127,7 @@ class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);enableEdgeToEdge()
         if (savedInstanceState == null) route(intent) else {
             page = savedInstanceState.getString("page", page).takeIf { saved ->
-                saved in settingsSections || tabs.any { it.first == saved } || saved in listOf("Settings", "Call screen style")
+                saved in settingsSections || tabs.any { it.first == saved } || saved in listOf("Settings", "Call screen style", "Number rules", "Community lists")
             } ?: "Keypad"
             dial = savedInstanceState.getString("dial", dial)
             dialEntry = dialEntry.copy(selection = TextRange(

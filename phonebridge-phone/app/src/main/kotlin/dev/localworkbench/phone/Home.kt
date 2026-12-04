@@ -34,7 +34,7 @@ internal val tabs = listOf("Keypad" to R.drawable.dial_keypad, "Recents" to R.dr
     "Contacts" to R.drawable.dial_person, "Favorites" to R.drawable.dial_star)
 @Composable internal fun Home(a:MainActivity, style: DialerStyle){
     var appearanceParent by rememberSaveable { mutableStateOf("Settings") }
-    fun back() { a.page = when (a.page) { "Settings", "Voicemail" -> "Keypad"; "Dialer appearance" -> appearanceParent; "Call screen style" -> "Call appearance"; else -> "Settings" } }
+    fun back() { a.page = when (a.page) { "Settings", "Voicemail" -> "Keypad"; "Dialer appearance" -> appearanceParent; "Call screen style" -> "Call appearance"; "Number rules", "Community lists" -> "Caller ID and blocking"; else -> "Settings" } }
     val page=a.page;val tabsPage=tabs.any{it.first==page}
     var menu by remember{mutableStateOf(false)}
     var searchOn by rememberSaveable(page){mutableStateOf(false)}

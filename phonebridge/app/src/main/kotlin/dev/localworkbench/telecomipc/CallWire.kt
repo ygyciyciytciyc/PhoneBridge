@@ -25,6 +25,10 @@ object CallWire {
     const val FRAME = 8
     const val FRAME_RECEIVED = 9
     const val PRESENTATION = 10
+    const val SPAM_STATE = 11
+    const val SPAM_CAPABILITY = "spamManagement"
+    val spamCommands = setOf("spam.get", "spam.option", "spam.rule", "spam.removeSource", "spam.check",
+        "spam.import.begin", "spam.import.chunk", "spam.import.commit", "spam.import.cancel")
     // Optional name of the paired PC's connected hands-free endpoint in SUBSCRIBE and POLICY.
     const val VOICE_ENDPOINT = "voiceEndpoint"
 

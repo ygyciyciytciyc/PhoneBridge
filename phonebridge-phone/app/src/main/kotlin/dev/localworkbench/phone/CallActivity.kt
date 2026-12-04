@@ -96,7 +96,13 @@ class CallActivity:ComponentActivity(){
         return
     }
     val state = CallFaceState(name = e.name, number = e.number, state = e.state, photo = d.contactPhotoUri?.toString(),
-        reputation = remember(e.number, revision) { app.book.reputation(e.number) }, seconds = seconds, muted = s.muted,
+        reputation = remember(e.number, e.screening) {
+            val screened = e.screening
+            if (screened == null) app.book.reputation(e.number)
+            else screened.reason.takeIf { it.isNotBlank() }?.let {
+                Reputation(if (screened.score > 0) "$it · Risk ${screened.score}/100" else it, if (screened.score >= 65) 1 else 0)
+            }
+        }, seconds = seconds, muted = s.muted,
         video = video, offeredVideo = e.isVideo, cameraOn = localCamera, canHold = d.can(Call.Details.CAPABILITY_HOLD),
         canVideo = e.call.videoCall != null && (d.can(Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_TX) || d.can(Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_RX)),
         canReply = d.can(Call.Details.CAPABILITY_RESPOND_VIA_TEXT), calls = s.entries.size,

@@ -38,7 +38,7 @@ Item {
     signal openRequested()
     signal closeRequested()
     signal previewsRequested()
-    readonly property bool wideSettings: ["voicemail-settings","greeting-editor"].includes(page)
+    readonly property bool wideSettings: ["voicemail-settings","greeting-editor","spam"].includes(page)
     implicitWidth: page === "ringtone" || wideSettings ? 872 : 718
     implicitHeight: wideSettings ? 530 : page === "ringtone" ? ({pear: 565, local: 463})[sound.prefs.source] ?? 426 : 426
     signal dialRequested(string mode, var party)
@@ -102,7 +102,7 @@ Item {
                     delegate: AbstractButton {
                         id: nav
                         required property var modelData
-                        readonly property bool current: phone.page === modelData.key || (modelData.key === "settings" && ["ringtone","contact-tones","tone-files","voicemail-settings","greeting-editor"].includes(phone.page)) || (modelData.key === "contacts" && (phone.page === "quick" || phone.page === "add"))
+                        readonly property bool current: phone.page === modelData.key || (modelData.key === "settings" && ["ringtone","contact-tones","tone-files","voicemail-settings","greeting-editor","spam"].includes(phone.page)) || (modelData.key === "contacts" && (phone.page === "quick" || phone.page === "add"))
                         Layout.fillWidth: true; implicitHeight: 35; padding: 0; hoverEnabled: true
                         Accessible.name: modelData.label; Accessible.role: Accessible.PageTab
                         objectName: "nav-" + modelData.key
@@ -152,6 +152,7 @@ Item {
                         model: [
                             {page:"ringtone",label:"Ringtone",icon:"bell"},
                             {page:"voicemail-settings",label:"Voicemail",icon:"voicemail"},
+                            {page:"spam",label:"Spam protection",icon:"phone"},
                             {page:"sharing",label:"File transfer engine",icon:"switch"}
                         ]
                         delegate: AbstractButton {
@@ -169,7 +170,7 @@ Item {
                                     CallIcon { symbol:setting.modelData.icon;ink:Theme.primary;Layout.preferredWidth:19;Layout.preferredHeight:19 }
                                     ColumnLayout { Layout.fillWidth:true;spacing:1
                                         PhoneText { text:setting.modelData.label;font.pixelSize:15;font.weight:Font.DemiBold }
-                                        PhoneText { Layout.fillWidth:true;text:setting.modelData.page==="sharing"?(phone.live.shareState.engine==="enhanced"?"Enhanced":"Classic"):setting.modelData.page==="ringtone"?phone.sound.sourceName:"Global fallback · "+phone.session.voicemailStore.fallback().name;color:Theme.muted;font.pixelSize:12 }
+                                        PhoneText { Layout.fillWidth:true;text:setting.modelData.page==="spam"?"Caller rules and community lists":setting.modelData.page==="sharing"?(phone.live.shareState.engine==="enhanced"?"Enhanced":"Classic"):setting.modelData.page==="ringtone"?phone.sound.sourceName:"Global fallback · "+phone.session.voicemailStore.fallback().name;color:Theme.muted;font.pixelSize:12 }
                                     }
                                     CallIcon { symbol:"chevron";ink:Theme.muted;Layout.preferredWidth:16;Layout.preferredHeight:16 }
                                 }
@@ -177,6 +178,10 @@ Item {
                         }
                     }
                     Item { Layout.fillHeight:true }
+                }
+                SpamSettings {
+                    anchors.fill: parent; visible: phone.page === "spam"; live: phone.live
+                    onBack: phone.page = "settings"
                 }
                 VoicemailSettings {
                     anchors.fill:parent; visible:phone.page==="voicemail-settings"; library:phone.session.voicemailStore; sound:phone.sound

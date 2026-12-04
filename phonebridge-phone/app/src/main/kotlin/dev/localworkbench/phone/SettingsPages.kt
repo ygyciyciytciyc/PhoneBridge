@@ -109,9 +109,8 @@ val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","
             }
             "Caller ID and blocking"->{
                 RowAction("Caller ID and spam role",if(app.role(RoleManager.ROLE_CALL_SCREENING))"Enabled" else "Choose PhoneBridge Phone"){a.role(RoleManager.ROLE_CALL_SCREENING)}
-                PrefSwitch(a,"Block private or withheld numbers","blockPrivate",false)
-                RowAction("Spam protection",p.getString("spamMode","Warn").orEmpty()){opt=choices("Spam protection","spamMode",listOf("Warn","Block known spam","Block high risk"),"Warn")}
-                Section("Blocked numbers")
+                SpamSettings(a)
+                Section("Android blocked numbers")
                 var blocked by remember(rev){mutableStateOf(emptyList<Pair<Long,String>>())}
                 LaunchedEffect(rev){blocked=withContext(Dispatchers.IO){runCatching{app.book.blocked()}.getOrDefault(emptyList())}}
                 RowAction("Block a number",icon=R.drawable.i_plus){prompt=Triple("Block a number",""){n->a.job{app.book.block(n);"Number blocked"}}}
@@ -121,13 +120,8 @@ val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","
                 RowAction("Report spam or label a business"){prompt=Triple("Phone number",""){n->if(numberKey(n).isNotBlank())opt="Label $n" to listOf(
                     "Known spam" to {app.book.report(n,"Reported spam",1);a.rev++},"High-risk scam" to {app.book.report(n,"High-risk scam",2);a.rev++},
                     "Business name" to {prompt=Triple("Business name",""){label->app.book.report(n,label,0);a.rev++}})}}
-                RowAction("Import caller directory","JSON rows with number, name and risk (0, 1 or 2)"){a.choose(arrayOf("application/json","text/*")){u->a.job{
-                    val raw=a.contentResolver.openInputStream(u)!!.use{it.readNBytes(2_000_001)};require(raw.size<=2_000_000)
-                    val rows=org.json.JSONArray(String(raw,Charsets.UTF_8));require(rows.length()<=15000)
-                    val entries=(0 until rows.length()).map{i->rows.getJSONObject(i).let{j->Triple(j.getString("number"),j.getString("name"),j.getInt("risk"))}};require(entries.all{numberKey(it.first).isNotBlank() && it.third in 0..2})
-                    entries.forEach{app.book.report(it.first,it.second,it.third)};"Imported ${entries.size} entries"
-                }}}
             }
+            "Number rules", "Community lists" -> SpamLists(a, page)
             "SIM and carrier services"->{
                 if(!a.granted(READ_PHONE_STATE))RowAction("Show SIM accounts"){a.allow(READ_PHONE_STATE)}
                 RowAction("Default calling SIM",lines.find{it.key==p.getString("sim","")}?.label?:p.getString("sim","System default").orEmpty()){

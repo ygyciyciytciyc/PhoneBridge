@@ -20,6 +20,7 @@ class LocalDialerClient(private val app: Bridge) {
     val preview = MutableStateFlow<String?>(null)
     var canDial = false; private set
     var hasVideo = false; private set
+    var spamManagement = false; private set
     private var muted: Boolean? = null
     private var nextAttempt = 0L
     private var channel: Channel? = null
@@ -108,7 +109,7 @@ class LocalDialerClient(private val app: Bridge) {
         channel = null
         runCatching { c.remote?.send(Wire.message(Wire.UNSUBSCRIBE,c.token,c.inbox)) }
         runCatching { app.unbindService(c) }
-        ready.value=false; canDial=false; hasVideo=false; muted=null; preview.value=null
+        ready.value=false; canDial=false; hasVideo=false; spamManagement=false; muted=null; preview.value=null
         pending.values.forEach { it.complete("Phone app disconnected") }
         pending.clear()
         if (app.calls.forgetCellular()) app.sendCallsSnapshot()
@@ -150,6 +151,7 @@ class LocalDialerClient(private val app: Bridge) {
                     }.also { require(it.distinctBy { row -> row.first.id }.size==it.size) }
                 }.getOrNull() ?: return
                 ready.value=true; canDial=b.getBoolean("dial"); hasVideo=b.getBoolean("video")
+                spamManagement = b.getBoolean(Wire.SPAM_CAPABILITY)
                 app.calls.fromDialer(rows)
                 val streaming = preview.value
                 if (streaming!=null && rows.none { it.first.id==streaming && it.first.videoState=="video" && it.first.state==Phase.ACTIVE && !it.second }) setPreview(null)
@@ -159,6 +161,15 @@ class LocalDialerClient(private val app: Bridge) {
                     app.link.send(Frame("call.audio.changed",obj("muted" to currentMute)))
                 }
                 app.refresh()
+            }
+            Wire.SPAM_STATE -> {
+                if (!spamManagement || !selectedNow()) return
+                val data = b.getString("policy")
+                if (data != null && data.length <= 96000) {
+                    val policy = runCatching { wire.parseToJsonElement(data).jsonObject }.getOrNull() ?: return
+                    app.link.send(Frame("spam.state", policy))
+                }
+                b.getString("preview")?.let { app.link.send(Frame("spam.preview", obj("description" to it.take(512)))) }
             }
             Wire.RESULT -> pending[b.getString("id")]?.complete(b.getString("reason") ?: "Missing dialer result")
             Wire.EVENT -> {
@@ -189,7 +200,7 @@ class LocalDialerClient(private val app: Bridge) {
             }
         }
     }
-    fun handles(f: Frame) = selected && (f.type == "device.dialer.probe" || f.type.startsWith("call.") &&
+    fun handles(f: Frame) = selected && (f.type in Wire.spamCommands || f.type == "device.dialer.probe" || f.type.startsWith("call.") &&
         (f.type == "call.dial" || app.calls.get(f.payload.s("callId"))?.provider in listOf(null,"cellular")))
 
     suspend fun execute(f: Frame): String {
@@ -205,16 +216,18 @@ class LocalDialerClient(private val app: Bridge) {
             return "accepted"
         }
         if (f.type == "call.dial" && !canDial) return "The phone app cannot dial"
+        if (f.type in Wire.spamCommands && !spamManagement) return "Update PhoneBridge Phone to manage spam protection"
+        val timeout = if (f.type == "spam.import.commit") 55_000L else 4500L
         val c=channel ?: return "Phone app is disconnected"
         val waiter=CompletableDeferred<String>()
         pending[f.id]=waiter
         return try {
             val sent=c.send(Wire.COMMAND) {
                 putString("id",f.id); putString("type",f.type); putString("payload",f.payload.toString())
-                putLong("deadline", SystemClock.elapsedRealtime()+4500)
+                putLong("deadline", SystemClock.elapsedRealtime()+timeout)
             }
             if (!sent) "Phone app is unavailable"
-            else withTimeoutOrNull(4750) { waiter.await() } ?: "Phone app did not confirm the command"
+            else withTimeoutOrNull(timeout + 250) { waiter.await() } ?: "Phone app did not confirm the command"
         } finally { pending.remove(f.id) }
     }
 }

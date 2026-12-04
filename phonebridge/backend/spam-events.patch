@@ -1,0 +1,13 @@
+--- a/LivePhoneBridge.qml
++++ b/LivePhoneBridge.qml
+@@ -37,2 +37,3 @@
+     signal presentationRequested(string callId)
++    signal spamEvent(string event, var data)
+     signal pearResult(var result)
+@@ -69,2 +70,6 @@
+             const d=m.data || {}
++            if (m.event === "spam.state" || m.event === "spam.preview" || (m.event === "result" && String(d.operation || "").startsWith("spam."))) {
++                live.spamEvent(m.event, d)
++                return
++            }
+             if(m.event==="state"){

@@ -49,6 +49,8 @@ NAMES = (
 TRANSFER_QML = PROJECT.parent / "quickshell/CallApp/TransferNotice.qml"
 TRANSFER_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "transfer-notice.patch"))
 ENGINE_SETTINGS_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "file-engine-settings.patch"))
+SPAM_PATCHES = [("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / name))
+                for name in ("spam-settings.patch", "spam-events.patch")]
 
 
 def run(*a, **kw):
@@ -239,6 +241,9 @@ def install():
         temp = Path(tmp)
         for n in NAMES:
             shutil.copy2(WIDGET / n, temp / n)
+        for spam_patch in reversed(SPAM_PATCHES):
+            if subprocess.run([*spam_patch, "--dry-run", "--reverse"], cwd=temp, capture_output=True).returncode == 0:
+                run(*spam_patch, "--reverse", cwd=temp)
         if subprocess.run([*ENGINE_SETTINGS_PATCH, "--dry-run", "--reverse"], cwd=temp, capture_output=True).returncode == 0:
             run(*ENGINE_SETTINGS_PATCH, "--reverse", cwd=temp)
         if subprocess.run([*TRANSFER_PATCH, "--dry-run", "--reverse"], cwd=temp, capture_output=True).returncode == 0:
@@ -296,6 +301,9 @@ def install():
                   for name in ("pear_ringtone.py", "PhoneSharing.qml")}
         run(*TRANSFER_PATCH, cwd=temp)
         run(*ENGINE_SETTINGS_PATCH, cwd=temp)
+        for spam_patch in SPAM_PATCHES:
+            run(*spam_patch, cwd=temp)
+        extras[WIDGET / "SpamSettings.qml"] = (TRANSFER_QML.parent / "SpamSettings.qml").read_bytes()
         extras[WIDGET / TRANSFER_QML.name] = TRANSFER_QML.read_bytes()
         extras.update({dest:(ROOT/"wireplumber"/dest.name).read_bytes() for dest in WP_FILES})
         if any(path.is_symlink() for path in WP_FILES):

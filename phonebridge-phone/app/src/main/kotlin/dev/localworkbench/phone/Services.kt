@@ -3,7 +3,7 @@ package dev.localworkbench.phone
 import android.app.*
 import android.content.*
 import android.net.Uri
-import android.provider.BlockedNumberContract
+import kotlinx.coroutines.launch
 import android.telecom.*
 import android.telephony.TelephonyManager
 
@@ -11,14 +11,11 @@ class Screening:CallScreeningService(){
     override fun onScreenCall(d:Call.Details){
         if(d.callDirection!=Call.Details.DIRECTION_INCOMING)return
         val app=application as PhoneApp
-        val n=d.handle?.takeIf{it.scheme=="tel"}?.schemeSpecificPart.orEmpty()
-        val p=app.book.prefs
-        val protected=d.hasProperty(Call.Details.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL) || d.hasProperty(Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE) || app.emergency(n)
-        val private=d.handlePresentation in setOf(TelecomManager.PRESENTATION_RESTRICTED,TelecomManager.PRESENTATION_UNKNOWN,TelecomManager.PRESENTATION_UNAVAILABLE)
-        val level=app.book.reputation(n)?.level?:0
-        val cutoff=when(p.getString("spamMode","Warn")){"Block high risk"->2;"Block known spam"->1;else->3}
-        val block=!protected && ((private && p.getBoolean("blockPrivate",false)) || level>=cutoff)
-        respondToCall(d,CallResponse.Builder().setDisallowCall(block).setRejectCall(block).setSkipCallLog(false).setSkipNotification(false).build())
+        app.main.launch {
+            val decision = app.spam.screen(app, d, inDialer = false)
+            respondToCall(d, CallResponse.Builder().setDisallowCall(decision.reject).setRejectCall(decision.reject)
+                .setSkipCallLog(false).setSkipNotification(false).build())
+        }
     }
 }
 class PhoneAlerts:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){

@@ -48,6 +48,8 @@ All three apps require Android 15 (API 35) or newer. A file-sharing-only phone c
 
 ## Open sharing on the PC
 
+Manage incoming-call screening in **PhoneBridge Phone → Settings → Caller ID and blocking** or on the paired desktop in **Settings → Spam protection**. The phone checks community lists, personal rules, contact allowlists and repeat calls offline. [Spam protection settings and import formats](phonebridge-phone/README.md#offline-spam-protection)
+
 Open **PhoneBridge → Sharing** in the standalone app, run `phonebridge-desktop --sharing`, or select **Sharing** in the bar’s phone panel. Both interfaces report live transfer progress, speed, route and the final result while the sharing page is closed.
 
 In the current source build, **Settings → File transfer engine** lets you switch between **Classic** (the default) and **Enhanced**. Select the same engine under **Share → Settings** on each phone. Enhanced streams selected documents, sends up to four files concurrently and supports desktop drag and drop, local Wi-Fi or Ethernet, USB cable, USB tethering, phone-to-phone delivery through the desktop and continuous folder sync. [Enhanced setup and transfer steps](phonebridge/FILE-SHARING.md#enhanced-file-transfers)

@@ -37,12 +37,18 @@ class LocalCallService : Service() {
     private var canPresent = false
     private var voiceEndpointName = ""
     private var framePending = false
+    private var spamSession: SpamDesktopSession? = null
+    private var spamWatch: Job? = null
 
     override fun onBind(intent: Intent): IBinder = inbox.binder
     override fun onUnbind(intent: Intent): Boolean { detach(); return false }
     override fun onDestroy() { detach(); jobs.cancel(); super.onDestroy() }
 
     private fun detach() {
+        spamSession?.close()
+        spamSession = null
+        spamWatch?.cancel()
+        spamWatch = null
         val binder = subscriber?.binder
         death?.let { recipient -> runCatching { binder?.unlinkToDeath(recipient, 0) } }
         death = null
@@ -69,6 +75,7 @@ class LocalCallService : Service() {
             detach()
             val recipient = IBinder.DeathRecipient { handler.post { if (session == token) detach() } }
             try { callback.binder.linkToDeath(recipient, 0) } catch (_: RemoteException) { return }
+            spamSession = SpamDesktopSession(app.spam)
             session = token
             subscriber = callback
             death = recipient
@@ -97,10 +104,12 @@ class LocalCallService : Service() {
             Wire.COMMAND -> jobs.launch {
                 val id = data.getString("id") ?: return@launch
                 val deadline = data.getLong("deadline")
-                val result = if (deadline - SystemClock.elapsedRealtime() !in 1..6000L || !app.role())
+                val type = data.getString("type").orEmpty()
+                val maxAge = if (type == "spam.import.commit") 60_000L else 6000L
+                val result = if (deadline - SystemClock.elapsedRealtime() !in 1..maxAge || !app.role())
                     "Phone control request has expired or the default phone app changed"
                 else try {
-                    execute(data.getString("type").orEmpty(), JSONObject(data.getString("payload") ?: "{}"), deadline)
+                    execute(type, JSONObject(data.getString("payload") ?: "{}"), deadline)
                 } catch (_: CancellationException) { return@launch }
                 catch (_: Exception) { "Android could not complete this call action" }
                 if (session == token) send(Wire.RESULT) { putString("id", id); putString("reason", result) }
@@ -186,6 +195,7 @@ class LocalCallService : Service() {
         if (app.previewCallId != null && app.calls.entries.none { it.id == app.previewCallId && canPreview(it) }) app.previewCallId = null
         app.display.select(app.calls.entries.find { it.id == app.previewCallId && canPreview(it) })
         send(Wire.STATE) {
+            putBoolean(Wire.SPAM_CAPABILITY, isDefault)
             putBoolean("default", isDefault)
             putBoolean("dial", isDefault && app.granted(Manifest.permission.CALL_PHONE) && app.lines().isNotEmpty())
             putBoolean("video", videoAllowed && app.calls.entries.any { it.call.videoCall != null && safe(it) })
@@ -217,6 +227,27 @@ class LocalCallService : Service() {
     }
 
     private suspend fun execute(type: String, p: JSONObject, deadline: Long): String {
+        if (type in Wire.spamCommands) {
+            val current = spamSession ?: return "Phone app disconnected"
+            return try {
+                val preview = withContext(Dispatchers.IO) {
+                    current.execute(type, p) { SystemClock.elapsedRealtime() < deadline }
+                }
+                if (current !== spamSession) return "Desktop session changed"
+                if (type == "spam.get") {
+                    spamWatch?.cancel()
+                    spamWatch = jobs.launch {
+                        app.spam.revision.collect {
+                            val policy = withContext(Dispatchers.IO) { app.spam.snapshot().toString() }
+                            if (spamSession === current) send(Wire.SPAM_STATE) { putString("policy", policy) }
+                        }
+                    }
+                }
+                if (preview != null) send(Wire.SPAM_STATE) { putString("preview", preview) }
+                "accepted"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { e.localizedMessage?.take(160) ?: "Invalid spam protection request" }
+        }
         if (type == "device.dialer.probe") return "accepted"
         if (type == "call.dial") {
             val n = p.optString("number")

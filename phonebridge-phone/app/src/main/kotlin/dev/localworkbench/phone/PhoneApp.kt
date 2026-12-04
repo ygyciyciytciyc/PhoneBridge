@@ -12,6 +12,7 @@ import java.util.UUID
 
 class PhoneApp:Application(){
     val book by lazy { PhoneData(this) }
+    internal val spam by lazy { SpamProtection(this, book) }
     val calls by lazy { CallsState(this) }
     var localCalls: LocalCallService? by mutableStateOf(null)
     val display by lazy { CarrierDisplay(this) }
@@ -68,6 +69,7 @@ fun PhoneApp.place(raw:String,video:Boolean,line:Line?,videoState:Int=VideoProfi
     return true
 }
 data class Entry(val id:String,val call:Call){
+    internal var screening: SpamDecision? = null
     val details get()=call.details
     val state get()=details.state
     val number get()=if(details.handlePresentation==TelecomManager.PRESENTATION_ALLOWED) details.handle?.schemeSpecificPart.orEmpty() else ""
