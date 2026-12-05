@@ -1,8 +1,10 @@
 """Check the real desktop receiving and publication code with private in-memory streams."""
+import base64
 import hashlib
 import io
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -11,6 +13,7 @@ import uuid
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"wifi"))
 from receive_share import frame, pull, receive, save_stream, send_upload, read_header, CURSOR_BYTES, MANIFEST_BYTES, DEFAULT_FILES, MAX_FILES
+from wifi_p2p import owner_credentials
 
 class Duplex:
     def __init__(self,body):
@@ -75,6 +78,43 @@ class FileTests(unittest.TestCase):
             with patch("receive_share.cli", side_effect=cli), patch("receive_share.pull") as transfer:
                 self.assertEqual(receive(grant), transfer.return_value)
                 transfer.assert_called_once_with(grant, grant["interface"], Path(home)/"PhoneBridge", paired_client="10.77.42.2", progress=None)
+
+    def test_phone_owned_transfer_requires_the_selected_phones_association(self):
+        grant = {"id": str(uuid.uuid4()), "ssid": "DIRECT-xy-PB01234567", "psk": "p"*32, "port": 43891,
+                 "pin": "i"*43, "token": "t"*43, "interface": "wlan0", "pairedClient": "192.168.49.1"}
+        selected = bytes(range(32))
+        other = bytes(reversed(selected))
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            with sqlite3.connect(state/"bridge.sqlite") as db:
+                db.executescript("CREATE TABLE phone(pub TEXT); CREATE TABLE share_discovery(pub TEXT,secret TEXT); "
+                                 "CREATE TABLE config(k TEXT,v TEXT); INSERT INTO config VALUES('selectedPhone','selected');")
+                for phone, secret in (("selected", selected), ("other", other)):
+                    db.execute("INSERT INTO phone VALUES(?)", (phone,))
+                    db.execute("INSERT INTO share_discovery VALUES(?,?)",
+                               (phone, base64.urlsafe_b64encode(secret).decode().rstrip("=")))
+            for secret in (other, selected):
+                ssid = owner_credentials(secret, phone=True)["ssid"]
+                replies = {("xdg-user-dir","DOWNLOAD"): tmp, ("iw","dev","wlan0","info"): "  type managed",
+                           ("iw","dev","wlan0","link"): "  SSID: "+ssid}
+                with self.subTest(selected=secret==selected), patch("receive_share.STATE", state), \
+                        patch("receive_share.cli", side_effect=lambda *args, **kwargs: replies[args]), \
+                        patch("receive_share.pull") as transfer:
+                    if secret == selected:
+                        self.assertEqual(receive(grant), transfer.return_value)
+                        transfer.assert_called_once_with(grant, "wlan0", state/"PhoneBridge", paired_client="192.168.49.1", progress=None)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Missing authenticated phone-owned group"):
+                            receive(grant)
+                        transfer.assert_not_called()
+
+    def test_phone_owned_transfer_requires_the_direct_route_on_its_station(self):
+        addresses = [{"addr_info": [{"local":"192.168.2.10", "prefixlen":24, "scope":"global"},
+                                    {"local":"192.168.49.250", "prefixlen":32, "scope":"global"}]}]
+        for route in ({"dev":"eth0"}, {"dev":"wlan0","gateway":"192.168.2.1"}):
+            with self.subTest(route=route), patch("receive_share.cli", side_effect=[json.dumps(addresses), json.dumps([route])]):
+                with self.assertRaisesRegex(ValueError, "not on the direct interface"):
+                    pull({}, "wlan0", None, paired_client="192.168.49.1")
 
     def test_linux_band_hints_require_permitted_frequencies_and_sae(self):
         from receive_share import band_mask

@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from wifi_p2p import NM, PROFILE, STATE, command as cli, p2p_device
+from wifi_p2p import NM, PROFILE, STATE, command as cli, owner_credentials, p2p_device
 
 from file_web import Handoff, settings
 from file_rtc import library
@@ -321,11 +321,17 @@ def send_upload(stream,g,progress,handoff):
 
 def pull(g,iface,dest,paired_client=None,progress=None,release_nearby=lambda:None):
     ips=json.loads(cli("ip","-j","-4","address","show","dev",iface))[0]["addr_info"]
-    local=next(a for a in ips if a["scope"]=="global")
+    required_local = None
+    if paired_client is not None:
+        required_local = "192.168.49.250" if paired_client == "192.168.49.1" else "10.77.42.1"
+    local = next((a for a in ips if a["scope"] == "global" and
+                  (required_local is None or a["local"] == required_local)), None)
+    if local is None:
+        raise ValueError("The paired phone is outside the desktop call group" if required_local else "The direct interface has no IPv4 address")
     subnet=ipaddress.ip_interface(f"{local['local']}/{local['prefixlen']}").network
     if paired_client is not None:
         host=ipaddress.ip_address(paired_client)
-        phone_owner=(iface=="pb-share0" and str(subnet)=="192.168.49.250/32" and str(host)=="192.168.49.1")
+        phone_owner=(str(subnet)=="192.168.49.250/32" and str(host)=="192.168.49.1")
         pc_owner=(iface!="pb-share0" and str(subnet)=="10.77.42.0/29" and local["local"]=="10.77.42.1" and
                   str(host) in {f"10.77.42.{i}" for i in range(2,7)})
         if not (phone_owner or pc_owner):
@@ -375,6 +381,23 @@ def pull(g,iface,dest,paired_client=None,progress=None,release_nearby=lambda:Non
             if h:h.close(not success)
 
 
+def paired_phone_station(iface):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}", iface):
+        return False
+    if not re.search(r"^\s*type managed$", cli("iw", "dev", iface, "info"), re.M):
+        return False
+    if iface == "pb-share0":
+        return True
+    # A borrowed station must still be associated with the selected, enrolled phone's group.
+    with sqlite3.connect((STATE/"bridge.sqlite").as_uri()+"?mode=ro", uri=True) as db:
+        row = db.execute("SELECT d.secret FROM share_discovery d JOIN phone USING(pub) "
+                         "JOIN config c ON c.k='selectedPhone' AND c.v=d.pub").fetchone()
+    if not row:
+        return False
+    expected = owner_credentials(base64.urlsafe_b64decode(row[0]+"="), phone=True)["ssid"]
+    association = cli("iw", "dev", iface, "link").splitlines()
+    return any(line.strip() == "SSID: "+expected for line in association)
+
 def receive(g,progress=None):
     if (str(uuid.UUID(g["id"]))!=g["id"] or not re.fullmatch(r"DIRECT-[A-Za-z0-9]{2}-PB[A-F0-9]{8}",g["ssid"])
         or not re.fullmatch(r"[A-Za-z0-9_-]{20,63}",g["psk"]) or g["port"]!=43891
@@ -382,8 +405,8 @@ def receive(g,progress=None):
     group_iface=g.get("interface","")
     root=cli("xdg-user-dir","DOWNLOAD",check=False)
     dest=(Path(root) if root and Path(root).is_absolute() and Path(root)!=Path.home() else Path.home()/"Downloads")/"PhoneBridge"
-    if group_iface=="pb-share0":
-        if g.get("pairedClient")!="192.168.49.1" or not re.search(r"^\s*type managed$",cli("iw","dev",group_iface,"info"),re.M):
+    if g.get("pairedClient")=="192.168.49.1" or group_iface=="pb-share0":
+        if g.get("pairedClient")!="192.168.49.1" or not paired_phone_station(group_iface):
             raise ValueError("Missing authenticated phone-owned group")
         return pull(g,group_iface,dest,paired_client=g["pairedClient"],progress=progress)
     if not re.fullmatch(r"p2p-[a-zA-Z0-9_.-]+",group_iface):
