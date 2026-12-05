@@ -4,6 +4,8 @@ Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call
 
 **PhoneBridge Webcam** is a standalone Android and Linux app that turns a phone into a wireless camera and microphone over Wi-Fi Direct. [Setup and supported formats](phonebridge/WEBCAM.md)
 
+The current source build also includes **Remote control**. Share a phone screen from Companion and open it in its own native Linux window. [Remote control setup](phonebridge/README.md#remote-phone-control)
+
 ## What to install
 
 **PhoneBridge 1.9.0 developer preview** adds a standalone Linux companion and live transfer notifications. If you already use 1.8.1, the Linux archive is the only download you need for this upgrade. [GitHub release](https://github.com/ygyciyciytciyc/PhoneBridge/releases/tag/v1.9.0-preview.1) · [Release notes and SHA-256 checksums](docs/releases/1.9.0-preview.md#sha-256-checksums)

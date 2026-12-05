@@ -1,4 +1,5 @@
 #include "link.hpp"
+#include "remote_screen.hpp"
 #include <QtNetwork/QNetworkInterface>
 #include <openssl/rand.h>
 #include <stdexcept>
@@ -38,11 +39,7 @@ Link::Link(Store &s, bool isolated, int requested)
         auto &self = *static_cast<Link *>(ptr);
         const QString remote =
             QString::fromUtf8(soup_server_message_get_remote_host(msg));
-        if (QByteArray(path) != "/bridge" ||
-            soup_message_headers_get_one(
-                soup_server_message_get_request_headers(msg), "Origin") ||
-            !(self.interfaceName.isEmpty() ? QHostAddress(remote).isLoopback()
-               : self.host == "192.168.49.250" ? remote == "192.168.49.1" : directClient(remote)) ||
+        if (QByteArray(path) != "/bridge" || !self.allowedPeer(msg) ||
             self.clients.size() >= 8) {
           closeWs(c);
           return;
@@ -117,6 +114,16 @@ Link::Link(Store &s, bool isolated, int requested)
   });
   watchdog.start(500);
 }
+bool Link::allowedPeer(SoupServerMessage *msg) const {
+  if (soup_message_headers_get_one(soup_server_message_get_request_headers(msg), "Origin")) return false;
+  const QString remote = QString::fromUtf8(soup_server_message_get_remote_host(msg));
+  return interfaceName.isEmpty() ? QHostAddress(remote).isLoopback()
+      : host == "192.168.49.250" ? remote == "192.168.49.1" : directClient(remote);
+}
+void Link::enableScreens(const QString &runtime) {
+  screens = std::make_unique<RemoteScreens>(store, server, runtime,
+      [this](SoupServerMessage *msg) { return allowedPeer(msg); });
+}
 bool Link::listenOn(const QString &iface) {
   GError *err = nullptr;
   auto ip = g_inet_address_new_from_string(host.toLatin1().constData());
@@ -186,6 +193,7 @@ void Link::radioChanged(const QByteArray &report) {
     }
   }
   if (candidate == interfaceName && index == groupIndex) return;
+  if (screens) screens->reset();
   for (auto *client : clients.keys()) {
     closeWs(client, 1001);
     closed(client);
@@ -198,6 +206,7 @@ void Link::radioChanged(const QByteArray &report) {
   }
 }
 Link::~Link() {
+  screens.reset();
   radioTimer.stop();
   if (radio.state() != QProcess::NotRunning) { radio.kill(); radio.waitForFinished(1000); }
   watchdog.stop();

@@ -1,6 +1,8 @@
 #pragma once
 #include "store.hpp"
 #include <libsoup/soup.h>
+#include <memory>
+class RemoteScreens;
 class Link : public QObject {
 public:
   Link(Store &store, bool isolated, int port);
@@ -14,10 +16,13 @@ public:
   void send(const QString &type, const Obj &p = {});
   void ask(const QString &type, const Obj &p, Done done);
   void drop();
+  void enableScreens(const QString &runtime);
 
 private:
   Store &store;
   SoupServer *server = nullptr;
+  std::unique_ptr<RemoteScreens> screens;
+  bool allowedPeer(SoupServerMessage *msg) const;
   SoupWebsocketConnection *active = nullptr;
   struct Client {
     QString nonce, remote;

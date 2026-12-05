@@ -1,1 +1,5 @@
-<resources><string name="app_name">PhoneBridge</string><string name="access_description">Find supported call buttons in Samsung Phone, WhatsApp and Signal for actions you request from your paired desktop.</string></resources>
+<resources>
+    <string name="app_name">PhoneBridge</string>
+    <string name="access_description">Find supported call buttons in Samsung Phone, WhatsApp and Signal for actions you request from your paired desktop.</string>
+    <string name="screen_input_description">Apply touch gestures, navigation and typed text from your paired desktop during a screen share when you turn on remote input. Locking the phone ends sharing.</string>
+</resources>

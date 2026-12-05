@@ -38,6 +38,7 @@ Item {
     signal openRequested()
     signal closeRequested()
     signal previewsRequested()
+    signal remoteRequested()
     readonly property bool wideSettings: ["voicemail-settings","greeting-editor","spam"].includes(page)
     implicitWidth: page === "ringtone" || wideSettings ? 872 : 718
     implicitHeight: wideSettings ? 530 : page === "ringtone" ? ({pear: 565, local: 463})[sound.prefs.source] ?? 426 : 426
@@ -225,6 +226,7 @@ Item {
                 ColumnLayout {
                     anchors.fill:parent;visible:phone.page==="bridge"
                     PhoneText {text:phone.live.connected?"PhoneBridge connected":"Pair PhoneBridge";font.pixelSize:20;font.weight:Font.DemiBold}
+                    CallButton { text: "Remote control"; symbol: "device"; onClicked: phone.remoteRequested() }
                     PhoneText {Layout.fillWidth:true;wrapMode:Text.WordWrap;text:phone.live.connected
                         ? [phone.live.status.wifiStandard || "Direct Wi-Fi",phone.live.status.wifiFrequencyMHz ? phone.live.status.wifiFrequencyMHz+" MHz" : ""].filter(x=>x).join(" · ")
                         : "Find nearby desktops in Companion, then choose the phone here. A new phone also needs the pairing code.";color:Theme.muted}

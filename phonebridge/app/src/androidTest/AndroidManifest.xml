@@ -7,4 +7,5 @@
     <provider android:name="dev.localworkbench.phonebridge.share.SyncFixtureProvider" android:authorities="dev.localworkbench.phonebridge.test.syncfixture" android:exported="true"/>
     <provider android:name="dev.localworkbench.phonebridge.fixture.ShareFixtureProvider" android:authorities="dev.localworkbench.phonebridge.test.fixture" android:exported="false" android:grantUriPermissions="true"/>
     <activity android:name="dev.localworkbench.phonebridge.fixture.ShareFixtureActivity" android:exported="true" android:label="PhoneBridge test fixture"/>
+    <activity android:name="dev.localworkbench.phonebridge.ScreenFixtureActivity" android:exported="true" android:label="PhoneBridge screen fixture"/>
 </application></manifest>

@@ -41,3 +41,7 @@ set_tests_properties(remote-android-mount PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT
 add_test(NAME programmable-call-automation COMMAND "${COMPANION_TEST_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/automation.py" $<TARGET_FILE:cachyos-companiond>)
 add_test(NAME automation-pipewire-restoration COMMAND dbus-run-session -- "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/virtual_audio.py" $<TARGET_FILE:cachyos-companiond> --automation)
 set_tests_properties(programmable-call-automation automation-pipewire-restoration PROPERTIES TIMEOUT 45)
+add_test(NAME paired-remote-screens COMMAND "${COMPANION_TEST_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/remote_screen.py" $<TARGET_FILE:cachyos-companiond>)
+set_tests_properties(paired-remote-screens PROPERTIES TIMEOUT 25)
+add_test(NAME native-screen-playback COMMAND "/usr/bin/python3" -B "${CMAKE_CURRENT_SOURCE_DIR}/screen_playback.py")
+set_tests_properties(native-screen-playback PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

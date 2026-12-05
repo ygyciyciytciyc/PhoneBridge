@@ -58,6 +58,7 @@ Item {
     function syncPreview() { host.updatePreview(previewRow) }
 
     function openPage(page) {
+        if (page === "remote") { host.openRemote(); return }
         main.previews = false
         main.callPage = page === "call" || (!page && (carrier.hasCard || simulation.hasCard))
         if (page && !main.callPage) companion.page = page
@@ -130,6 +131,7 @@ Item {
             Menu {
                 title: "&PhoneBridge"
                 Action { text: "Sharing"; onTriggered: desktopApp.openPage("sharing") }
+                Action { text: "Remote control"; onTriggered: desktopApp.host.openRemote() }
                 Action { text: "Show call"; enabled: carrier.hasCard || simulation.hasCard; onTriggered: desktopApp.openPage("call") }
                 MenuSeparator {}
                 Action { text: "Quit PhoneBridge"; shortcut: StandardKey.Quit; onTriggered: Qt.quit() }
@@ -145,6 +147,7 @@ Item {
             onOpenRequested: if (due) desktopApp.host.updateReminder(due.id, due.name || due.number)
             onDueChanged: if (!due || due.id !== shownReminder) desktopApp.host.updateReminder("", "")
             onCloseRequested: main.hide()
+            onRemoteRequested: desktopApp.host.openRemote()
             onPreviewsRequested: main.previews = true
             onDialRequested: (mode, party) => bridgeModel.action("call.dial", {number: directory.key(party.number), video: mode === "video"})
             onRingRequested: party => { if (!carrier.hasCard && !simulation.hasCard) simulation.play("incoming-voice", party) }

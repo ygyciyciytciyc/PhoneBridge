@@ -51,7 +51,7 @@ TRANSFER_QML = PROJECT.parent / "quickshell/CallApp/TransferNotice.qml"
 TRANSFER_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "transfer-notice.patch"))
 ENGINE_SETTINGS_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "file-engine-settings.patch"))
 FEATURE_PATCHES = [("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / name))
-                for name in ("spam-settings.patch", "spam-events.patch", "contact-messaging.patch")]
+                for name in ("spam-settings.patch", "spam-events.patch", "contact-messaging.patch", "remote-screen.patch")]
 
 
 def run(*a, **kw):
@@ -302,6 +302,8 @@ def install():
             raise SystemExit("Preserved locally edited ringtone player; the alert patch did not apply.")
         extras = {WIDGET / name:(ROOT / "widget" / name).read_bytes()
                   for name in ("pear_ringtone.py", "PhoneSharing.qml")}
+        for name in ("remote_control.py", "remote_media.py"):
+            extras[WIDGET / name] = (PROJECT.parent / "desktop" / name).read_bytes()
         run(*TRANSFER_PATCH, cwd=temp)
         run(*ENGINE_SETTINGS_PATCH, cwd=temp)
         for feature_patch in FEATURE_PATCHES:

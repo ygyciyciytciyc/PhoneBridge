@@ -27,6 +27,9 @@ class Bridge:SharingApplication() {
     var pendingPair=false
     var notifications:NotificationBridgeService?=null
     var access:CompanionAccessibilityService?=null
+    internal var screenService: ScreenShareService? = null
+    internal val screenInput = MutableStateFlow<ScreenInputService?>(null)
+    internal val screenState = MutableStateFlow(ScreenState())
     var inCall:AuthorizedInCallService?=null
     val telecom=mutableMapOf<String,Call>()
     private var publishedCaps=JsonObject(emptyMap())
@@ -93,6 +96,8 @@ class Bridge:SharingApplication() {
             "ringtones" to p.ringtones,"perSimRingtones" to (p.ringtones && p.calls && android.os.Build.VERSION.SDK_INT>=37 && permissions.has(READ_PHONE_STATE)),"notifications" to (p.notifications && permissions.listener),
             "whatsapp" to (p.voip && permissions.listener),"signal" to (p.voip && permissions.listener),"voipProviders" to voip.capabilities(),
             "video" to (p.carrierVideo && (if(local)localDialer.hasVideo else permissions.inCall && telecom.values.any { it.videoCall!=null })),"remoteCamera" to false,
+            "screenSharing" to (p.enabled && p.peer != null && link.wifi.route != null),
+            "screenInputAccess" to (screenInput.value != null), "screenSharingActive" to screenState.value.active,
             "voicemail" to false)
     }
     override fun refresh() {

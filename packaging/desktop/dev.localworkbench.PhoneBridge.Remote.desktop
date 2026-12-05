@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PhoneBridge Remote Control
+Comment=Open screens shared by your paired phones
+Exec=/bin/sh -c "exec \\"\\$HOME/.local/bin/phonebridge-remote\\""
+Icon=smartphone
+Categories=Network;RemoteAccess;
+Terminal=false

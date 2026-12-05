@@ -62,6 +62,7 @@ int main(int argc, char **argv) {
       throw std::runtime_error("State directory is in use");
     Store store(persistent);
     Link link(store, isolated, port);
+    link.enableScreens(runtime);
     Daemon daemon(store, link, runtime, isolated, p.isSet("defer-calls"));
 
     int fd = pipefd[0];

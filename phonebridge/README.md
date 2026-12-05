@@ -39,6 +39,20 @@ For desktop sharing, open the same popup and choose **Sharing** below **Settings
 
 The desktop retains the eight call previews, its dial pad and per-number preferences. Foreground service recovery, heartbeats, signed peer challenges and acknowledged messages run inside the installed application. The phone's local network permission controls access. USB ADB is used for development and physical verification.
 
+## Remote phone control
+
+1. Connect Companion to its saved desktop over Wi-Fi Direct. On the phone, open **Remote control**. Turn on **Playback audio** or **Remote input** for this session if desired. Android asks for audio permission and offers a separate **PhoneBridge remote input** accessibility service.
+2. Tap **Share screen** and approve Android’s full-screen capture prompt. On Linux, open **PhoneBridge Remote Control** from the application menu, **PhoneBridge → Remote control** in the desktop app, or **Remote control** in the bar’s phone connection panel.
+3. Select the handset and choose **Open phone**. Repeat from another paired phone on the same direct group to open another window. Each window stays attached to its original session.
+
+Click or tap to touch the screen. Drag to swipe, use the mouse wheel to scroll, or use multiple fingers on a desktop touchscreen. Type or paste into a focused Android text field. The toolbar provides **Back**, **Home** and **Recents**. Right-click and Escape also go back. Password fields, Android permission prompts and lock screens restrict remote input.
+
+Companion sends H.264 over the paired, pinned TLS connection. The native viewer tries the installed hardware decoders and shows the active decoder in its status bar. Slow links discard old video and resume from a key frame. Playback audio uses stereo 48 kHz PCM from apps that permit Android playback capture. [Android playback capture](https://developer.android.com/media/platform/av-capture)
+
+Closing the phone window, tapping **Stop sharing**, losing the direct connection, or turning off the handset display ends the session. Unlock the phone and approve a new share to reconnect. [Android screen-sharing lifecycle](https://developer.android.com/media/grow/media-projection)
+
+For physical verification, install the Companion and its instrumentation APK on the USB-selected Galaxy. With the two feature grants enabled, run `python3 -B tools/verify_remote_screen.py --approve-capture-and-lock` from this directory. It opens the test APK’s generated screen and tone, checks a desktop tap and keyboard entry, and puts the phone to sleep to verify session teardown. USB drives the test. Screen data and remote input travel over Wi-Fi Direct.
+
 ## Using the optional PhoneBridge Phone dialer
 
 Install the PhoneBridge Phone APK signed with the same application signing key and choose it as Android’s default phone app. It works without Companion. Desktop Mode, pairing, direct Wi-Fi and call-sharing preferences stay in Companion. **Settings → Calls** reports the local dialer connection and offers per-call sharing for a supported incoming video stream. The trusted desktop can run `companionctl device.dialer.probe` to verify its route through Companion to the default dialer. [PhoneBridge Phone](../phonebridge-phone/README.md)

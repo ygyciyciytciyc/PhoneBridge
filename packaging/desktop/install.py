@@ -133,6 +133,9 @@ def main():
     if args.frontend in ("both", "bar"):
         links[home / ".local/bin/phonebridge-bar"] = ui / "bin/phonebridge-bar"
         links[config / "systemd/user/phonebridge-bar.service"] = ui / "systemd/phonebridge-bar.service"
+    if not webcam_only:
+        links[home / ".local/bin/phonebridge-remote"] = ui / "bin/phonebridge-remote"
+        links[data / "applications/dev.localworkbench.PhoneBridge.Remote.desktop"] = ui / "dev.localworkbench.PhoneBridge.Remote.desktop"
     if args.frontend in ("both", "standalone"):
         app_id = "dev.localworkbench.PhoneBridge"
         links[home / ".local/bin/phonebridge-desktop"] = ui / "bin/phonebridge-desktop"

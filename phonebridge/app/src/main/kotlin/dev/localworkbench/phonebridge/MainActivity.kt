@@ -19,6 +19,29 @@ class MainActivity: ComponentActivity() {
     }
     fun sharingPermissions() { if(android.os.Build.VERSION.SDK_INT>=37)permissions(NEARBY_WIFI_DEVICES,"android.permission.ACCESS_LOCAL_NETWORK") else permissions(NEARBY_WIFI_DEVICES) }
     var dashboardVisible by mutableStateOf(false); private set
+    var showScreenPage by mutableStateOf(false)
+    private var screenPeer = ""
+    private var screenAudio = false
+    private var screenInput = false
+    private val projection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val peer = screenPeer
+        screenPeer = ""
+        val grant = result.data
+        if (result.resultCode == RESULT_OK && grant != null && peer.isNotEmpty() && app.prefs.value.peer?.id == peer) {
+            runCatching { startForegroundService(Intent(this, ScreenShareService::class.java)
+                .putExtra("grant", grant).putExtra("peer", peer).putExtra("audio", screenAudio).putExtra("input", screenInput)) }
+                .onFailure { app.screenState.value = ScreenState(message = "Open PhoneBridge and start sharing again.") }
+        }
+    }
+    fun requestScreen(audio: Boolean, input: Boolean) {
+        val peer = app.prefs.value.peer ?: return
+        if (app.link.wifi.route == null || !app.prefs.value.enabled || app.screenState.value.active) return
+        screenPeer = peer.id
+        screenInput = input && app.screenInput.value != null
+        screenAudio = audio && app.hasPermission(RECORD_AUDIO)
+        val manager = getSystemService(android.media.projection.MediaProjectionManager::class.java)
+        projection.launch(manager.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()))
+    }
     var invitation by mutableStateOf<Invitation?>(null); private set
     var invitationError by mutableStateOf(false); private set
     private val permits=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -35,6 +58,7 @@ class MainActivity: ComponentActivity() {
     fun acceptInvite(i:Invitation) { app.pair(i); if(app.permissions.network) invitation=null }
     fun dismissInvite() { invitation=null; invitationError=false }
     private fun consume(i:Intent?) {
+        if (i?.action == "dev.localworkbench.phonebridge.SCREEN") { showScreenPage = true; i.action = null }
         if(i?.action in setOf(Intent.ACTION_SEND,Intent.ACTION_SEND_MULTIPLE) && i!=null) {
             runCatching {
                 val target = Intent(this, ShareExperienceActivity::class.java)
@@ -52,10 +76,19 @@ class MainActivity: ComponentActivity() {
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        screenPeer = savedInstanceState?.getString("screenPeer").orEmpty()
+        screenAudio = savedInstanceState?.getBoolean("screenAudio") == true
+        screenInput = savedInstanceState?.getBoolean("screenInput") == true
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         consume(intent); setContent { PhoneBridgeDashboard(this) }
     }
     override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); setIntent(intent); consume(intent) }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("screenPeer", screenPeer)
+        outState.putBoolean("screenAudio", screenAudio)
+        outState.putBoolean("screenInput", screenInput)
+    }
     override fun onResume() { super.onResume(); app.transferApproval.resumed(this);dashboardVisible=true; app.refresh(); if(!app.link.authenticated)app.recover() }
     override fun onStop() {app.transferApproval.stopped(this);super.onStop()}
     override fun onPause() { if(app.transferApproval.isResumed(this))app.sharing.setVisible(false,false);app.transferApproval.paused(this);dashboardVisible=false;nfc.update(0);super.onPause() }

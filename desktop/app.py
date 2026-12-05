@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 from gi.repository import Gio, GLib
-from PySide6.QtCore import QLocale, QObject, QUrl, Signal, Slot
+from PySide6.QtCore import QLocale, QObject, QProcess, QUrl, Signal, Slot
 from PySide6.QtGui import QIcon, QWindow
 from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterSingletonType
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
@@ -76,6 +76,10 @@ class Desktop(QObject):
         self.phone_notices = {}
         self.transfer_phase = ""
         self.reminder = ""
+
+    @Slot()
+    def openRemote(self):
+        QProcess.startDetached(sys.executable, ["-B", str(HERE / "remote_control.py")])
 
     def watch_notifications(self, bus):
         self.notifications = Notifications(bus, APP_ID)
@@ -179,14 +183,17 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--background", action="store_true", help="Receive live notifications with the main window hidden")
     mode.add_argument("--sharing", action="store_true", help="Open the Sharing page")
+    mode.add_argument("--remote", action="store_true", help="Open paired phone screens")
     args = parser.parse_args()
+    if args.remote:
+        os.execv(sys.executable, [sys.executable, "-B", str(HERE / "remote_control.py")])
 
     application = Gio.Application(application_id=APP_ID)
     # Register before loading the UI or subscribing to the daemon. A second
     # launcher invocation raises the existing window, including on tray-less desktops.
     desktop = Desktop()
     application.connect("activate", lambda _: desktop.openRequested.emit(""))
-    for page in ("sharing", "messages"):
+    for page in ("sharing", "messages", "remote"):
         action = Gio.SimpleAction.new(page, None)
         action.connect("activate", lambda action, _: desktop.openRequested.emit(action.get_name()))
         application.add_action(action)
@@ -229,6 +236,7 @@ def main():
     menu = QMenu()
     menu.addAction("Open PhoneBridge", lambda: desktop.openRequested.emit(""))
     menu.addAction("Sharing", lambda: desktop.openRequested.emit("sharing"))
+    menu.addAction("Remote control", desktop.openRemote)
     menu.addSeparator()
     menu.addAction("Quit PhoneBridge", app.quit)
     tray.setContextMenu(menu)

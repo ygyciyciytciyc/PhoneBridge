@@ -47,6 +47,7 @@ private val StrokeColor=Color(0xff343e46)
     val flags by app.flags.collectAsState(); val notice by app.notice.collectAsState(); val dev by app.device.collectAsState()
     var page by rememberSaveable { mutableStateOf("Home") }; var section by rememberSaveable { mutableStateOf("Calls") }
     val sharing by app.sharing.ui.collectAsState()
+    LaunchedEffect(a.showScreenPage) { if (a.showScreenPage) { page="Remote control"; a.showScreenPage=false } }
     LaunchedEffect(page) { if (page=="File sharing") { page="Home"; a.openSharing() } }
     LaunchedEffect(sharing.busy) { if (sharing.busy && a.dashboardVisible && page=="Home") a.openSharing() }
     val mayShare=app.sharing.nearby()
@@ -120,6 +121,8 @@ private val StrokeColor=Color(0xff343e46)
                     Glass(Modifier.fillMaxWidth()) {
                         DetailRow(R.drawable.ic_link,"File sharing","Send or receive over direct Wi-Fi",false){a.openSharing()}
                         HorizontalDivider(color=StrokeColor,modifier=Modifier.padding(horizontal=18.dp))
+                        DetailRow(R.drawable.ic_desktop,"Remote control","Share your screen with a paired PC",app.screenState.collectAsState().value.active){page="Remote control"}
+                        HorizontalDivider(color=StrokeColor,modifier=Modifier.padding(horizontal=18.dp))
                         DetailRow(R.drawable.ic_wifi,"Direct Wi-Fi",if(link.authenticated) dev.s("wifiStandard").ifBlank { "Connected to PC" } else "Find a nearby desktop",link.authenticated){page="Direct Wi-Fi"}
                         HorizontalDivider(color=StrokeColor,modifier=Modifier.padding(horizontal=18.dp))
                         DetailRow(R.drawable.ic_audio,"Audio Routing",when { dev.b("audio")->"PC call audio active"; dev.b("hfp")->"PC hands-free connected"; else->"Phone audio" },dev.b("audio")){page="Audio Routing"}
@@ -157,8 +160,42 @@ private val StrokeColor=Color(0xff343e46)
     val b=a.app
     fun access(key:String)=if(f.b(key))"Granted" else "Request access"
     when(page) {
+        "Remote control" -> {
+            val status by b.screenState.collectAsState()
+            val accessService by b.screenInput.collectAsState()
+            var audio by rememberSaveable { mutableStateOf(false) }
+            var input by rememberSaveable { mutableStateOf(false) }
+            Text(p.peer?.name ?: "Pair a desktop to share your screen", fontSize=20.sp)
+            if (status.active) {
+                Text(status.message, color=Muted)
+                Action("Stop sharing") { b.screenService?.end("Screen sharing stopped.") }
+            } else {
+                Text("Open Remote control on your desktop, then approve screen sharing here. Locking this phone ends the session.", color=Muted)
+                val audioGranted = b.hasPermission(RECORD_AUDIO)
+                Feature("Playback audio", "Forward sound from apps that allow capture.", audio && audioGranted) { enabled ->
+                    audio = enabled
+                    if (enabled && !audioGranted) a.permissions(RECORD_AUDIO)
+                }
+                Feature("Remote input", "Allow this desktop to tap, swipe and type during this session.", input && accessService != null) { enabled ->
+                    input = enabled
+                    if (enabled && accessService == null) a.settings(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                }
+                val available = p.enabled && p.peer != null && b.link.wifi.route != null
+                if (!available) {
+                    val peer = p.peer
+                    if (peer == null) Action("Pair desktop") { go("Pair desktop") }
+                    else Action("Connect over Wi-Fi Direct") {
+                        b.enable()
+                        b.link.wifi.requestSavedDesktop(peer.id)
+                        go("Direct Wi-Fi")
+                    }
+                }
+                Button(enabled=available,onClick={ a.requestScreen(audio, input) }, modifier=Modifier.fillMaxWidth()) { Text("Share screen") }
+                if (status.message.isNotBlank()) Text(status.message, color=Muted)
+            }
+        }
         "Settings"->{
-            listOf("Connection","Calls","Data sync","Messages","Voicemail","File sharing","Direct Wi-Fi","Audio Routing","Permissions").forEach { Action(it) {if(it=="File sharing")a.openSharing(true) else go(it)} }
+            listOf("Connection","Calls","Data sync","Messages","Voicemail","File sharing","Remote control","Direct Wi-Fi","Audio Routing","Permissions").forEach { Action(it) {if(it=="File sharing")a.openSharing(true) else go(it)} }
         }
         "Pair desktop"->{
             var input by remember { mutableStateOf("") }; var error by remember { mutableStateOf("") }

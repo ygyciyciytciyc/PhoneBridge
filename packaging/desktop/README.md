@@ -79,6 +79,12 @@ These are the two call cards rendered by the packaged bar with a test caller.
 | --- | --- |
 | ![Ringing card with Answer and Decline](images/incoming-call.png) | ![Active call with controls and End call](images/active-call.png) |
 
+## Remote phone control
+
+The standalone and bar installations include **PhoneBridge Remote Control** and the `phonebridge-remote` launcher. Install PySide6, PyGObject, GStreamer base/good/bad plugins, gst-libav and the decoder plugin for your GPU. The viewer uses the desktop’s normal audio output and shows which H.264 decoder produced the picture.
+
+Connect the paired handset over Wi-Fi Direct. In the phone’s **PhoneBridge → Remote control** page, choose playback audio or remote input if desired, tap **Share screen**, and approve Android’s prompt. Open the handset from **PhoneBridge Remote Control** on Linux. Closing the window or locking the phone ends that share.
+
 ## Wireless webcam and microphone
 
 Install the standalone receiver with `python3 install.py --frontend webcam`. It has its own application launcher, **PhoneBridge Webcam**. On CachyOS it uses PySide6, PyGObject, NetworkManager, GStreamer WebRTC, libnice, the GStreamer good/bad/base and libav plugins, PipeWire and v4l2loopback. Install `gst-plugin-rsrtp` for AV1. Load the loopback module before a camera session.

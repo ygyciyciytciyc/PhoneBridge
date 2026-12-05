@@ -1,0 +1,17 @@
+--- a/PhoneCompanion.qml
++++ b/PhoneCompanion.qml
+@@ -2,4 +2,5 @@
+ import QtQuick.Controls
+ import QtQuick.Layouts
++import Quickshell
+ import Quickshell.Wayland
+ import qs.AttachedPanels
+@@ -225,4 +226,8 @@
+                     anchors.fill:parent;visible:phone.page==="bridge"
+                     PhoneText {text:phone.live.connected?"PhoneBridge connected":"Pair PhoneBridge";font.pixelSize:20;font.weight:Font.DemiBold}
++                    CallButton {
++                        text: "Remote control"; symbol: "device"
++                        onClicked: Quickshell.execDetached(["/usr/bin/python3", "-B", (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/quickshell/CallApp/remote_control.py"])
++                    }
+                     PhoneText {Layout.fillWidth:true;wrapMode:Text.WordWrap;text:phone.live.connected
+                         ? [phone.live.status.wifiStandard || "Direct Wi-Fi",phone.live.status.wifiFrequencyMHz ? phone.live.status.wifiFrequencyMHz+" MHz" : ""].filter(x=>x).join(" · ")
