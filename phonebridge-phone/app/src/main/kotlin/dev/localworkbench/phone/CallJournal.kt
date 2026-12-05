@@ -1,5 +1,7 @@
 package dev.localworkbench.phone
 
+import androidx.core.database.sqlite.transaction
+
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
@@ -97,24 +99,20 @@ internal class CallJournal(private val context: Context, dbName: String = "call-
     }
     fun edit(note: JournalNote, expected: Long) {
         val db = writableDatabase
-        db.beginTransaction()
-        try {
+        db.transaction {
             val current = db.rawQuery("SELECT updated FROM notes WHERE number=? AND call_key=?",
                 arrayOf(numberKeyFor(note.number),note.callKey)).use { if (it.moveToFirst()) it.getLong(0) else 0L }
             check(current == expected) { "This note changed. Reopen it to see the latest version." }
             save(note.copy(updated=maxOf(System.currentTimeMillis(),current+1)))
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        }
     }
     fun markHandled(calls: List<Recent>) {
         val db = writableDatabase
-        db.beginTransaction()
-        try {
+        db.transaction {
             for (call in calls.filter { it.kind == Calls.MISSED_TYPE }) {
                 db.execSQL("INSERT OR IGNORE INTO handled VALUES (?)", arrayOf(callKey(call)))
             }
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        }
     }
     fun missed(calls: List<Recent>): List<List<Recent>> {
         val done = readableDatabase.rawQuery("SELECT call_key FROM handled", null).use { cursor ->

@@ -65,7 +65,7 @@ Android documents the role of the default phone app and the video surfaces expos
 
 ## Local development and verification
 
-Use the checked-in Gradle 9.4.1 wrapper, JDK 17, AGP 9.2.1, Kotlin 2.4.21 and Compose BOM 2026.09.00 on CachyOS. The project targets Android 17 / API 37 and supports API 35 and later. The following Fish commands build both debug APKs for this project and exercise its standalone UI on the physical Galaxy. `ACTION_DIAL` below opens an editable, fictional number.
+Use the checked-in Gradle 9.9.3 wrapper, JDK 17, AGP 9.5.3, Kotlin 2.5.0 and Compose BOM 2026.12.00 on CachyOS. The project compiles against SDK 37.1, targets API 37 and supports API 35 and later. The following Fish commands build both debug APKs for this project and exercise its standalone UI on the physical Galaxy. `ACTION_DIAL` below opens an editable, fictional number.
 
 ```fish
 source ../phonebridge/tools/40-android-development.fish
@@ -84,7 +84,7 @@ With the matching Companion and desktop installed, `companionctl device.dialer.p
 
 ### DTMF profile verification
 
-The local debug build passed all 12 JVM tests. Lint reported zero errors and 50 warnings. The signed APK passed all 35 instrumentation tests on the USB Galaxy S26 Ultra running API 37. The DTMF cases exercised profile creation, editing, reordering, deletion, storage reload, timing, cancellation and fresh confirmation of private digits on each run. The suite checked the emitted sequence with synthetic digits. The profile library was also inspected through the handset's UI hierarchy and screenshot.
+The local debug build passed all 12 JVM tests. The debug lint report is clean with zero errors and zero warnings. The signed APK passed all 35 instrumentation tests on the USB Galaxy S26 Ultra running API 37. The DTMF cases exercised profile creation, editing, reordering, deletion, storage reload, timing, cancellation and fresh confirmation of private digits on each run. The suite checked the emitted sequence with synthetic digits. The profile library was also inspected through the handset's UI hierarchy and screenshot.
 
 On a live incoming call from a Galaxy S24 FE, USB ADB operated the S26's in-call keypad. The S26 sent one manual tone, waited for **Continue**, sent two menu choices with a two-second delay and requested private input. After **Confirm and send**, playback completed. The listener on the S24 FE confirmed hearing the individual tones and the final pair. The voicemail and conference templates were exercised with synthetic inputs.
 

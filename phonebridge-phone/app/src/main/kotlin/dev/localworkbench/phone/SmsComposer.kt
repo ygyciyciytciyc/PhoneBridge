@@ -1,5 +1,9 @@
 package dev.localworkbench.phone
 
+import androidx.core.database.sqlite.transaction
+
+import androidx.core.content.edit
+
 import android.app.PendingIntent
 import android.content.*
 import android.database.sqlite.SQLiteDatabase
@@ -39,11 +43,13 @@ internal class SmsNotebook(context: Context, name: String = "sms-drafts") {
     }
     fun last() = get(prefs.getString("last","").orEmpty())
     fun list() = prefs.all.keys.filter { it.startsWith("draft/") }.mapNotNull { get(it.removePrefix("draft/")) }
-    fun save(draft: SmsDraft) { prefs.edit().putString("draft/" + draft.id,draft.json()).putString("last",draft.id).apply() }
+    fun save(draft: SmsDraft) { prefs.edit { putString("draft/" + draft.id, draft.json()); putString("last", draft.id) } }
     fun backup() = JSONObject().put("drafts",org.json.JSONArray(list().map { JSONObject(it.json()).put("id",it.id) }))
         .put("last",prefs.getString("last","").orEmpty())
     fun restore(data:JSONObject) {
         val rows=data.getJSONArray("drafts")
+        // A restore must report a failed synchronous commit to the caller. KTX edit returns Unit.
+        @android.annotation.SuppressLint("UseKtx")
         val edit=prefs.edit().clear()
         val ids=mutableSetOf<String>()
         for(i in 0 until rows.length()) {
@@ -58,7 +64,7 @@ internal class SmsNotebook(context: Context, name: String = "sms-drafts") {
         if(last in ids)edit.putString("last",last)
         check(edit.commit())
     }
-    fun remove(id: String) { prefs.edit().remove("draft/$id").apply() }
+    fun remove(id: String) { prefs.edit { remove("draft/$id") } }
 }
 
 internal data class SmsProgress(val total: Int, val sent: Int, val failed: Int, val since: Long) {
@@ -93,14 +99,12 @@ internal class SmsLedger(context: Context, name: String = "sms-results.db") : SQ
         val numbers = requireNotNull(smsRecipients(draft.recipients)) { "Check the recipients" }
         require(draft.body.isNotBlank() && draft.body.length <= MAX_SMS_BODY && parts.size in 1..255)
         val db = writableDatabase
-        db.beginTransaction()
-        try {
+        db.transaction {
             check(progress(draft.id).total == 0) { "This message already has a send attempt" }
             val started = System.currentTimeMillis()
             for (i in numbers.indices) for (j in parts.indices)
                 db.execSQL("INSERT INTO parts(draft,recipient,part,started) VALUES (?,?,?,?)", arrayOf<Any>(draft.id,i,j,started))
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        }
         revision.update { it+1 }
         numbers.forEachIndexed { i, number ->
             try { send(number,i) }

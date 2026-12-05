@@ -1,5 +1,7 @@
 package dev.localworkbench.phone
 
+import androidx.core.database.sqlite.transaction
+
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
@@ -32,8 +34,7 @@ internal class SpamDirectory(context: Context, dbName: String = "caller_director
 
     private fun write(block: (SQLiteDatabase) -> Unit) {
         val db = writableDatabase
-        db.beginTransactionNonExclusive()
-        try { block(db); db.setTransactionSuccessful() } finally { db.endTransaction() }
+        db.transaction(exclusive = false) { block(this) }
     }
     fun rule(kind: String, value: String, add: Boolean) = write { db ->
         val args = arrayOf(kind, value)

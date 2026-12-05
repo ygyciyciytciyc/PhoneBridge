@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams
 import android.content.*
 import android.content.res.Configuration
 import android.hardware.camera2.*
+import android.graphics.Rect
 import android.media.AudioManager
 import android.os.*
 import android.telecom.*
@@ -35,6 +36,7 @@ class CallActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
         enableEdgeToEdge();volumeControlStream=AudioManager.STREAM_VOICE_CALL;cameraGranted=granted(CAMERA)
         initialKeys=intent.getBooleanExtra("keypad",false);choose(intent)
+        window.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updatePip() }
         setContent { PhoneTheme { CallScreen(this) } }
     }
     private fun choose(i:Intent) {
@@ -52,14 +54,29 @@ class CallActivity:ComponentActivity(){
         }
         return super.onKeyDown(k,e)
     }
-    fun minimize(){if(app.book.prefs.getBoolean("floating",true) && packageManager.hasSystemFeature("android.software.picture_in_picture")){
-        if(runCatching{enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(4,3)).build())}.getOrDefault(false))return
-    };moveTaskToBack(true)}
+    private fun pipParams(): PictureInPictureParams {
+        val active = app.calls.current()?.state == Call.STATE_ACTIVE
+        val bounds = Rect()
+        return PictureInPictureParams.Builder().apply {
+            setAspectRatio(Rational(4, 3))
+            setAutoEnterEnabled(active && app.book.prefs.getBoolean("floating", true))
+            if (window.decorView.getGlobalVisibleRect(bounds)) setSourceRectHint(bounds)
+        }.build()
+    }
+    fun updatePip() {
+        if (packageManager.hasSystemFeature("android.software.picture_in_picture") && !isFinishing)
+            setPictureInPictureParams(pipParams())
+    }
+    fun minimize() {
+        if (app.book.prefs.getBoolean("floating",true) && packageManager.hasSystemFeature("android.software.picture_in_picture") &&
+            runCatching { enterPictureInPictureMode(pipParams()) }.getOrDefault(false)) return
+        moveTaskToBack(true)
+    }
     override fun onPictureInPictureModeChanged(value:Boolean,config:Configuration){super.onPictureInPictureModeChanged(value,config);pip=value}
-    override fun onUserLeaveHint(){super.onUserLeaveHint();if(app.calls.current()?.state==Call.STATE_ACTIVE && app.book.prefs.getBoolean("floating",true))minimize()}
 }
 @Composable fun CallScreen(a: CallActivity) {
     val entry = a.app.calls.current()
+    LaunchedEffect(entry?.id, entry?.state) { a.updatePip() }
     if (entry == null) { LaunchedEffect(Unit) { a.finish() }; return }
     val style = rememberPhoneStyle(a.app.book.prefs, calls = true)
     val video = entry.isVideo && entry.call.videoCall != null

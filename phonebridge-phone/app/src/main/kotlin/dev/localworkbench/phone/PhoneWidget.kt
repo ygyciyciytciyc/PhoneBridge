@@ -1,9 +1,10 @@
 package dev.localworkbench.phone
 
+import androidx.core.net.toUri
+
 import android.app.PendingIntent
 import android.appwidget.*
 import android.content.*
-import android.net.Uri
 import android.view.View
 import android.widget.RemoteViews
 
@@ -29,7 +30,7 @@ class PhoneWidget : AppWidgetProvider() {
             for ((button, action) in listOf(R.id.widget_answer to "answer", R.id.widget_decline to "decline")) {
                 views.setViewVisibility(button, if (e?.incoming==true) View.VISIBLE else View.GONE)
                 if (e?.incoming==true) views.setOnClickPendingIntent(button, PendingIntent.getBroadcast(c, 0, Intent(c,CallAction::class.java)
-                    .setAction(action).setData(Uri.parse("phonebridgephone://call/"+e.id)),PendingIntent.FLAG_IMMUTABLE))
+                    .setAction(action).setData(("phonebridgephone://call/" + e.id).toUri()),PendingIntent.FLAG_IMMUTABLE))
             }
             manager.updateAppWidget(ids, views)
         }

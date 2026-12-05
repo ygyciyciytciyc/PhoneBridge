@@ -1,5 +1,7 @@
 package dev.localworkbench.phone
 
+import androidx.core.content.edit
+
 import android.Manifest.permission.READ_CONTACTS
 import android.app.role.RoleManager
 import android.content.Context
@@ -60,16 +62,16 @@ internal class SpamProtection(private val ctx: Context, private val book: PhoneD
         getBoolean("trustContacts", false), getBoolean("allowRepeat", false)) }
 
     fun setOption(key: String, value: Any) {
-        val edit = book.prefs.edit()
-        if (key == "spamMode") {
-            require(value is String && value in spamModes) { "Unknown protection mode" }
-            edit.putString(key, value)
-        } else {
-            require(key in spamFlags && value is Boolean) { "Unknown spam option" }
-            require(!value || key !in contactFlags || ctx.granted(READ_CONTACTS)) { "Grant contacts access on the phone first" }
-            edit.putBoolean(key, value)
+        book.prefs.edit {
+            if (key == "spamMode") {
+                require(value is String && value in spamModes) { "Unknown protection mode" }
+                putString(key, value)
+            } else {
+                require(key in spamFlags && value is Boolean) { "Unknown spam option" }
+                require(!value || key !in contactFlags || ctx.granted(READ_CONTACTS)) { "Grant contacts access on the phone first" }
+                putBoolean(key, value)
+            }
         }
-        edit.apply()
         changed()
     }
     fun changeRule(kind: String, input: String, add: Boolean) {

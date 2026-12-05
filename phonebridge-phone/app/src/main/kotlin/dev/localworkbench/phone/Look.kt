@@ -1,6 +1,7 @@
 package dev.localworkbench.phone
 
-import android.net.Uri
+import androidx.core.net.toUri
+
 import android.util.Size
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -37,7 +38,7 @@ val Blue=Color(0xff087aff);val Green=Color(0xff0ab956);val Red=Color(0xffef454c)
 @Composable fun IconAction(icon:Int,label:String,action:()->Unit){IconButton(onClick=action){Glyph(icon,label)}}
 @Composable fun Photo(uri:String?,name:String,size:Int=48){
     val ctx=LocalContext.current
-    val image by produceState<ImageBitmap?>(null,uri,size){value=if(uri.isNullOrEmpty())null else withContext(Dispatchers.IO){runCatching{ctx.contentResolver.loadThumbnail(Uri.parse(uri),Size(size*3,size*3),null).asImageBitmap()}.getOrNull()}}
+    val image by produceState<ImageBitmap?>(null,uri,size){value=if(uri.isNullOrEmpty())null else withContext(Dispatchers.IO){runCatching{ctx.contentResolver.loadThumbnail(uri.toUri(),Size(size*3,size*3),null).asImageBitmap()}.getOrNull()}}
     Box(Modifier.size(size.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainer),contentAlignment=Alignment.Center){
         if(image!=null)Image(image!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
         else {val initials=name.trim().split(Regex("\\s+")).take(2).mapNotNull{it.firstOrNull()?.takeIf(Char::isLetter)}.joinToString("").uppercase()

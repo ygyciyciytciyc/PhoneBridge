@@ -24,7 +24,7 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
     <permission android:name="dev.localworkbench.phone.permission.LOCAL_CALLS" android:protectionLevel="signature"/>
     <queries><package android:name="dev.localworkbench.phonebridge"/><package android:name="com.sec.android.easyMover"/><intent><action android:name="android.intent.action.VIEW"/><data android:mimeType="vnd.android.cursor.item/*"/></intent></queries>
-    <application android:name=".PhoneApp" android:allowBackup="false" android:icon="@drawable/phone_icon" android:label="@string/app_name" android:supportsRtl="true" android:usesCleartextTraffic="false" android:theme="@style/Theme.PhoneBridgePhone">
+    <application android:name=".PhoneApp" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="false" android:icon="@drawable/phone_icon" android:label="@string/app_name" android:supportsRtl="true" android:usesCleartextTraffic="false" android:theme="@style/Theme.PhoneBridgePhone">
         <activity android:name=".MainActivity" android:launchMode="singleTop" android:exported="true"
             android:theme="@style/Theme.PhoneBridgePhone.Dialer" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>

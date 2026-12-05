@@ -1,16 +1,19 @@
 package dev.localworkbench.phone
 
+import androidx.core.net.toUri
+
+import androidx.core.content.edit
+
 import android.app.*
 import android.content.*
 import android.hardware.*
-import android.net.Uri
 import android.service.notification.Condition
 import android.service.notification.ZenPolicy
 import android.telecom.*
 
 class CallQuiet(private val app: PhoneApp) {
     private val manager = app.getSystemService(NotificationManager::class.java)
-    private val uri = Uri.parse("condition://dev.localworkbench.phone/in-call")
+    private val uri = "condition://dev.localworkbench.phone/in-call".toUri()
     private val prefs get() = app.book.prefs
     private var last: Boolean? = null
 
@@ -26,7 +29,7 @@ class CallQuiet(private val app: PhoneApp) {
                 id = manager.addAutomaticZenRule(AutomaticZenRule.Builder("Quiet notifications during calls", uri)
                     .setType(AutomaticZenRule.TYPE_OTHER).setZenPolicy(policy)
                     .setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY).build())
-                prefs.edit().putString("callRule", id).apply()
+                prefs.edit { putString("callRule", id) }
             }
             if (id != null) manager.setAutomaticZenRuleState(id, Condition(uri, if (wanted) "Call in progress" else "Call finished",
                 if (wanted) Condition.STATE_TRUE else Condition.STATE_FALSE))

@@ -1,5 +1,7 @@
 package dev.localworkbench.phone
 
+import androidx.core.content.edit
+
 import android.app.Application
 import android.app.role.RoleManager
 import android.telecom.*
@@ -33,7 +35,7 @@ class PhoneApp:Application(){
                 val keys=java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
                 if(keys.containsAlias("standalone.phone.sign.v1"))keys.deleteEntry("standalone.phone.sign.v1")
             }.isSuccess
-            if(removed)migration.edit().putBoolean("local_calls_only",true).apply()
+            if(removed)migration.edit { putBoolean("local_calls_only",true) }
         }
     }
     fun role(name:String=RoleManager.ROLE_DIALER)=getSystemService(RoleManager::class.java).isRoleHeld(name)

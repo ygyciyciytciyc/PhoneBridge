@@ -1,5 +1,7 @@
 package dev.localworkbench.phone
 
+import androidx.core.content.edit
+
 import android.Manifest.permission.*
 import android.content.*
 import android.content.pm.PackageManager
@@ -100,7 +102,7 @@ class PhoneData(val ctx:Context){
     }
     fun report(n:String,name:String,risk:Int) {
         require(numberKey(n).isNotBlank() && risk in 0..2)
-        prefs.edit().putString("id/"+numberKey(n),JSONObject().put("name",name.take(120)).put("risk",risk).toString()).apply()
+        prefs.edit { putString("id/"+numberKey(n),JSONObject().put("name",name.take(120)).put("risk",risk).toString()) }
     }
     fun voicemail():List<MailRow> = buildList {
         cr.query(Voicemails.CONTENT_URI,arrayOf(Voicemails._ID,Voicemails.NUMBER,Voicemails.DATE,Voicemails.DURATION,Voicemails.HAS_CONTENT),null,null,Voicemails.DATE+" DESC")?.use {c->

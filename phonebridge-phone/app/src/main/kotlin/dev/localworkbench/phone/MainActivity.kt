@@ -1,5 +1,7 @@
 package dev.localworkbench.phone
 
+import androidx.core.content.edit
+
 import android.Manifest.permission.*
 import android.app.role.RoleManager
 import android.content.*
@@ -133,7 +135,7 @@ class MainActivity:ComponentActivity(){
     fun saveCsv() = csv.launch("phone-call-journal.csv")
     private val tonePicker=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
         if(r.resultCode==RESULT_OK){val u=r.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI,Uri::class.java)
-            app.book.prefs.edit().putString(ringKey,u?.toString()).apply();rev++}
+            app.book.prefs.edit { putString(ringKey,u?.toString()) };rev++}
     }
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);enableEdgeToEdge()
         if (savedInstanceState == null) route(intent) else {

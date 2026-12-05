@@ -1,5 +1,9 @@
 package dev.localworkbench.phone
 
+import androidx.core.content.edit
+
+import androidx.core.net.toUri
+
 import android.app.*
 import android.content.*
 import android.media.*
@@ -64,8 +68,10 @@ class PhoneService:InCallService(){
         cs.service=this
         val e=cs.add(call).also { it.screening = decision }
         if (call.details.callDirection == Call.Details.DIRECTION_OUTGOING && e.number.isNotBlank()) {
-            app.book.prefs.edit().putString("lastDial", dialString(e.number))
-                .putLong("lastDialAt", e.details.creationTimeMillis).apply()
+            app.book.prefs.edit {
+                putString("lastDial", dialString(e.number))
+                putLong("lastDialAt", e.details.creationTimeMillis)
+            }
         }
         val cb=object:Call.Callback(){
             override fun onStateChanged(c:Call,state:Int)=refresh(e)
@@ -196,12 +202,24 @@ class PhoneService:InCallService(){
         app.quiet.update(cs.entries.any{it.state==Call.STATE_ACTIVE || it.state==Call.STATE_HOLDING})
         PhoneWidget.refresh(this)
     }
+    private val renewProximity = Runnable { acquireProximity() }
     private fun proximity(){
         val want=cs.entries.any{it.state==Call.STATE_ACTIVE && !it.isVideo} && cs.endpoint?.endpointType==CallEndpoint.TYPE_EARPIECE
-        val pm=getSystemService(PowerManager::class.java)
-        if(want && prox==null && pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)){
-            prox=pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK,"PhoneBridgePhone:earpiece").apply{setReferenceCounted(false);acquire()}
-        }else if(!want){prox?.let{if(it.isHeld)it.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)};prox=null}
+        if (want && prox == null) acquireProximity() else if (!want) releaseProximity()
+    }
+    private fun acquireProximity() {
+        val pm = getSystemService(PowerManager::class.java)
+        if (!pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) return
+        val lock = prox ?: pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "PhoneBridgePhone:earpiece")
+            .also { it.setReferenceCounted(false); prox = it }
+        lock.acquire(600_000L)
+        timer.removeCallbacks(renewProximity)
+        timer.postDelayed(renewProximity, 540_000L)
+    }
+    private fun releaseProximity() {
+        timer.removeCallbacks(renewProximity)
+        prox?.let { if (it.isHeld) it.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY) }
+        prox = null
     }
     fun tone(e: Entry, digit: Char) {
         stopTone()
@@ -256,8 +274,8 @@ class PhoneService:InCallService(){
         if (desktopCall == e.id && !desktopVisible) return
         val quietScreen = e.incoming && desktopCall == e.id && desktopVisible
         val id=e.id.hashCode()
-        val open=PendingIntent.getActivity(this,id,Intent(this,CallActivity::class.java).setData(Uri.parse("phonebridgephone://call/"+e.id)),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        fun act(key:String)=PendingIntent.getBroadcast(this,id,Intent(this,CallAction::class.java).setAction(key).setData(Uri.parse("phonebridgephone://call/"+e.id)),PendingIntent.FLAG_IMMUTABLE)
+        val open=PendingIntent.getActivity(this,id,Intent(this,CallActivity::class.java).setData(("phonebridgephone://call/" + e.id).toUri()),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        fun act(key:String)=PendingIntent.getBroadcast(this,id,Intent(this,CallAction::class.java).setAction(key).setData(("phonebridgephone://call/" + e.id).toUri()),PendingIntent.FLAG_IMMUTABLE)
         val n=Notification.Builder(this,if(e.incoming && !quietScreen)"incoming" else "ongoing").setSmallIcon(R.drawable.i_call)
             .setCategory(Notification.CATEGORY_CALL).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentTitle(e.name).setContentText(phaseLabel(e.state))
@@ -281,8 +299,8 @@ class PhoneService:InCallService(){
     override fun onDestroy(){
         stopTone()
         screeningJobs.values.toList().forEach { it.cancel() }
-        clearPresentation();timer.removeCallbacksAndMessages(null);stopRing();prox?.let{if(it.isHeld)it.release()};prox=null
-        callbacks.keys.toList().forEach(::onCallRemoved);timer.removeCallbacksAndMessages(null);stopRing();hinge.watch(false);app.quiet.update(false);cs.service=null;cs.endpoints=emptyList();cs.endpoint=null;cs.muted=false;super.onDestroy()
+        clearPresentation();timer.removeCallbacksAndMessages(null);stopRing();releaseProximity()
+        callbacks.keys.toList().forEach(::onCallRemoved);releaseProximity();timer.removeCallbacksAndMessages(null);stopRing();hinge.watch(false);app.quiet.update(false);cs.service=null;cs.endpoints=emptyList();cs.endpoint=null;cs.muted=false;super.onDestroy()
     }
 }
 class CallAction:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){

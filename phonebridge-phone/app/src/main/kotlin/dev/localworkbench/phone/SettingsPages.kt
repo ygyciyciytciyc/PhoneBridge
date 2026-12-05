@@ -1,5 +1,9 @@
 package dev.localworkbench.phone
 
+import androidx.core.net.toUri
+
+import androidx.core.content.edit
+
 import android.Manifest.permission.*
 import android.app.NotificationManager
 import android.app.role.RoleManager
@@ -29,7 +33,7 @@ val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","
     var prompt by remember(page){mutableStateOf<Triple<String,String,(String)->Unit>?>(null)}
     var opt by remember(page){mutableStateOf<Pair<String,List<Pair<String,()->Unit>>>?>(null)}
     var confirm by remember(page){mutableStateOf<Pair<String,()->Unit>?>(null)}
-    val storeString:(String,String)->Unit={k,v->p.edit().putString(k,v).apply();a.rev++}
+    val storeString:(String,String)->Unit={k,v->p.edit { putString(k,v) };a.rev++}
     fun choices(title:String,key:String,values:List<String>,default:String)= title to values.map{v->(v+if(p.getString(key,default)==v)" · Selected" else "") to {storeString(key,v)}}
     fun text(title:String,key:String,default:String=""){prompt=Triple(title,p.getString(key,default).orEmpty()){v->storeString(key,v)}}
     val lines=remember(rev){a.lines()};var sim by remember(page){mutableStateOf<Line?>(null)}
@@ -68,13 +72,13 @@ val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","
                 PrefSwitch(a,"Use video audio as ringtone","backgroundAudio",false) { enabled ->
                     if (enabled && p.getString("videoBackground", null) == null) {
                         val style = DialerStyle.read(p, calls = true)
-                        if (style.backdrop == Backdrop.VIDEO) p.edit().putString("videoBackground", style.video).apply()
+                        if (style.backdrop == Backdrop.VIDEO) p.edit { putString("videoBackground", style.video) }
                     }
                 }
                 if (p.getBoolean("backgroundAudio", false)) RowAction("Choose ringtone video", icon = R.drawable.dial_video) {
-                    a.choose(arrayOf("video/*")) { uri -> p.edit().putString("videoBackground", uri.toString()).apply(); a.rev++ }
+                    a.choose(arrayOf("video/*")) { uri -> p.edit { putString("videoBackground", uri.toString()) }; a.rev++ }
                 }
-                RowAction("Full-screen notification access"){a.system(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,Uri.parse("package:"+a.packageName)))}
+                RowAction("Full-screen notification access"){a.system(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,("package:" + a.packageName).toUri()))}
             }
             "Sounds and alerts"->{
                 RowAction("Ringtone","Default for all lines"){a.ringtone("tone")}
@@ -99,7 +103,7 @@ val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","
                 RowAction("Power button ends call","Android accessibility setting"){a.system(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))}
                 RowAction("Quick decline messages","One message per line"){text("Quick decline messages","replies","I can’t talk right now.\nI’ll call you back.")}
                 RowAction("Automatic answer",p.getString("autoAnswer","Off").orEmpty()){opt=choices("Automatic answer","autoAnswer",listOf("Off","Headset or Bluetooth","Speaker"),"Off")}
-                RowAction("Automatic answer delay","${p.getInt("autoDelay",5)} seconds"){opt="Answer delay" to listOf(2,5,10,15,30).map{n->"$n seconds" to {p.edit().putInt("autoDelay",n).apply();a.rev++}}}
+                RowAction("Automatic answer delay","${p.getInt("autoDelay",5)} seconds"){opt="Answer delay" to listOf(2,5,10,15,30).map{n->"$n seconds" to {p.edit { putInt("autoDelay",n) };a.rev++}}}
                 PrefSwitch(a,"Swipe to call or text in Recents","swipeHistory",true)
                 RowAction("TTY and hearing aid settings"){a.system(intent(TelecomManager.ACTION_SHOW_CALL_ACCESSIBILITY_SETTINGS),Intent("android.settings.HEARING_DEVICES_SETTINGS"),Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))}
                 if(FoldControls.supported(a)){
@@ -160,7 +164,7 @@ val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","
                 if(lines.size>1)RowAction("Voicemail SIM",current?.label.orEmpty()){opt="SIM" to lines.map{line->line.label to {sim=line}}}
                 RowAction("Call voicemail",icon=R.drawable.i_mail){a.voicemail(current)}
                 RowAction("Voicemail number",p.getString("vm/"+current?.handle?.id,"Carrier default").orEmpty()){prompt=Triple("Voicemail number",p.getString("vm/"+current?.handle?.id,"").orEmpty()){v->
-                    val key="vm/"+current?.handle?.id;val n=dialString(v);if(n.isEmpty())p.edit().remove(key).apply()else storeString(key,n);a.rev++}}
+                    val key="vm/"+current?.handle?.id;val n=dialString(v);if(n.isEmpty())p.edit { remove(key) }else storeString(key,n);a.rev++}}
                 RowAction("Carrier voicemail settings"){a.system(intent(TelephonyManager.ACTION_CONFIGURE_VOICEMAIL),intent(TelecomManager.ACTION_SHOW_CALL_SETTINGS))}
                 Section("Visual voicemail")
                 var mail by remember{mutableStateOf(emptyList<MailRow>())};var access by remember{mutableStateOf(false)}
@@ -188,5 +192,5 @@ val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","
 @Composable fun PrefSwitch(a:MainActivity,title:String,key:String,default:Boolean,summary:String="",changed:(Boolean)->Unit={}){
     val rev=a.rev;val p=a.app.book.prefs
     Row(Modifier.fillMaxWidth().padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(title,fontSize=16.sp);if(summary.isNotEmpty())Text(summary,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-        Switch(checked=p.getBoolean(key,default),onCheckedChange={v->p.edit().putBoolean(key,v).apply();changed(v);a.rev++})}
+        Switch(checked=p.getBoolean(key,default),onCheckedChange={v->p.edit { putBoolean(key,v) };changed(v);a.rev++})}
 }

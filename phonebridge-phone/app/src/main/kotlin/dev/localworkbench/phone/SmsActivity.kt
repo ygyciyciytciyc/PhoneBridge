@@ -1,9 +1,10 @@
 package dev.localworkbench.phone
 
+import androidx.core.net.toUri
+
 import android.Manifest.permission.*
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.telephony.SmsMessage
@@ -61,7 +62,7 @@ class SmsActivity : ComponentActivity() {
     }
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("id",draft.id) }
     private fun externalCompose(numbers: List<String>) {
-        val i = Intent(Intent.ACTION_SENDTO,Uri.parse("smsto:" + numbers.joinToString(";")))
+        val i = Intent(Intent.ACTION_SENDTO,("smsto:" + numbers.joinToString(";")).toUri())
             .putExtra("sms_body",draft.body)
         runCatching { startActivity(i) }.onFailure { message = "No messaging app is available" }
     }
