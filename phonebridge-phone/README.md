@@ -84,7 +84,9 @@ With the matching Companion and desktop installed, `companionctl device.dialer.p
 
 ### DTMF profile verification
 
-The local debug build passed all 11 JVM tests and lint reported zero errors. The signed APK passed all 35 instrumentation tests on the USB Galaxy S26 Ultra running API 37. The DTMF cases exercised profile creation, editing, reordering, deletion, storage reload, timing, cancellation and fresh confirmation of private digits on each run. The suite checked the emitted sequence with synthetic digits. The profile library was also inspected through the handset's UI hierarchy and screenshot.
+The local debug build passed all 12 JVM tests. Lint reported zero errors and 50 warnings. The signed APK passed all 35 instrumentation tests on the USB Galaxy S26 Ultra running API 37. The DTMF cases exercised profile creation, editing, reordering, deletion, storage reload, timing, cancellation and fresh confirmation of private digits on each run. The suite checked the emitted sequence with synthetic digits. The profile library was also inspected through the handset's UI hierarchy and screenshot.
+
+On a live incoming call from a Galaxy S24 FE, USB ADB operated the S26's in-call keypad. The S26 sent one manual tone, waited for **Continue**, sent two menu choices with a two-second delay and requested private input. After **Confirm and send**, playback completed. The listener on the S24 FE confirmed hearing the individual tones and the final pair. The voicemail and conference templates were exercised with synthetic inputs.
 
 ### Journal, SMS and call automation verification
 

@@ -18,6 +18,23 @@ class DtmfProfileTest {
         assertEquals(listOf("PAUSE", "1", "500ms", "2000ms", "2", "500ms"), events)
     }
 
+    @Test fun voicemailWaitsAfterTheConfirmedPinBeforeChoosingTheMailboxOption() = runBlocking {
+        val profile = DtmfTemplate.VOICEMAIL.draft()
+        val sent = StringBuilder()
+        val waits = mutableListOf<Long>()
+        val done = playDtmfProfile(profile, { true }, { sent.append(it); true }, {}, { prompt ->
+            assertEquals(DtmfStep(DtmfAction.PRIVATE, "Voicemail PIN"), prompt)
+            assertEquals("", sent.toString())
+            "42"
+        }, { millis ->
+            if (millis == 2000L) assertEquals("42#", sent.toString())
+            waits.add(millis)
+        })
+        assertTrue(done)
+        assertEquals("42#1", sent.toString())
+        assertEquals(listOf(240L, 240L, 240L, 2000L, 240L), waits)
+    }
+
     @Test fun anUnansweredGateCannotSendOrBeReusedByTheNextRun() = runBlocking {
         val profile = DtmfTemplate.CONFERENCE.draft()
         val sent = StringBuilder()
