@@ -80,6 +80,8 @@ def exchange(phones, identities, verify_return):
             before=log.index(tag+" s26 desktop-before")
             after=log.index(tag+" s26 desktop-after",before)
             handoff=log[before:after]
+            if "Saved phone acknowledged the direct clipboard invitation" in handoff:
+                print("Saved-phone invitation acknowledged over authenticated Bluetooth")
             records=[line.split("PhoneBridgeReturn:")[-1].strip() for line in handoff.splitlines() if "PhoneBridgeReturn:" in line]
             print("Return steps:",records)
             expected=["Desktop reserved for radio handoff","Ready after peer group release","Requesting saved desktop group","Desktop authenticated after radio handoff"]

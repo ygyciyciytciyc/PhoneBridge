@@ -94,6 +94,7 @@ class DesktopFolderDeviceTest {
             finally {exec("close","handle" to h)}
         }
         val card=ContactCard(name="Generated backup "+id.take(8))
+        val finished=java.io.File(app.cacheDir,"backup-verified-"+id)
         cr.call(control,"grant-folder",id,null)
         try {
             cr.takePersistableUriPermission(tree,modes)
@@ -109,12 +110,13 @@ class DesktopFolderDeviceTest {
             inst.runOnMainSync { app.recover();app.desktopFolder.select(pc,tree,modes,true) }
             inst.sendStatus(1,Bundle().apply {putString("backupFixture",id)})
             val until=SystemClock.elapsedRealtime()+420_000
-            while(SystemClock.elapsedRealtime()<until && runCatching{exec("stat","path" to "/complete")}.isFailure)Thread.sleep(250)
+            while(SystemClock.elapsedRealtime()<until && !finished.exists())Thread.sleep(250)
             check(SystemClock.elapsedRealtime()<until){"Timed out waiting for desktop backup round trip"}
             assertEquals("Generated before backup",read("/Documents/generated.txt",64).toString(Charsets.UTF_8))
             assertEquals("Keep this edit",read("/Documents/untouched.txt",64).toString(Charsets.UTF_8))
             assertEquals(card,app.prefs.value.personal.card)
         } finally {
+            finished.delete()
             inst.runOnMainSync {if(app.desktopFolder.grant.value?.tree==tree)app.desktopFolder.stop()}
             runBlocking {app.settings.edit {p->
                 fun restored(current:Map<String,String>,was:Map<String,String>)=(current-pc.id)+was.filterKeys{it==pc.id}

@@ -116,13 +116,13 @@ class PhoneClipboardPeerTest {
                         app.personal.saved(peer)
                         announce("offered")
                     } else {
-                        await("Saved phone offer",65_000){app.personal.approval.value.isNotEmpty()}
+                        await("Saved phone offer",90_000){app.personal.approval.value.isNotEmpty()}
                         // Let Compose give the consent window focus before accepting its generated offer.
                         withTimeoutOrNull(4000){while(clip.focused && app.personal.approval.value.isNotEmpty())delay(50)}
                         if(app.personal.approval.value.isNotEmpty())app.personal.respond(true)
                         announce("accepted")
                     }
-                    await("Peer selected",65_000){clip.target.value==peer.key}
+                    await("Peer selected",90_000){clip.target.value==peer.key}
                     announce("peer-selected")
                     if(!owner)await("Owner baseline over direct group",100_000){observed(initial,true)}
                     for(step in 0..7) {

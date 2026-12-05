@@ -71,7 +71,8 @@ class FileSharing(private val app: SharingApplication) {
         savedOfferPending=true
         try {
             if(!acknowledge())return
-            delay(13_000)
+            // A sender already on a desktop group may miss the first DNS-SD scan.
+            delay(25_000)
             savedOfferPending=false
             app.personal.beginPhone(peer,grant,mode,false)
         } finally {
@@ -84,17 +85,25 @@ class FileSharing(private val app: SharingApplication) {
         val key=pairKeys[peer.key] ?:return false
         if(mode.setting==PersonalMode.CLIP && fileBluetooth.permitted && app.prefs.value.bluetoothDiscovery!=BluetoothDiscovery.OFF) {
             // Only the authenticated invitation uses this channel. Clipboard frames use the direct group.
-            val endpoint=withTimeoutOrNull(3500){fileBluetooth.nearby.first{peer.key in it}}
-            if(endpoint!=null) {
-                val offered=try {
-                    fileBluetooth.connect(peer.key,key){socket,ch->
-                        fileBluetooth.timed(socket,6500) {
-                            ch.writeMetadata(obj("personal" to mode.name,"id" to g.id,"pin" to g.pin).toString(),1024)
-                            ch.text(128)=="personal/"+g.id
-                        }
+            // The general saved-phone beacon can precede the invitation listener's first scan.
+            // Its connect method waits for a fresh endpoint and authenticates the chosen peer.
+            val offered=try {
+                fileBluetooth.connect(peer.key,key){socket,ch->
+                    fileBluetooth.timed(socket,6500) {
+                        ch.writeMetadata(obj("personal" to mode.name,"id" to g.id,"pin" to g.pin,"receipt" to true).toString(),1024)
+                        val first=ch.text(128)
+                        if(first=="ready/"+g.id) {
+                            ch.text("received/"+g.id)
+                            val accepted=ch.text(128)=="personal/"+g.id
+                            if(accepted)try { ch.text("done/"+g.id) } catch(_:IOException) {}
+                            accepted
+                        } else first=="personal/"+g.id
                     }
-                } catch(e:CancellationException){throw e} catch(e:IOException){false}
-                if(offered)return true
+                }
+            } catch(e:CancellationException){throw e} catch(e:IOException){false}
+            if(offered) {
+                android.util.Log.i("PhoneBridgeFiles","Saved phone acknowledged the direct clipboard invitation")
+                return true
             }
         }
         val salt=bluetooth.receiverSalt(peer.key)
@@ -552,8 +561,18 @@ class FileSharing(private val app: SharingApplication) {
             val key=pairKeys[keyId] ?:return
             if(!app.personal.canReceive(mode,peer))return
             val grant=ShareKeys.grant(key,packet.s("id"),packet.s("pin"))
-            if(app.personal.beginPhone(peer,grant,mode,false))
-                fileBluetooth.timed(socket,6000){ch.text("personal/"+grant.id)}
+            val receipt=packet.b("receipt")
+            if(receipt && !fileBluetooth.timed(socket,6000) {
+                ch.text("ready/"+grant.id)
+                ch.text(128)=="received/"+grant.id
+            })return
+            val accepted=app.personal.beginPhone(peer,grant,mode,false)
+            fileBluetooth.timed(socket,6000) {
+                ch.text((if(accepted)"personal/" else "declined/")+grant.id)
+                // A controller may discard the last queued L2CAP frame when its writer closes.
+                // Hold the socket until the sender reads the answer, including older senders that close after reading it.
+                if(accepted)try { ch.text(128) } catch(_:IOException) {}
+            }
             return
         }
         val offer=wire.decodeFromJsonElement<SavedFileOffer>(packet)
