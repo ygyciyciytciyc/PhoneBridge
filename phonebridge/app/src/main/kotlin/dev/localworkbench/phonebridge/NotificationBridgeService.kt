@@ -32,7 +32,7 @@ class NotificationBridgeService: NotificationListenerService() {
         val n=s.notification; val key=token(s)
         val isCall=n.category==Notification.CATEGORY_CALL || n.extras.containsKey(Notification.EXTRA_CALL_TYPE)
         val voip=isCall && p.voip && s.packageName in VoipCallManager.providers
-        if(!voip && (!p.notifications || s.packageName !in p.notificationApps || isCall)) {onNotificationRemoved(s);return}
+        if(!voip && (!p.notifications || app.link.desktop?.mirrorNotifications==false || s.packageName !in p.notificationApps || isCall)) {onNotificationRemoved(s);return}
         val redacted=private(s); val public=if(redacted)n.publicVersion else n
         val title=public?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.take(240)
         val text=public?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.take(2048)
@@ -64,7 +64,7 @@ class NotificationBridgeService: NotificationListenerService() {
     }
     fun execute(type:String,p:JsonObject):Boolean {
         val e=entries[p.s("id")]?:return false
-        if(!e.mirrored || !app.prefs.value.notifications || e.sbn.packageName !in app.prefs.value.notificationApps) return false
+        if(!e.mirrored || app.link.desktop?.mirrorNotifications==false || !app.prefs.value.notifications || e.sbn.packageName !in app.prefs.value.notificationApps) return false
         if(type=="notification.dismiss") { if(!e.sbn.isClearable) return false; cancelNotification(e.sbn.key); return true }
         val a=e.actions.firstOrNull { it.token==p.s("action") }?.action?:return false
         if(private(e.sbn) || a.isAuthenticationRequired && getSystemService(KeyguardManager::class.java).isDeviceLocked) return false

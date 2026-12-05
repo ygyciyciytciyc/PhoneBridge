@@ -72,7 +72,6 @@ class CallController(private val app:Bridge) {
         if(type=="call.validateDial" || type=="call.dial") {
             val number=p.s("number")
             if(!prefs.calls || !prefs.desktopMode || !dialable(number)) return false
-            if(type=="call.validateDial") return false
             if(app.checkSelfPermission(CALL_PHONE)!=android.content.pm.PackageManager.PERMISSION_GRANTED) return false
             val tm=app.getSystemService(TelecomManager::class.java)
             val extras=Bundle()
@@ -88,6 +87,7 @@ class CallController(private val app:Bridge) {
                 if(account==null || tm.getPhoneAccount(account)?.hasCapabilities(PhoneAccount.CAPABILITY_VIDEO_CALLING)!=true) return false
                 extras.putInt(TelecomManager.EXTRA_START_CALL_WITH_VIDEO_STATE,VideoProfile.STATE_RX_ENABLED)
             }
+            if(type=="call.validateDial")return true
             tm.placeCall(Uri.fromParts("tel",number,null),extras); return true
         }
         val id=p.s("callId"); val s=app.calls.get(id)?:return false

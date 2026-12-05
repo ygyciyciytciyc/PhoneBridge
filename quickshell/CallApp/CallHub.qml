@@ -35,7 +35,7 @@ Scope {
     }
     PhoneCompanion {
         id: companion; live: liveBridge; book: directory; session: call; sound: ring
-        onDialRequested: (mode,party) => { if (liveBridge.action("call.dial",{number:directory.key(party.number),video:mode==="video"})) companion.close() }
+        onDialRequested: (mode,party) => { if (liveBridge.dial(mode,party,directory.key(party.number))) companion.close() }
         onRingRequested: party => { if (!call.hasCard) hub.play("incoming-voice",party) }
     }
     IpcHandler {

@@ -125,6 +125,14 @@ Clipboard entries can contain plain text (24 KiB), HTML with a plain-text fallba
 
 Open **Clipboard history** on Android or **PC clipboard history** on the desktop to search text or filenames, copy an entry again, pin it, set its expiration or delete it. Each device keeps its own history. New entries expire after one day by default. Pinning protects against capacity eviction. The selected expiration still applies to pinned entries. PhoneBridge clears an expired system clipboard item when it still owns the item and the platform grants access. Each history holds up to 80 entries and 32 MiB of encoded content.
 
+## Multi-phone desktop control center
+
+Open **Devices** in the desktop phone companion to see paired handsets, battery and charging state, Wi-Fi Direct connectivity and the last time an offline phone was seen. **Pair phone** displays a private invitation. With the PC hosting a group, a compatible second handset can scan the code and join the running group. A phone-hosted group serves its selected desktop connection.
+
+Select a handset to open its contacts, call history, sharing controls and call audio. Other connected phones keep reporting status and permitted notifications. Each handset has independent **Notifications** and **PC call audio** switches. **Disconnect** pauses that device, **Reconnect** permits it to reconnect, and **Forget** removes its desktop trust. The standalone Share client reports battery and connection state. Cellular calling uses Companion with desktop calling enabled.
+
+When dialing, choose the phone and an active SIM, or leave **Phone default** selected. The desktop rechecks the chosen handset and SIM before dispatch. Shared desktop call audio uses the selected handset and its bound hands-free endpoint.
+
 ## Source map
 
 | Folder | Contents |
@@ -171,6 +179,8 @@ python3 -B packaging/tests/desktop_ui.py
 The 1.9.0 preview includes the signed Phone 1.4, Companion 1.8.1 and Share 1.7.1 APKs from the 1.8.1 release. All three are non-debuggable builds signed with the same **development certificate** as earlier previews. Its SHA-256 fingerprint is `c9b6d4c8f9de816c5446a1174a0564c7ed4ef7bed239c14d02f23a3b7fe086d7`. Install over an older preview to preserve app data and pairing. Switching to an unrelated signing key requires uninstalling the preview apps, which removes their local data.
 
 ## Desktop build and verification
+
+The [two-phone clipboard test](phonebridge/tools/verify_phone_clipboard.py) checks the Android system clipboard on two USB-connected, mutually saved Galaxies. It sends text, HTML, PNG and two-file selections over Wi-Fi Direct in both directions. The [control center test](phonebridge/tools/verify_device_center.py) temporarily joins the S24 FE to the S26’s desktop-hosted group, checks both phones and their policies, validates the S26’s active SIMs and removes the temporary pairing.
 
 On Hyprland, a Galaxy S26 Ultra exchanged four generated files with the PC in each direction. During a separate 16 MiB send, one SwayNotificationCenter notification updated through completion and the phone verified the file’s SHA-256. GNOME and KDE Plasma coverage used isolated notification-service tests for live updates and actions. [Desktop test report](docs/desktop-sharing.md#standalone-and-quickshell-verification)
 

@@ -51,8 +51,9 @@ class ConnectionManager(private val app: SharingApplication) {
         wifi.start(invitation?.peer?.id ?: activePeer)
         if (!authenticated && socket == null) schedule(0)
     }
+    fun pendingGroup()=invitation?.takeIf { SystemClock.elapsedRealtime()<inviteExpiry }?.peer
     fun pair(i: Invitation) {
-        clear(); invitation=i; inviteExpiry=SystemClock.elapsedRealtime()+180_000; delayMs=1000; start(); schedule(0)
+        clear(); invitation=i; inviteExpiry=SystemClock.elapsedRealtime()+180_000; delayMs=1000; wifi.tryInvitedGroup(); start(); schedule(0)
     }
     fun stop() {
         running=false; retry?.cancel(); wifi.stop()
@@ -64,9 +65,14 @@ class ConnectionManager(private val app: SharingApplication) {
         if(active) { revoking=id;app.resetDesktopSync() }
         app.scope.launch {
             if(active && !fromDesktop) confirmed(Frame("device.revoke"),650)
-            if(connecting?.id==id || app.prefs.value.active==id)stop()
+            val leaving=connecting?.id==id || app.prefs.value.active==id
+            val peer=app.prefs.value.peers.find{it.id==id}
+            if(leaving)stop()
             app.settings.edit { p -> p.copy(peers=p.peers.filter { it.id!=id },active=if(p.active==id)"" else p.active,
                 enabled=p.enabled && p.active!=id, personal=p.personal.copy(clipboardPC=p.personal.clipboardPC.takeUnless{it==id}.orEmpty(), clipboardBlocked=p.personal.clipboardBlocked-id)) }
+            if(leaving && peer!=null) {
+                try {wifi.leaveJoinedGroup(peer)} catch(e:CancellationException){throw e} catch(_:Exception){ }
+            }
         }
     }
     private fun schedule(ms: Long) { retry?.cancel(); retry=app.scope.launch { delay(ms); if (running) open() } }
@@ -137,7 +143,15 @@ class ConnectionManager(private val app: SharingApplication) {
                         }
                         "fs.release" -> app.desktopFolder.disconnected()
                         "fs.request" -> app.desktopFolder.request(f.payload, p.id, gen)
-                        "desktop.status" -> { val previous=desktop?.clipboardAllowed; desktop=wire.decodeFromJsonElement<DesktopStatus>(f.payload);statusAt=SystemClock.elapsedRealtime(); if(previous!=true && desktop?.clipboardAllowed==true)app.personal.clip.resumePC(); app.refresh(); if (f.ack) send(ProtocolManager.reply(f,true)) }
+                        "desktop.status" -> {
+                            val previous=desktop
+                            val current=wire.decodeFromJsonElement<DesktopStatus>(f.payload)
+                            desktop=current;statusAt=SystemClock.elapsedRealtime()
+                            if(previous?.mirrorNotifications!=current.mirrorNotifications)app.notificationPolicyChanged()
+                            if(previous?.clipboardAllowed!=true && current.clipboardAllowed)app.personal.clip.resumePC()
+                            app.refresh()
+                            if(f.ack)send(ProtocolManager.reply(f,true))
+                        }
                         "ack" -> acks.remove(f.payload.s("ref"))?.complete(f.payload.b("ok"))
                         "share.returnNetwork" -> Unit // Legacy AP return offers are ignored on P2P.
                         "share.begin","share.chunk","share.endFile","share.commit","share.abort" -> {

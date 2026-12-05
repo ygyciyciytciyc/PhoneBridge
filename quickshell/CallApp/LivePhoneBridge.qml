@@ -7,6 +7,15 @@ Item {
     required property string stateHome
     signal noticeListReceived(var entries, bool announce)
     function updateNotices(entries, announce) { notices = entries; noticeListReceived(entries, announce) }
+    property var devices: []
+    property string pairingBaseline: ""
+    function manage(op,id,changes) { send({op:op,payload:Object.assign({id:id},changes || {})}) }
+    function dial(mode,party,number) {
+        const payload={number:number,video:mode==="video"}
+        if(party.deviceId)payload.deviceId=party.deviceId
+        if(party.simId)payload.simId=party.simId
+        return action("call.dial",payload)
+    }
     property bool connected: false
     property var calls: []
     property var notices: []
@@ -48,7 +57,7 @@ Item {
         message=""; send({op:"action",type:type,payload:payload || {}}); return true
     }
     function control(type, extra) { return current && action("call."+type,Object.assign({callId:current.id},extra || {})) }
-    function pair() { message=""; send({op:"invite"}) }
+    function pair() { message=""; pairingBaseline=devices.map(d=>d.id).join(","); send({op:"invite"}) }
     function tone(number) {
         const digits = s=>String(s||"").replace(/[^0-9+]/g,"")
         const contact = contacts.find(c=>(c.numbers||[]).some(n=>digits(n.normalized)===digits(number)||digits(n.raw)===digits(number)))
@@ -64,7 +73,7 @@ Item {
     Connections {
         target: live.worker
         function onExited(code, status) {
-            live.connected=false; live.calls=[]; live.shareState={}; live.shareDiscovery={}; live.clipboardState={}; live.sharingNotice=""
+            live.devices=[]; live.connected=false; live.calls=[]; live.shareState={}; live.shareDiscovery={}; live.clipboardState={}; live.sharingNotice=""
             live.updateNotices([], false)
             restart.start()
         }
@@ -76,11 +85,11 @@ Item {
                 return
             }
             if(m.event==="state"){
-                live.connected=!!d.connected; live.calls=d.calls || []; live.status=d.status||{};live.desktop=d.desktop||{};live.shareState=d.sharing||{};live.voice=d.voice||{};live.shareDiscovery=d.shareDiscovery||{};live.clipboardState=d.clipboard||{}
+                live.devices=d.devices || []; live.connected=!!d.connected; live.calls=d.calls || []; live.status=d.status||{};live.desktop=d.desktop||{};live.shareState=d.sharing||{};live.voice=d.voice||{};live.shareDiscovery=d.shareDiscovery||{};live.clipboardState=d.clipboard||{}
                 live.capabilities=d.capabilities||{};live.updateNotices(d.notifications||[], false)
                 if(live.videoId && !live.calls.some(c=>c.id===live.videoId && c.state==="ACTIVE" && c.videoState==="video" && !c.protected)) {live.videoId="";live.videoSource=""}
-                if(live.connected) live.qr=""
-                else {live.videoSource="";live.videoId="";live.upgradeId=""}
+                if(live.connected && live.qr && live.devices.map(d=>d.id).join(",")!==live.pairingBaseline) live.qr=""
+                if(!live.connected){live.videoSource="";live.videoId="";live.upgradeId=""}
             } else if(m.event==="directory"){live.contacts=d.contacts||[];live.history=d.history||[];live.ringtones=d.ringtones||[];live.mailbox=d.mailbox||[]}
             else if(m.event==="video" && (d.jpeg || live.videoId===d.id)){live.videoId=d.jpeg?d.id:"";live.videoSource=d.jpeg?"data:image/jpeg;base64,"+d.jpeg:""}
             else if(m.event==="call.video.requested")live.upgradeId=d.callId||""

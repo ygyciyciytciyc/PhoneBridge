@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.serialization.Serializable
 
 @Serializable data class Peer(val id: String, val name: String, val host: String, val port: Int, val pin: String,
-    val discoveryKey: String = "") {
+    val discoveryKey: String = "", val groupName:String = "", val groupPassphrase:String = "") {
     val discoveryId get() = "pc/" + id
 }
 enum class BluetoothDiscovery(val label: String) {

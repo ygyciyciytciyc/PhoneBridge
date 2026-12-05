@@ -14,15 +14,16 @@ public:
   QString pin;
   QString binding(const QString &pub) const;
   void bind(const QString &pub, const QString &bt);
+  void rememberProfile(const QString &pub,const QString &profile);
   QString discoveryKey(const QString &pub);
   Obj discoveryPeers() const;
   void label(const QString &pub, const QString &name);
   void revoke(const QString &pub);
-  Arr devices() const;
+  Arr devices(bool includePublicKey=false) const;
   QString resolveDevice(const QString &id) const;
   Obj commandResult(const QString &id) const;
   void rememberCommand(const QString &id, const Obj &result);
-  void reset();
+  void reset(const QString &pub);
   void pruneClipboard();
   QString rememberClip(const Obj &content,int minutes);
   Arr clipRows(const QString &search={});
@@ -59,7 +60,7 @@ private:
     QSet<QString> deleted;
     qsizetype size = 0;
   };
-  QMap<QString, Stage> stages;
+  QMap<QString, QMap<QString, Stage>> stages;
   QByteArray tokenHash;
   qint64 tokenExpiry = 0;
 };

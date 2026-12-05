@@ -9,6 +9,7 @@ import android.os.Build
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import android.net.ConnectivityManager
 import android.net.wifi.ScanResult
@@ -69,6 +70,23 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
     val authorizedDesktop get() = if (registered && !fileGroup && peerKey.isNotEmpty() && (
         (route?.owner==true && !app.link.authenticated) || (route==null && ((negotiating && SystemClock.elapsedRealtime()<authorizedUntil) ||
         SystemClock.elapsedRealtime()<inviteUntil)))) "pc/"+peerKey else null
+    private var nextInvitedGroup=0L
+    fun tryInvitedGroup(){nextInvitedGroup=0;nextTry=0}
+    private fun sharedGroup()=(app.link.pendingGroup() ?: app.prefs.value.peers.find{it.id==peerKey})?.takeIf{it.id==peerKey && it.groupName.isNotEmpty()}
+    private fun joinExisting(c:WifiP2pManager.Channel, peer:Peer):Boolean {
+        val now=SystemClock.elapsedRealtime()
+        if(now<nextInvitedGroup || negotiating)return false
+        nextInvitedGroup=now+60_000
+        nextTry=now+22_000
+        val config=WifiP2pConfig.Builder().setNetworkName(peer.groupName)
+            .setPassphrase(peer.groupPassphrase).enablePersistentMode(false).build()
+        negotiating=true
+        manager.connect(c,config,object:WifiP2pManager.ActionListener{
+            override fun onSuccess(){message.value="Joining the desktop’s active Wi-Fi Direct group";schedule(500)}
+            override fun onFailure(reason:Int){negotiating=false;nextTry=0;schedule(1000)}
+        })
+        return true
+    }
     private var fileGroup = false
     private val choices = app.getSharedPreferences("desktop-p2p", Context.MODE_PRIVATE)
     val peers = MutableStateFlow<List<WifiP2pDevice>>(emptyList())
@@ -174,7 +192,8 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
     }
 
     fun requestSavedDesktop(id: String) {
-        start(id)
+        tryInvitedGroup(); start(id)
+        if(sharedGroup()!=null){schedule(100);return}
         if (target.isBlank() || fileGroup || app.sharing.fileRadioInUse) return
         attempt = 0
         val c=currentChannel()
@@ -398,6 +417,30 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         suspendCancellableCoroutine { wait -> manager.requestGroupInfo(c) { if(wait.isActive) wait.resume(it) } }
     }
 
+    /** Release only the secondary station association created from this desktop's invitation. */
+    suspend fun leaveJoinedGroup(peer:Peer):Boolean {
+        if(peer.groupName.isEmpty() || !permitted() || manager==null || fileGroup)return false
+        val c=manager.initialize(app,Looper.getMainLooper(),null)
+        return try {
+            withTimeoutOrNull(7500){
+                val current=group(c) ?:return@withTimeoutOrNull true
+                if(current.isGroupOwner || current.networkName!=peer.groupName)return@withTimeoutOrNull false
+                val owner=suspendCancellableCoroutine<String?> { wait->
+                    manager.requestConnectionInfo(c){if(wait.isActive)wait.resume(it?.groupOwnerAddress?.hostAddress)}
+                }
+                if(owner!=HOST)return@withTimeoutOrNull false
+                val removed=suspendCancellableCoroutine<Boolean> { wait->
+                    manager.removeGroup(c,object:WifiP2pManager.ActionListener{
+                        override fun onSuccess(){if(wait.isActive)wait.resume(true)}
+                        override fun onFailure(reason:Int){if(wait.isActive)wait.resume(false)}
+                    })
+                }
+                if(removed)while(group(c)?.networkName==peer.groupName)delay(150)
+                removed
+            }==true
+        } finally {c.close()}
+    }
+
     /** Give a sender-hosted file transfer exclusive use of the shared P2P radio. */
     suspend fun yieldToFiles() {
         fileGroup = true
@@ -461,8 +504,13 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
                 return@requestGroupInfo
             }
             if (group == null || group.isGroupOwner ||
-                (target.isNotEmpty() && !target.equals(group.owner?.deviceAddress, true) && group.networkName != savedGroupName(false))) {
+                (target.isNotEmpty() && !target.equals(group.owner?.deviceAddress, true) && group.networkName != savedGroupName(false) && group.networkName != sharedGroup()?.groupName)) {
                 publish(null, 0)
+                val shared=sharedGroup()
+                if(group==null && shared!=null && !app.sharing.fileRadioInUse && !app.personalCallInProgress) {
+                    if(negotiating && SystemClock.elapsedRealtime()>=nextTry && target.isEmpty())negotiating=false
+                    if(joinExisting(c,shared))return@requestGroupInfo
+                }
                 if (group == null && target.isNotEmpty() &&
                     SystemClock.elapsedRealtime() >= nextTry && !app.sharing.fileRadioInUse) {
                     val visible=peers.value.any{it.deviceAddress.equals(target,true)}
@@ -488,7 +536,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
                 }?.address }.getOrNull()
                 val link = if (info?.groupFormed == true && !info.isGroupOwner &&
                     host?.hostAddress == HOST && local != null) ShareRoute(false, iface, local, host) else null
-                candidateOwner = if (link != null && group.networkName == savedGroupName(false)) group.owner?.deviceAddress.orEmpty() else ""
+                candidateOwner = if (link != null && (group.networkName == savedGroupName(false) || group.networkName == sharedGroup()?.groupName)) group.owner?.deviceAddress.orEmpty() else ""
                 publish(link, group.frequency)
             }
         }

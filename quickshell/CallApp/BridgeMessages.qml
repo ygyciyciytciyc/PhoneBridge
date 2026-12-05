@@ -59,7 +59,7 @@ ColumnLayout {
     PhoneText {visible:!live.notices.length;text:live.connected?"No shared notifications":"PhoneBridge is disconnected";color:Theme.muted}
     ListView {Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:live.notices;spacing:8
         delegate:ColumnLayout {required property var modelData;id:note;width:ListView.view.width
-            PhoneText {text:note.modelData.app||"";color:Theme.primary}
+            PhoneText {text:[note.modelData.deviceName,note.modelData.app].filter(Boolean).join(" · ");color:Theme.primary}
             PhoneText {text:note.modelData.title||"Notification";Layout.fillWidth:true;font.weight:Font.DemiBold}
             PhoneText {text:note.modelData.text||"";Layout.fillWidth:true;wrapMode:Text.WordWrap}
             Flow {Layout.fillWidth:true;spacing:4

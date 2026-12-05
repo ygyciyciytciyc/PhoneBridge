@@ -47,9 +47,16 @@ class ShareApp : SharingApplication() {
         refresh()
     }
     override fun refresh() {
-        if(link.authenticated)link.send(Frame("device.capabilities", obj("files" to true,"maxFiles" to prefs.value.fileLimit)))
-        if (link.authenticated) link.send(Frame("device.status", obj("model" to Build.MODEL,
-            "wifiStandard" to link.wifi.radio, "wifiFrequencyMHz" to link.wifi.frequency, "latencyMs" to link.ui.value.latency)))
+        if(link.authenticated)link.send(Frame("device.capabilities", obj("files" to true,"dial" to false,"maxFiles" to prefs.value.fileLimit)))
+        if (link.authenticated) {
+            val battery=registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level=battery?.getIntExtra(BatteryManager.EXTRA_LEVEL,-1) ?: -1
+            val scale=battery?.getIntExtra(BatteryManager.EXTRA_SCALE,0) ?: 0
+            link.send(Frame("device.status", obj("model" to Build.MODEL,"network" to "wifi","transport" to "wifi-p2p",
+                "battery" to (if(level>=0 && scale>0)100*level/scale else null),
+                "charging" to getSystemService(BatteryManager::class.java).isCharging,
+                "wifiStandard" to link.wifi.radio, "wifiFrequencyMHz" to link.wifi.frequency, "latencyMs" to link.ui.value.latency)))
+        }
     }
     override fun onLinkLost() = sharing.desktopLost()
     override fun command(f: Frame, peer: String, gen: Int) {

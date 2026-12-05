@@ -149,7 +149,7 @@ Item {
             onCloseRequested: main.hide()
             onRemoteRequested: desktopApp.host.openRemote()
             onPreviewsRequested: main.previews = true
-            onDialRequested: (mode, party) => bridgeModel.action("call.dial", {number: directory.key(party.number), video: mode === "video"})
+            onDialRequested: (mode, party) => bridgeModel.dial(mode,party,directory.key(party.number))
             onRingRequested: party => { if (!carrier.hasCard && !simulation.hasCard) simulation.play("incoming-voice", party) }
         }
         Phone.CallPickerView {

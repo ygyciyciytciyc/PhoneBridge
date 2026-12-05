@@ -184,6 +184,12 @@ QString Store::binding(const QString &pub) const {
 void Store::bind(const QString &pub, const QString &bt) {
   query("UPDATE phone SET bt=? WHERE pub=?", {bt, pub});
 }
+void Store::rememberProfile(const QString &pub,const QString &profile) {
+  // Several authenticated clients can share one GO. Its NM peer profile belongs to the original handset.
+  const auto key = "shareProfile/" + pub;
+  if (query("SELECT 1 FROM config WHERE k LIKE 'shareProfile/%' AND k!=? AND v=? LIMIT 1", {key,profile}).isEmpty())
+    set(key,profile);
+}
 QString Store::discoveryKey(const QString &pub) {
   const auto saved = query("SELECT secret FROM share_discovery JOIN phone USING(pub) WHERE pub=?", {pub});
   if (!saved.isEmpty()) return saved.first().first();
@@ -203,12 +209,13 @@ Obj Store::discoveryPeers() const {
 void Store::label(const QString &pub, const QString &label) {
   query("UPDATE phone SET label=? WHERE pub=?", {label.left(80), pub});
 }
-Arr Store::devices() const {
+Arr Store::devices(bool includePublicKey) const {
   Arr a;
-  for (auto &r : query("SELECT pub,label,bt FROM phone"))
-    a.append(Obj{{"id", b64(digest(r[0].toUtf8()))},
-                 {"label", r[1]},
-                 {"address", r[2]}});
+  for (const auto &r : query("SELECT pub,label,bt FROM phone ORDER BY rowid")) {
+    Obj entry{{"id",b64(digest(r[0].toUtf8()))},{"label",r[1]},{"address",r[2]}};
+    if (includePublicKey) entry["publicKey"]=r[0];
+    a.append(entry);
+  }
   return a;
 }
 QString Store::resolveDevice(const QString &id) const {
@@ -228,14 +235,15 @@ void Store::revoke(const QString &pub) {
       set("selectedPhone", "");
     if (get("lastPhone") == pub)
       set("lastPhone", "");
-    query("DELETE FROM config WHERE k=?", {"shareProfile/" + pub});
+    for (const QString prefix : {"shareProfile/", "devicePolicy/", "devicePaused/", "deviceSeen/", "lastDial/"})
+      query("DELETE FROM config WHERE k=?", {prefix + pub});
     query("DELETE FROM config WHERE k=?", {"clipboardAllowed/" + QString::fromLatin1(digest(pub.toUtf8()))});
     query("COMMIT");
   } catch (...) {
     query("ROLLBACK");
     throw;
   }
-  reset();
+  reset(pub);
   QDir assets(home + "/assets");
   for (const auto &h : assets.entryList(QDir::Files))
     if (validHash(h) &&
@@ -245,18 +253,21 @@ void Store::revoke(const QString &pub) {
         assetBytes -= size;
     }
 }
-void Store::reset() { stages.clear(); }
+void Store::reset(const QString &pub) {
+  stages.remove(pub);
+}
 bool Store::sync(const QString &pub, const QString &kind, const Obj &p) {
+  auto &transactions = stages[pub];
   auto tx = p["tx"].toString(), stage = p["stage"].toString();
   if (QUuid(tx).isNull())
     return false;
   if (stage == "begin") {
-    stages.insert(kind, {tx, p["full"].toBool(), {}, {}, 0});
+    transactions.insert(kind, {tx, p["full"].toBool(), {}, {}, 0});
     return true;
   }
-  if (!stages.contains(kind) || stages[kind].tx != tx)
+  if (!transactions.contains(kind) || transactions[kind].tx != tx)
     return false;
-  auto &s = stages[kind];
+  auto &s = transactions[kind];
   if (stage == "rows" || stage == "delete") {
     auto a = p[stage == "rows" ? "rows" : "ids"];
     if (!a.isArray() || a.toArray().size() > 50)
@@ -265,7 +276,7 @@ bool Store::sync(const QString &pub, const QString &kind, const Obj &p) {
       auto row = v.toObject();
       auto id = stage == "rows" ? row["id"].toString() : v.toString();
       if (id.isEmpty() || id.size() > 2048) {
-        stages.remove(kind);
+        transactions.remove(kind);
         return false;
       }
       if (stage == "rows") {
@@ -279,7 +290,7 @@ bool Store::sync(const QString &pub, const QString &kind, const Obj &p) {
     }
     if (s.rows.size() + s.deleted.size() > 200000 ||
         s.size > 64 * 1024 * 1024) {
-      stages.remove(kind);
+      transactions.remove(kind);
       return false;
     }
     return true;
@@ -301,7 +312,7 @@ bool Store::sync(const QString &pub, const QString &kind, const Obj &p) {
     query("ROLLBACK");
     throw;
   }
-  stages.remove(kind);
+  transactions.remove(kind);
   return true;
 }
 void Store::observeEnded(const QString &pub, const Obj &c) {

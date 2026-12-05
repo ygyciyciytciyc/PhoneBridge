@@ -118,6 +118,7 @@ class Bridge:SharingApplication() {
         link.send(Frame("call.snapshot",obj("rows" to JsonArray(calls.live.value.values.map {
             JsonObject(wire.encodeToJsonElement(it).jsonObject+("protected" to JsonPrimitive(calls.protected(it.id)))) }))))
     }
+    override fun notificationPolicyChanged() { notifications?.resync() }
     override fun onAuthenticated() {
         android.util.Log.i("PhoneBridge","Desktop authenticated over TLS")
         pendingPair=false; link.send(Frame("device.connected",obj("name" to android.os.Build.MODEL,"protocol" to 1)))

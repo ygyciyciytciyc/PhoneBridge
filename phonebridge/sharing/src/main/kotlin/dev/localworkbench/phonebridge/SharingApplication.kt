@@ -44,6 +44,7 @@ abstract class SharingApplication : Application() {
     abstract fun refresh()
     abstract fun onAuthenticated()
     abstract fun onLinkLost()
+    open fun notificationPolicyChanged() {}
     open fun resetDesktopSync() {}
     abstract fun command(f: Frame, peer: String, gen: Int)
 }

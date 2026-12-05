@@ -1,0 +1,110 @@
+--- a/PhoneCompanion.qml
++++ b/PhoneCompanion.qml
+@@ -44,8 +44,12 @@
+     signal dialRequested(string mode, var party)
+     signal ringRequested(var party)
+     function dial(mode, number, name) {
+-        if (book.dialable(number)) dialRequested(mode,book.target(number,name || (book.key(number) === book.key(selectedNumber) ? selectedName : "")))
+-    }
++        if (!book.dialable(number)) return
++        const target = book.target(number,name || (book.key(number) === book.key(selectedNumber) ? selectedName : ""))
++        if (live.devices.length) routes.choose(mode,target)
++        else dialRequested(mode,target)
++    }
++    DialRoutePicker { id: routes; live: phone.live; onConfirmed: (mode,party) => phone.dialRequested(mode,party) }
+     function quick(number, name) { selectedNumber = number; selectedName = name || ""; page = "quick" }
+     function startAdd(number) {
+         addName.text = ""; addNumber.text = number; page = "add"
+@@ -73,7 +77,7 @@
+                 CallIcon { anchors.centerIn: parent; width: 18; height: width; symbol: "device"; ink: "#d8bcff" }
+             }
+             PhoneText { Layout.fillWidth: true; text: "Phone companion"; font.pixelSize: 20; font.weight: Font.DemiBold }
+-            CallButton { implicitHeight: 28; text: phone.live.connected?"Connected":"Pair phone"; symbol:"device"; onClicked:{phone.page="bridge";if(!phone.live.connected)phone.live.pair()} }
++            CallButton { implicitHeight: 28; text: "Devices" + (phone.live.devices.length ? " · " + phone.live.devices.filter(d=>d.connected).length : ""); symbol:"device"; onClicked:phone.page="devices" }
+             CallButton { implicitHeight: 28; symbol: "layout"; text: "Call previews"; iconSize: 13; iconInk: Theme.primary; objectName: "open-previews"; onClicked: PanelState.show("call-picker") }
+             CallButton { implicitWidth: 27; implicitHeight: 27; symbol: "close"; iconSize: 15; fill: "transparent"; objectName: "close-companion"; accessibleLabel: "Close phone companion"; onClicked: phone.close() }
+         }
+@@ -212,6 +216,11 @@
+                     }
+                     onCancel:phone.page=phone.fileReturn
+                 }
++                DeviceCenter {
++                    anchors.fill:parent; visible:phone.page==="devices"; live:phone.live
++                    onPairRequested:{phone.page="bridge";phone.live.pair()}
++                    onRemoteRequested:Quickshell.execDetached(["/usr/bin/python3", "-B", (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/quickshell/CallApp/remote_control.py"])
++                }
+                 PhoneDialPad {
+                     id: keypad; anchors.fill: parent; visible: phone.page === "keypad"
+                     fallbackNumber: phone.book.history.find(row => row.direction === "outgoing" && phone.book.dialable(row.number))?.number || ""
+--- a/LivePhoneBridge.qml
++++ b/LivePhoneBridge.qml
+@@ -6,5 +6,14 @@
+ Scope {
+     id: live
++    property var devices: []
++    property string pairingBaseline: ""
++    function manage(op,id,changes) { send({op:op,payload:Object.assign({id:id},changes || {})}) }
++    function dial(mode,party,number) {
++        const payload={number:number,video:mode==="video"}
++        if(party.deviceId)payload.deviceId=party.deviceId
++        if(party.simId)payload.simId=party.simId
++        return action("call.dial",payload)
++    }
+     property bool connected: false
+     property var calls: []
+     property var notices: []
+@@ -46,7 +55,7 @@
+         message=""; send({op:"action",type:type,payload:payload || {}}); return true
+     }
+     function control(type, extra) { return current && action("call."+type,Object.assign({callId:current.id},extra || {})) }
+-    function pair() { message=""; send({op:"invite"}) }
++    function pair() { message=""; pairingBaseline=devices.map(d=>d.id).join(","); send({op:"invite"}) }
+     function tone(number) {
+         const digits = s=>String(s||"").replace(/[^0-9+]/g,"")
+         const contact = contacts.find(c=>(c.numbers||[]).some(n=>digits(n.normalized)===digits(number)||digits(n.raw)===digits(number)))
+@@ -61,7 +70,7 @@
+     Process {
+         id: bridge; running: true; stdinEnabled:true
+         command:["python3","-B",Quickshell.shellPath("CallApp/phonebridge_client.py"),"widget"]
+-        onExited: { live.connected=false; live.calls=[]; live.shareState={}; live.shareDiscovery={}; live.clipboardState={}; live.sharingNotice=""; restart.start() }
++        onExited: { live.devices=[]; live.connected=false; live.calls=[]; live.shareState={}; live.shareDiscovery={}; live.clipboardState={}; live.sharingNotice=""; restart.start() }
+         stdout: SplitParser { onRead: line=>{
+             let m;try{m=JSON.parse(line)}catch(e){return}
+             const d=m.data || {}
+@@ -70,11 +79,11 @@
+                 return
+             }
+             if(m.event==="state"){
+-                live.connected=!!d.connected; live.calls=d.calls || []; live.status=d.status||{};live.desktop=d.desktop||{};live.shareState=d.sharing||{};live.voice=d.voice||{};live.shareDiscovery=d.shareDiscovery||{};live.clipboardState=d.clipboard||{}
++                live.devices=d.devices || []; live.connected=!!d.connected; live.calls=d.calls || []; live.status=d.status||{};live.desktop=d.desktop||{};live.shareState=d.sharing||{};live.voice=d.voice||{};live.shareDiscovery=d.shareDiscovery||{};live.clipboardState=d.clipboard||{}
+                 live.capabilities=d.capabilities||{};live.notices=d.notifications||[]
+                 if(live.videoId && !live.calls.some(c=>c.id===live.videoId && c.state==="ACTIVE" && c.videoState==="video" && !c.protected)) {live.videoId="";live.videoSource=""}
+-                if(live.connected) live.qr=""
+-                else {live.videoSource="";live.videoId="";live.upgradeId=""}
++                if(live.connected && live.qr && live.devices.map(d=>d.id).join(",")!==live.pairingBaseline) live.qr=""
++                if(!live.connected){live.videoSource="";live.videoId="";live.upgradeId=""}
+             } else if(m.event==="directory"){live.contacts=d.contacts||[];live.history=d.history||[];live.ringtones=d.ringtones||[];live.mailbox=d.mailbox||[]}
+             else if(m.event==="video" && (d.jpeg || live.videoId===d.id)){live.videoId=d.jpeg?d.id:"";live.videoSource=d.jpeg?"data:image/jpeg;base64,"+d.jpeg:""}
+             else if(m.event==="call.video.requested")live.upgradeId=d.callId||""
+--- a/CallHub.qml
++++ b/CallHub.qml
+@@ -17,7 +17,7 @@
+     }
+     PhoneCompanion {
+         id: companion; live: liveBridge; book: directory; session: call; sound: ring
+-        onDialRequested: (mode,party) => { if (liveBridge.action("call.dial",{number:directory.key(party.number),video:mode==="video"})) companion.close() }
++        onDialRequested: (mode,party) => { if (liveBridge.dial(mode,party,directory.key(party.number))) companion.close() }
+         onRingRequested: party => { if (!call.hasCard) hub.play("incoming-voice",party) }
+     }
+     IpcHandler {
+--- a/BridgeMessages.qml
++++ b/BridgeMessages.qml
+@@ -59,7 +59,7 @@
+     PhoneText {visible:!live.notices.length;text:live.connected?"No shared notifications":"PhoneBridge is disconnected";color:Theme.muted}
+     ListView {Layout.fillWidth:true;Layout.fillHeight:true;clip:true;model:live.notices;spacing:8
+         delegate:ColumnLayout {required property var modelData;id:note;width:ListView.view.width
+-            PhoneText {text:note.modelData.app||"";color:Theme.primary}
++            PhoneText {text:[note.modelData.deviceName,note.modelData.app].filter(Boolean).join(" · ");color:Theme.primary}
+             PhoneText {text:note.modelData.title||"Notification";Layout.fillWidth:true;font.weight:Font.DemiBold}
+             PhoneText {text:note.modelData.text||"";Layout.fillWidth:true;wrapMode:Text.WordWrap}
+             Flow {Layout.fillWidth:true;spacing:4

@@ -163,7 +163,8 @@ class PersonalSharing(private val app:SharingApplication) {
                 else { check(reply.b("ok")) { "The other phone declined the share" }; if(mode==PersonalMode.CONTACT && owner)saveCard(peer,reply) }
                 if(tap)app.sharing.rememberPersonal(peer)
                 ok=true;message.value=when(mode){PersonalMode.CONTACT->"Contact cards exchanged";PersonalMode.LOCATION->"Direct location connection prepared";else->if(owner)"Delivered to "+peer.name else "Received from "+peer.name}
-            } catch(e:CancellationException){message.value="Sharing stopped";throw e}
+            } catch(e:TimeoutCancellationException){message.value="The nearby sharing connection timed out"}
+            catch(e:CancellationException){message.value="Sharing stopped";throw e}
             catch(e:Exception){message.value=e.message?.take(110) ?: "Share ended before delivery"}
             finally {
                 if(!ok && mode==PersonalMode.LOCATION) location.stop("Location connection ended",false)

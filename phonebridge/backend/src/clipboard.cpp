@@ -60,7 +60,7 @@ Arr DesktopClipboard::permissions() const {
     const auto pub = store.resolveDevice(id);
     rows.append(Obj{{"id", id},
                     {"name", device["label"]},
-                    {"connected", pub == link.phone},
+                    {"connected", link.connected(pub)},
                     {"allowed", store.get(permissionKey(pub)) == "yes"}});
   }
   return rows;
@@ -94,12 +94,12 @@ void DesktopClipboard::stop(bool tellPhone) {
   }
   if (pendingPublisher && pendingPublisher->property("peerWrite").toBool())
     pendingPublisher->kill();
-  if (tellPhone && !old.isEmpty() && phone == link.phone)
-    link.send("clipboard.ended", {{"session", old}});
+  if (tellPhone && !old.isEmpty() && link.connected(phone))
+    link.sendTo(phone,"clipboard.ended", {{"session", old}});
   if (changed)
     changed();
 }
-void DesktopClipboard::reset() { stop(false); }
+void DesktopClipboard::reset() { stop(true); }
 void DesktopClipboard::updateHistory() {
   const auto rows = store.clipRows();
   QSet<QString> keep;

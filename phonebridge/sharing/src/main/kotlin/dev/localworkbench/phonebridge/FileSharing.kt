@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
+import java.io.IOException
 import java.io.Closeable
 import java.io.File
 import java.util.UUID
@@ -65,6 +66,22 @@ class FileSharing(private val app: SharingApplication) {
     fun personalAvailable() = !fileRadioInUse && nearby() && !app.personalCallInProgress
     suspend fun offerPersonal(peer:ShareContact,g:ShareGrant,mode:PersonalMode):Boolean {
         if(!personalAvailable() || contacts().none { it.key==peer.key }) return false
+        val key=pairKeys[peer.key] ?:return false
+        if(mode.setting==PersonalMode.CLIP && fileBluetooth.permitted && app.prefs.value.bluetoothDiscovery!=BluetoothDiscovery.OFF) {
+            // Only the authenticated invitation uses this channel. Clipboard frames use the direct group.
+            val endpoint=withTimeoutOrNull(3500){fileBluetooth.nearby.first{peer.key in it}}
+            if(endpoint!=null) {
+                val offered=try {
+                    fileBluetooth.connect(peer.key,key){socket,ch->
+                        fileBluetooth.timed(socket,6500) {
+                            ch.writeMetadata(obj("personal" to mode.name,"id" to g.id,"pin" to g.pin).toString(),1024)
+                            ch.text(128)=="personal/"+g.id
+                        }
+                    }
+                } catch(e:CancellationException){throw e} catch(e:IOException){false}
+                if(offered)return true
+            }
+        }
         val salt=bluetooth.receiverSalt(peer.key)
         offeringOverWifi=true; refresh()
         return try { directory.offer(peer,g,salt,mode) } finally { offeringOverWifi=false; refresh() }
@@ -72,7 +89,12 @@ class FileSharing(private val app: SharingApplication) {
     suspend fun <T> personalGroup(g:ShareGrant,owner:Boolean,use:suspend(ShareRoute)->T):T {
         check(personalAvailable()) { "Wi-Fi Direct is busy. Finish the current transfer or call first." }
         personalRadio=true;directory.stop();bluetooth.configure(emptyMap(),false)
-        try { app.link.wifi.yieldToFiles(); return use(radio.open(g,owner)) }
+        try {
+            app.link.wifi.yieldToFiles()
+            val route=radio.open(g,owner)
+            android.util.Log.i("PhoneBridgeFiles","Personal Wi-Fi Direct role="+(if(owner)"owner" else "client")+" interface="+route.iface)
+            return use(route)
+        }
         finally { withContext(NonCancellable) { try { radio.close(g) } finally { personalRadio=false; app.link.wifi.filesFinished();refresh() } } }
     }
     private val seen=mutableMapOf<String,Long>()
@@ -173,7 +195,7 @@ class FileSharing(private val app: SharingApplication) {
         val allowRadio=app.ownsShareDiscovery && p.shareName.isNotBlank() && !personalRadio && !ui.value.busy && !ui.value.preparing
         fileBluetooth.configure(fileKeys,allowRadio && fileWindow && sources.isEmpty() && !reserving &&
             (p.bluetoothDiscovery!=BluetoothDiscovery.OFF || p.backgroundFiles || p.phoneFileTransport!=PhoneFileTransport.DIRECT || tap!=null),
-            allowRadio && (foreground || hasQueuedSelection) && sources.isNotEmpty() && (p.bluetoothDiscovery!=BluetoothDiscovery.OFF || p.phoneFileTransport!=PhoneFileTransport.DIRECT || tap!=null))
+            allowRadio && (foreground || hasQueuedSelection) && (sources.isNotEmpty() || (personalLooking && p.bluetoothDiscovery!=BluetoothDiscovery.OFF)) && (p.bluetoothDiscovery!=BluetoothDiscovery.OFF || p.phoneFileTransport!=PhoneFileTransport.DIRECT || tap!=null))
         if (!background && backgroundRequested) {
             backgroundRequested = false
             app.stopService(Intent(app, ShareDiscoveryService::class.java))
@@ -505,8 +527,21 @@ class FileSharing(private val app: SharingApplication) {
     private suspend fun incomingBluetooth(keyId:String,socket:android.bluetooth.BluetoothSocket,ch:SavedFileChannel) {
         if(reserving || ui.value.busy || personalRadio || ui.value.preparing || sources.isNotEmpty())return
         readingFileOffers++
-        val offer=try { wire.decodeFromString<SavedFileOffer>(fileBluetooth.timed(socket,120_000){ch.readMetadata(MANIFEST_BYTES)}) }
+        val metadata=try { fileBluetooth.timed(socket,120_000){ch.readMetadata(MANIFEST_BYTES)} }
             finally { readingFileOffers-- }
+        val packet=wire.parseToJsonElement(metadata).jsonObject
+        if("personal" in packet) {
+            if(metadata.length>1024 || !foreground || app.prefs.value.bluetoothDiscovery==BluetoothDiscovery.OFF)return
+            val mode=PersonalMode.entries.find{it.name==packet.s("personal") && it.setting==PersonalMode.CLIP} ?:return
+            val peer=contacts().singleOrNull{it.key==keyId} ?:return
+            val key=pairKeys[keyId] ?:return
+            if(!app.personal.canReceive(mode,peer))return
+            val grant=ShareKeys.grant(key,packet.s("id"),packet.s("pin"))
+            if(app.personal.beginPhone(peer,grant,mode,false))
+                fileBluetooth.timed(socket,6000){ch.text("personal/"+grant.id)}
+            return
+        }
+        val offer=wire.decodeFromJsonElement<SavedFileOffer>(packet)
         val limit=app.loadedPrefs().fileLimit
         if(offer.files.size>limit){fileBluetooth.timed(socket,6000){ch.text("limit/"+limit)};return}
         checkManifest(offer.files,limit);require(offer.files.all { it.hash.matches(Regex("[a-f0-9]{64}")) })

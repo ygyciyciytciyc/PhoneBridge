@@ -45,8 +45,12 @@ Item {
     signal dialRequested(string mode, var party)
     signal ringRequested(var party)
     function dial(mode, number, name) {
-        if (book.dialable(number)) dialRequested(mode,book.target(number,name || (book.key(number) === book.key(selectedNumber) ? selectedName : "")))
+        if (!book.dialable(number)) return
+        const target = book.target(number,name || (book.key(number) === book.key(selectedNumber) ? selectedName : ""))
+        if (live.devices.length) routes.choose(mode,target)
+        else dialRequested(mode,target)
     }
+    DialRoutePicker { id: routes; live: phone.live; onConfirmed: (mode,party) => phone.dialRequested(mode,party) }
     function quick(number, name) { selectedNumber = number; selectedName = name || ""; page = "quick" }
     function startAdd(number) {
         addName.text = ""; addNumber.text = number; page = "add"
@@ -74,7 +78,7 @@ Item {
                 CallIcon { anchors.centerIn: parent; width: 18; height: width; symbol: "device"; ink: "#d8bcff" }
             }
             PhoneText { Layout.fillWidth: true; text: "Phone companion"; font.pixelSize: 20; font.weight: Font.DemiBold }
-            CallButton { implicitHeight: 28; text: phone.live.connected?"Connected":"Pair phone"; symbol:"device"; onClicked:{phone.page="bridge";if(!phone.live.connected)phone.live.pair()} }
+            CallButton { implicitHeight: 28; text: "Devices" + (phone.live.devices.length ? " · " + phone.live.devices.filter(d=>d.connected).length : ""); symbol:"device"; onClicked:phone.page="devices" }
             CallButton { implicitHeight: 28; symbol: "layout"; text: "Call previews"; iconSize: 13; iconInk: Theme.primary; objectName: "open-previews"; onClicked: phone.previewsRequested() }
             CallButton { implicitWidth: 27; implicitHeight: 27; symbol: "close"; iconSize: 15; fill: "transparent"; objectName: "close-companion"; accessibleLabel: "Close phone companion"; onClicked: phone.closeRequested() }
         }
@@ -212,6 +216,11 @@ Item {
                         phone.page=phone.fileReturn
                     }
                     onCancel:phone.page=phone.fileReturn
+                }
+                DeviceCenter {
+                    anchors.fill:parent; visible:phone.page==="devices"; live:phone.live
+                    onPairRequested:{phone.page="bridge";phone.live.pair()}
+                    onRemoteRequested:phone.remoteRequested()
                 }
                 PhoneDialPad {
                     id: keypad; anchors.fill: parent; visible: phone.page === "keypad"

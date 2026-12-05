@@ -32,7 +32,11 @@ data class Invitation(val peer: Peer, val secret: String) {
             val port = value("port").toInt()
             val pin = value("pin"); val secret = value("key")
             require(port in 1..65535 && listOf(pin,secret).all { it.matches(Regex("[A-Za-z0-9_-]{43}")) })
-            return Invitation(Peer(id, value("name").take(60),host,port,pin),secret)
+            val ssid=u.getQueryParameter("group").orEmpty()
+            val pass=u.getQueryParameter("passphrase").orEmpty()
+            if(ssid.isNotEmpty() || pass.isNotEmpty())require(host==DirectWifi.HOST && ssid.matches(Regex("DIRECT-[a-zA-Z0-9]{2}[^\\p{Cntrl}]*")) &&
+                ssid.toByteArray().size<=32 && pass.matches(Regex("[ -~]{8,63}")))
+            return Invitation(Peer(id, value("name").take(60),host,port,pin,groupName=ssid,groupPassphrase=pass),secret)
         }
     }
 }

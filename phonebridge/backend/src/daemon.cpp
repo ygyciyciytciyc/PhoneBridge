@@ -101,12 +101,17 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
       remoteGone();
       return;
     }
-    ended = {};
+    const auto peer = handsets.value(link.phone);
+    status = peer.status;
+    caps = peer.capabilities;
+    calls = peer.calls;
+    transferQueue.phoneStatus(status);
+    files.peerMaxFiles = std::clamp(caps["maxFiles"].toInt(FileShares::legacyFileLimit), 1, FileShares::maximumFileLimit);
     if (!isolated) rememberShareProfile(link.phone);
     updateShareRadio();
     applyRetention(link.phone);
     refresh(true);
-    publish("device.connected", Obj{});
+    publish("device.selected", Obj{{"deviceId",b64(digest(link.phone.toUtf8()))}});
     sendState();
   };
   clipboard.changed = [this]{refresh();sendState();};
@@ -116,8 +121,23 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
   folders.changed = [this]{sendState();};
   transferQueue.changed = [this]{sendState();};
   enhanced.changed = files.changed = [this]{transferQueue.transferChanged();sendState();};
-  link.message = [this](const QString &t, const Obj &p, Done done) {
-    receive(t, p, std::move(done));
+  link.peerConnection = [this](const QString &pub, bool connected) {
+    if (connected) {
+      handsets[pub];
+      if (pub != link.phone) sendDesktopStatus(pub);
+    } else {
+      handsets.remove(pub);
+      pendingDials.remove(pub);
+      publish("notices", noticeRows());
+    }
+    const auto id=b64(digest(pub.toUtf8()));
+    publish(connected ? "device.connected" : "device.disconnected",Obj{{"deviceId",id}});
+    if (!store.resolveDevice(id).isEmpty())
+      store.set("deviceSeen/" + pub, QString::number(now()));
+    sendState();
+  };
+  link.message = [this](const QString &pub, const QString &t, const Obj &p, Done done) {
+    receive(pub, t, p, std::move(done));
   };
   platform.changed = [this] { refresh(); };
   audio.changed = [this] { refresh(); };
@@ -171,6 +191,7 @@ Daemon::~Daemon() {
   shutdown();
   link.connection = {};
   link.message = {};
+  link.peerConnection = {};
   platform.changed = {};
   audio.changed = {};
 }
@@ -275,22 +296,24 @@ void Daemon::sendState() { publish("state", snapshot()); }
 Obj Daemon::snapshot() const {
   auto sharing = transferQueue.state(enhanced.state(files.state()));
   sharing["folder"] = folders.state();
-  return {{"clipboard",clipboard.state()},{"sharing",sharing},{"shareDiscovery",shareDiscovery},{"connected", !link.phone.isEmpty()},
+  return {{"devices", deviceRows()}, {"clipboard",clipboard.state()},{"sharing",sharing},{"shareDiscovery",shareDiscovery},{"connected", !link.phone.isEmpty()},
           {"status", status},
           {"capabilities", caps},
           {"desktop", desktop}, {"voice", voice},
           {"calls", values(calls)},
-          {"notifications", values(notices)},
+          {"notifications", noticeRows()},
           {"revision", revision},
           {"voicemail", Obj{{"state", "IDLE"}, {"callId", ""}}},
           {"ringtone", media.state}};
 }
 Obj Daemon::brief() const {
+  int activeCalls=0;
+  for (const auto &peer : handsets) activeCalls+=peer.calls.size();
   return {{"sharing",transferQueue.state(enhanced.state(files.state()))},{"backend", "cachyos-companiond"},
           {"protocol", 1},
           {"port", link.port},
           {"connected", !link.phone.isEmpty()},
-          {"trusted", store.devices().size()},
+          {"trusted", store.devices().size()}, {"connectedDevices", link.online().size()},
           {"widget", !presenters.empty()},
           {"hfp", desktop["hfp"]},
           {"bluetoothVoiceActive", desktop["voiceActive"]},
@@ -308,7 +331,7 @@ Obj Daemon::brief() const {
                                  ? QJsonValue(elapsed() - link.heartbeat)
                                  : QJsonValue::Null},
           {"callsArmed", armed},
-          {"activeCalls", calls.size()},
+          {"activeCalls", activeCalls},
           {"voicemail", "IDLE"},
           {"audioGraph", audio.running()},
           {"exclusive", false},
@@ -335,7 +358,7 @@ void Daemon::rememberShareProfile(const QString &phone) {
       if (fields.size() == 2 && fields[1] == "wifi-p2p" && !QUuid(QString::fromLatin1(fields[0])).isNull())
         profiles.append(QString::fromLatin1(fields[0]));
     }
-    if (profiles.size() == 1) store.set("shareProfile/" + phone, profiles.front());
+    if (profiles.size() == 1) store.rememberProfile(phone, profiles.front());
   });
   query->start("nmcli", {"-t", "-f", "UUID,TYPE", "connection", "show", "--active"});
 }
@@ -400,7 +423,7 @@ void Daemon::refresh(bool force) {
   if (shuttingDown)
     return;
   platform.monitorVoice(!link.phone.isEmpty());
-  const QString bound = link.phone.isEmpty() ? QString{} : store.binding(link.phone);
+  const QString bound = link.phone.isEmpty() || !policy(link.phone)["audio"].toBool() ? QString{} : store.binding(link.phone);
   if (voiceBinding != bound) {
     voiceBinding = bound;
     nextVoiceConnect = 0;
@@ -442,8 +465,8 @@ void Daemon::refresh(bool force) {
   next.insert("clipboardAllowed",clipboard.state()["allowed"]);
   bool different = next != desktop;
   desktop = next;
-  if ((different || force) && !link.phone.isEmpty())
-    link.send("desktop.status", desktop);
+  if (different || force)
+    for (const auto &pub : link.online()) sendDesktopStatus(pub);
   if (different || voiceListChanged) {
     publish("audio.route.changed",
             Obj{{"input", route.mic}, {"output", route.out}});
@@ -463,12 +486,10 @@ void Daemon::remoteGone() {
   for (auto fn : std::exchange(presentations, {}))
     fn(false, "disconnected");
   calls.clear();
-  notices.clear();
   status = {};
   caps = {};
   files.peerMaxFiles=FileShares::legacyFileLimit;
   refresh();
-  publish("device.disconnected", Obj{});
   sendState();
 }
 void Daemon::changedCalls() {
@@ -493,7 +514,7 @@ void Daemon::processCalls() {
   });
   const bool inVoice = fresh && status["desktopMode"].toBool() && desktop["voiceActive"].toBool();
   audio.setCallOwner(cellular && (enabled || inVoice) ? voiceBinding : QString{});
-  if (!enabled)
+  if (!enabled || !policy(link.phone)["audio"].toBool())
     next = {};
   auto p = isolated ? Obj{} : preferences("phone-ringtone");
   automation.update(calls, status["desktopMode"].toBool() ? link.phone : QString{});
@@ -516,31 +537,106 @@ void Daemon::processCalls() {
     media.ring(id, cfg);
   }
 }
-void Daemon::receive(const QString &t, const Obj &p, Done done) {
-  if(t=="fs.export" || t=="fs.result") { folders.receive(t,p); done(true,{}); return; }
-  if(t.startsWith("clipboard.")) { clipboard.receive(t,p,std::move(done));return; }
-  if(t=="share.p2pOffer" || t=="share.connectedOffer") {
-    done(!enhanced.enabled() && files.receive(p["grant"].toObject(),t=="share.connectedOffer"),"file-receiver");
-    return;
-  }
+void Daemon::receive(const QString &pub, const QString &t, const Obj &p, Done done) {
+  const bool focused = pub == link.phone;
+  auto &peer = handsets[pub];
   if (t == "device.connected") {
-    store.label(link.phone, p["name"].toString("Android phone"));
+    store.label(pub, p["name"].toString("Android phone"));
+    sendState();
     done(true, {});
     return;
   }
   if (t == "device.status" || t == "device.capabilities") {
     if (t == "device.status") {
-      status = p;transferQueue.phoneStatus(p);
-      processCalls();
+      peer.status = p;
+      if (focused) { status = p; transferQueue.phoneStatus(p); processCalls(); }
+    } else {
+      peer.capabilities = p;
+      if (focused) {
+        caps = p;
+        const int n=p["maxFiles"].toInt(-1);
+        files.peerMaxFiles=n>=1 && n<=FileShares::maximumFileLimit?n:FileShares::legacyFileLimit;
+      }
     }
-    else {
-      caps = p;
-      const int n=p["maxFiles"].toInt(-1);
-      files.peerMaxFiles=n>=1 && n<=FileShares::maximumFileLimit?n:FileShares::legacyFileLimit;
-    }
-    refresh();
+    if (focused) refresh();
     sendState();
     done(true, {});
+    return;
+  }
+  if (t.startsWith("notification.")) { handleNotice(pub,t,p,std::move(done)); return; }
+  if (t == "call.snapshot") {
+    if (!p["rows"].isArray() || p["rows"].toArray().size() > 32) {
+      done(false, "invalid-snapshot");
+      return;
+    }
+    QMap<QString, Obj> fresh;
+    for (auto v : p["rows"].toArray()) {
+      auto c = v.toObject();
+      if (!callRow(c)) {
+        done(false, "invalid-call");
+        return;
+      }
+      if (c["state"] != "DISCONNECTED" && !peer.ended.known(c["id"].toString()))
+        fresh[c["id"].toString()] = c;
+    }
+    peer.calls = fresh;
+    if (focused) { calls = peer.calls; changedCalls(); } else sendState();
+    done(true, {});
+    return;
+  }
+  static const QStringList events = {"call.incoming", "call.outgoing",
+                                     "call.updated",  "call.connected",
+                                     "call.holding",  "call.ended"};
+  if (events.contains(t)) {
+    if (!callRow(p)) {
+      done(false, "invalid-call");
+      return;
+    }
+    auto id = p["id"].toString();
+    if (t == "call.ended" || p["state"] == "DISCONNECTED") {
+      if (!peer.ended.known(id)) {
+        auto observed = peer.calls.value(id);
+        for (auto it = p.begin(); it != p.end(); ++it)
+          observed[it.key()] = it.value();
+        store.observeEnded(pub, observed);
+        ++revision;
+        publish("catalog", Obj{{"kind", "history"}});
+      }
+      peer.calls.remove(id);
+      peer.ended.put(id, {});
+      if (focused) publish("video", Obj{{"id", id}});
+    } else if (!peer.ended.known(id)) {
+      if (!peer.calls.contains(id) && peer.calls.size() >= 32) {
+        done(false, "call-limit");
+        return;
+      }
+      peer.calls[id] = p;
+    }
+    if (focused) { calls = peer.calls; changedCalls(); } else sendState();
+    auto event = p; event["deviceId"] = b64(digest(pub.toUtf8()));
+    publish(t, event);
+    done(true, {});
+    return;
+  }
+  static const QStringList sync = {"contacts.snapshot", "contacts.updated",
+                                   "contacts.deleted",  "history.snapshot",
+                                   "history.updated",   "ringtone.metadata",
+                                   "ringtone.changed"};
+  if (sync.contains(t)) {
+    auto kind = t.section('.', 0, 0);
+    bool ok = store.sync(pub, kind, p);
+    if (focused && ok && p["stage"] == "commit") {
+      revision++;
+      publish("catalog", Obj{{"kind", kind}});
+    }
+    done(ok, {});
+    return;
+  }
+  if (!focused) { done(false, "select-phone-for-this-action"); return; }
+  if(t=="fs.export" || t=="fs.result") { folders.receive(t,p); done(true,{}); return; }
+  if(t.startsWith("clipboard.")) { clipboard.receive(t,p,std::move(done));return; }
+  if(t=="share.p2pOffer" || t=="share.connectedOffer") {
+    done(!enhanced.enabled() && files.receive(p["grant"].toObject(),t=="share.connectedOffer"),"file-receiver");
     return;
   }
   if (t == "spam.state" || t == "spam.preview") {
@@ -565,83 +661,6 @@ void Daemon::receive(const QString &t, const Obj &p, Done done) {
     });
     return;
   }
-  if (t == "call.snapshot") {
-    if (!p["rows"].isArray() || p["rows"].toArray().size() > 32) {
-      done(false, "invalid-snapshot");
-      return;
-    }
-    QMap<QString, Obj> fresh;
-    for (auto v : p["rows"].toArray()) {
-      auto c = v.toObject();
-      if (!callRow(c)) {
-        done(false, "invalid-call");
-        return;
-      }
-      if (c["state"] != "DISCONNECTED" && !ended.known(c["id"].toString()))
-        fresh[c["id"].toString()] = c;
-    }
-    calls = fresh;
-    changedCalls();
-    done(true, {});
-    return;
-  }
-  static const QStringList events = {"call.incoming", "call.outgoing",
-                                     "call.updated",  "call.connected",
-                                     "call.holding",  "call.ended"};
-  if (events.contains(t)) {
-    if (!callRow(p)) {
-      done(false, "invalid-call");
-      return;
-    }
-    auto id = p["id"].toString();
-    if (t == "call.ended" || p["state"] == "DISCONNECTED") {
-      if (!ended.known(id)) {
-        auto observed = calls.value(id);
-        for (auto it = p.begin(); it != p.end(); ++it)
-          observed[it.key()] = it.value();
-        store.observeEnded(link.phone, observed);
-        ++revision;
-        publish("catalog", Obj{{"kind", "history"}});
-      }
-      calls.remove(id);
-      ended.put(id, {});
-      publish("video", Obj{{"id", id}});
-    } else if (!ended.known(id)) {
-      if (!calls.contains(id) && calls.size() >= 32) {
-        done(false, "call-limit");
-        return;
-      }
-      calls[id] = p;
-    }
-    changedCalls();
-    publish(t, p);
-    done(true, {});
-    return;
-  }
-  if (t.startsWith("notification.")) {
-    if (t == "notification.reset")
-      notices.clear();
-    else {
-      auto id = p["id"].toString();
-      if (id.isEmpty() || id.size() > 2048) {
-        done(false, {});
-        return;
-      }
-      if (t == "notification.removed")
-        notices.remove(id);
-      else if (t == "notification.posted" || t == "notification.updated") {
-        if (notices.size() >= 128 && !notices.contains(id))
-          notices.erase(notices.begin());
-        notices[id] = p;
-      } else {
-        done(false, {});
-        return;
-      }
-    }
-    publish("notices", values(notices));
-    done(true, {});
-    return;
-  }
   if (t == "call.video.frame" || t == "call.video.stopped") {
     auto id = p["callId"].toString();
     auto c = calls.value(id);
@@ -656,20 +675,6 @@ void Daemon::receive(const QString &t, const Obj &p, Done done) {
     publish("video",
             Obj{{"id", id}, {"jpeg", t.endsWith("frame") ? jpeg : ""}});
     done(true, {});
-    return;
-  }
-  static const QStringList sync = {"contacts.snapshot", "contacts.updated",
-                                   "contacts.deleted",  "history.snapshot",
-                                   "history.updated",   "ringtone.metadata",
-                                   "ringtone.changed"};
-  if (sync.contains(t)) {
-    auto kind = t.section('.', 0, 0);
-    bool ok = store.sync(link.phone, kind, p);
-    if (ok && p["stage"] == "commit") {
-      revision++;
-      publish("catalog", Obj{{"kind", kind}});
-    }
-    done(ok, {});
     return;
   }
   if (QStringList{"permissions.changed", "device.accessibility",
@@ -688,6 +693,14 @@ void Daemon::action(const QString &type, Obj p, Done done) {
                               "ringtone.sync",       "device.status.request", "device.dialer.probe",
                               "notification.action", "notification.dismiss",
                               "notification.reply",  "desktop.mode.set"};
+  if (type == "device.status.request" && p.contains("deviceId")) {
+    auto target=store.resolveDevice(p.take("deviceId").toString());
+    link.askTo(target,type,p,std::move(done)); return;
+  }
+  if (type == "call.dial" || type == "call.validateDial") { dial(type,p,std::move(done)); return; }
+  if (type == "notification.action" || type == "notification.dismiss" || type == "notification.reply") {
+    noticeAction(type,p,std::move(done)); return;
+  }
   if (link.phone.isEmpty()) {
     done(false, "phone-disconnected");
     return;
@@ -719,7 +732,7 @@ void Daemon::action(const QString &type, Obj p, Done done) {
     done(false, "live-calls-deferred");
     return;
   }
-  if (controlBusy) {
+  if (controlBusy || pendingDials.contains(link.phone)) {
     done(false, "another-command-pending");
     return;
   }
@@ -731,28 +744,6 @@ void Daemon::action(const QString &type, Obj p, Done done) {
     done(ok, why);
   };
   auto op = type.mid(5), id = p.value("callId").toString();
-  if (op == "dial") {
-    auto number = normalized(p["number"].toString());
-    if (!QRegularExpression("^[+]?[0-9]{3,15}$").match(number).hasMatch()) {
-      end(false, "invalid-number");
-      return;
-    }
-    p["number"] = number;
-    auto target = b64(digest(bytes({{"phone", phone},
-                                    {"number", number},
-                                    {"sim", p.value("simId")},
-                                    {"video", p.value("video").toBool()}})));
-    auto last =
-        QJsonDocument::fromJson(store.get("lastDial").toUtf8()).object();
-    if (last["target"] == target && now() - last["at"].toInteger() < 5000) {
-      end(false, "duplicate-dial");
-      return;
-    }
-    store.set("lastDial",
-              QString::fromUtf8(bytes({{"target", target}, {"at", now()}})));
-    link.ask(type, p, end);
-    return;
-  }
   auto c = calls.value(id);
   if (c.isEmpty() || c["protected"].toBool()) {
     end(false, "stale-or-protected-call");
@@ -837,6 +828,9 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
   if (op == "files.connect") {
     const auto id = p["id"].toString();
     const auto selected = store.resolveDevice(id);
+    if (link.connected(selected)) {
+      manageDevice("device.select",p,std::move(reply)); return;
+    }
     const auto profile = store.get("shareProfile/" + selected);
     bool nearby = false;
     for (const auto &phone : shareDiscovery["nearby"].toArray())
@@ -990,38 +984,9 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
     reply(outcome(false, "direct-wifi-only"));
     return;
   }
-  if (op == "device.list") {
-    reply({{"devices", store.devices()}});
-    return;
-  }
-  if (op == "device.select" || op == "device.connect") {
-    if (!calls.empty()) {
-      reply(outcome(false, "call-in-progress"));
-      return;
-    }
-    if (op == "device.select") {
-      auto selected = store.resolveDevice(p["id"].toString());
-      if (selected.isEmpty()) {
-        reply(outcome(false, "unknown-device"));
-        return;
-      }
-      store.set("selectedPhone", selected);
-      if (!link.phone.isEmpty() && link.phone != selected)
-        link.drop();
-    }
-    store.set("connectionPaused", "false");
-    reply(outcome(true));
-    return;
-  }
-  if (op == "device.disconnect") {
-    if (link.phone.isEmpty()) {
-      reply(outcome(false));
-      return;
-    }
-    store.set("connectionPaused", "true");
-    link.drop();
-    reply(outcome(true));
-    return;
+  if (op == "device.list" || op == "device.select" || op == "device.connect" ||
+      op == "device.disconnect" || op == "device.policy" || op == "device.forget") {
+    manageDevice(op,p,std::move(reply)); return;
   }
   if (op == "invite" || op == "device.pair") {
     QUrl u("phonebridge://pair");
@@ -1034,6 +999,11 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
                       qMakePair(QString("pin"), store.pin),
                       qMakePair(QString("key"), store.invitation())})
       q.addQueryItem(item.first, item.second);
+    const auto group = link.pairingGroup();
+    if (!group.isEmpty()) {
+      q.addQueryItem("group",group["ssid"].toString());
+      q.addQueryItem("passphrase",group["passphrase"].toString());
+    }
     u.setQuery(q);
     reply({{"url", u.toString(QUrl::FullyEncoded)}});
     return;
@@ -1043,13 +1013,7 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
       reply(outcome(false));
       return;
     }
-    clipboard.revoke(pub);
-    store.revoke(pub);
-    if (!link.phone.isEmpty()) {
-      link.send("desktop.revoke");
-      link.drop();
-    }
-    reply(outcome(true));
+    manageDevice("device.forget", {{"id",b64(digest(pub.toUtf8()))}}, std::move(reply));
     return;
   }
   if (op == "directory") {
@@ -1057,7 +1021,7 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
     return;
   }
   if (op == "notices" || op == "notification.list") {
-    reply({{"notifications", values(notices)}});
+    reply({{"notifications", op == "notices" ? values(handsets.value(link.phone).notices) : noticeRows()}});
     return;
   }
   if (op == "contacts.list" || op == "history.list" ||
@@ -1261,23 +1225,34 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
   if (type == "call.merge")
     type = "call.conference";
   auto requestId = request["id"].toString();
+  QString dialTarget;
   if (!requestId.isEmpty()) {
     if (QUuid(requestId).isNull()) {
       reply(outcome(false, "invalid-command-id"));
       return;
     }
+    if (type == "call.dial") {
+      const auto target = p.contains("deviceId") ? p["deviceId"].toString() : b64(digest(pub.toUtf8()));
+      dialTarget = b64(digest(bytes({{"phone",target},{"number",normalized(p["number"].toString())},
+                                    {"sim",p.value("simId")},{"video",p.value("video").toBool()}})));
+    }
     auto cached = store.commandResult(requestId);
     if (!cached.isEmpty()) {
-      reply(cached);
+      const auto previous = cached.take("dialTarget").toString();
+      reply(!previous.isEmpty() && previous != dialTarget ? outcome(false,"command-id-used-for-different-call") : cached);
       return;
     }
-    store.rememberCommand(requestId,
-                          outcome(false, "command-already-submitted"));
+    auto reserved = outcome(false,"command-already-submitted");
+    if (!dialTarget.isEmpty()) reserved["dialTarget"] = dialTarget;
+    store.rememberCommand(requestId,reserved);
   }
-  action(type, p, [this, requestId, reply](bool ok, QString why) {
+  action(type, p, [this, requestId, dialTarget, reply](bool ok, QString why) {
     auto result = outcome(ok, why);
-    if (!requestId.isEmpty())
-      store.rememberCommand(requestId, result);
+    if (!requestId.isEmpty()) {
+      auto cached = result;
+      if (!dialTarget.isEmpty()) cached["dialTarget"] = dialTarget;
+      store.rememberCommand(requestId,cached);
+    }
     reply(result);
   });
 }

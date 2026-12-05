@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
          "commit");
   tx = uid();
   stage({{"stage", "begin"}, {"full", true}});
-  s.reset();
+  s.reset("fixture");
   verify(!stage({{"stage", "commit"}}) &&
              s.rows("fixture", "contacts").size() == 1,
          "interrupt preserves snapshot");

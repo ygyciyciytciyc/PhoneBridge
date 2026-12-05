@@ -215,7 +215,7 @@ class LocalDialerClient(private val app: Bridge) {
             setPreview(if (action.endsWith("start")) id else null)
             return "accepted"
         }
-        if (f.type == "call.dial" && !canDial) return "The phone app cannot dial"
+        if ((f.type == "call.dial" || f.type == "call.validateDial") && !canDial) return "The phone app cannot dial"
         if (f.type in Wire.spamCommands && !spamManagement) return "Update PhoneBridge Phone to manage spam protection"
         val timeout = if (f.type == "spam.import.commit") 55_000L else 4500L
         val c=channel ?: return "Phone app is disconnected"

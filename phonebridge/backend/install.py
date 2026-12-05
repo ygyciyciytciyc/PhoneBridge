@@ -51,7 +51,7 @@ TRANSFER_QML = PROJECT.parent / "quickshell/CallApp/TransferNotice.qml"
 TRANSFER_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "transfer-notice.patch"))
 ENGINE_SETTINGS_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "file-engine-settings.patch"))
 FEATURE_PATCHES = [("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / name))
-                for name in ("spam-settings.patch", "spam-events.patch", "contact-messaging.patch", "remote-screen.patch", "clipboard-history.patch")]
+                for name in ("spam-settings.patch", "spam-events.patch", "contact-messaging.patch", "remote-screen.patch", "clipboard-history.patch", "control-center.patch")]
 
 
 def run(*a, **kw):
@@ -86,7 +86,7 @@ def no_active_calls():
         r = request("subscribe").get("data", {})
     except (OSError, ValueError):
         return
-    if r.get("calls") or r.get("voicemail", {}).get("callId"):
+    if r.get("calls") or r.get("voicemail", {}).get("callId") or any(d.get("callCount") for d in r.get("devices", [])):
         raise SystemExit("Deployment deferred while a call is active.")
     if r.get("sharing", {}).get("phase") in ("Sending","Receiving"):
         raise SystemExit("Deployment deferred while a file transfer is active.")
@@ -308,7 +308,8 @@ def install():
         run(*ENGINE_SETTINGS_PATCH, cwd=temp)
         for feature_patch in FEATURE_PATCHES:
             run(*feature_patch, cwd=temp)
-        extras[WIDGET / "SpamSettings.qml"] = (TRANSFER_QML.parent / "SpamSettings.qml").read_bytes()
+        for name in ("SpamSettings.qml", "DeviceCenter.qml", "DialRoutePicker.qml"):
+            extras[WIDGET / name] = (TRANSFER_QML.parent / name).read_bytes()
         extras[WIDGET / TRANSFER_QML.name] = TRANSFER_QML.read_bytes()
         extras.update({dest:(ROOT/"wireplumber"/dest.name).read_bytes() for dest in WP_FILES})
         if any(path.is_symlink() for path in WP_FILES):

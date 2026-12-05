@@ -31,9 +31,24 @@ private:
   bool isolated, armed, controlBusy = false, shuttingDown = false;
   QLocalServer ipc;
   QSet<QLocalSocket *> subscribers, presenters;
-  QMap<QString, Obj> calls, notices;
+  QMap<QString, Obj> calls;
+  struct Handset {
+    Obj status, capabilities;
+    QMap<QString, Obj> calls, notices;
+    Replay ended;
+  };
+  QMap<QString, Handset> handsets;
+  QSet<QString> pendingDials;
+  Arr deviceRows() const;
+  Arr noticeRows() const;
+  Obj policy(const QString &pub) const;
+  bool canFocus() const;
+  void sendDesktopStatus(const QString &pub);
+  void dial(const QString &type, Obj p, Done done);
+  void manageDevice(const QString &op, const Obj &p, Reply reply);
+  void handleNotice(const QString &pub, const QString &type, const Obj &p, Done done);
+  void noticeAction(const QString &type, Obj p, Done done);
   QMap<QString, Done> presentations;
-  Replay ended;
   Obj status, caps, desktop, settings, voice;
   qint64 nextVoiceConnect = 0;
   QString voiceBinding;
@@ -57,7 +72,7 @@ private:
   void applyRetention(const QString &owner);
   void acceptClient();
   void local(const Obj &, QLocalSocket *, Reply);
-  void receive(const QString &, const Obj &, Done);
+  void receive(const QString &pub, const QString &type, const Obj &, Done);
   void action(const QString &, Obj, Done);
   void publish(const QString &, QJsonValue);
   void sendState();

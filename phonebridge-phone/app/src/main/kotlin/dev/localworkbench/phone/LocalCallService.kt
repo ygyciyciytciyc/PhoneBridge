@@ -249,7 +249,7 @@ class LocalCallService : Service() {
             catch (e: Exception) { e.localizedMessage?.take(160) ?: "Invalid spam protection request" }
         }
         if (type == "device.dialer.probe") return "accepted"
-        if (type == "call.dial") {
+        if (type == "call.dial" || type == "call.validateDial") {
             val n = p.optString("number")
             if (!n.matches(Regex("[+]?[0-9]{3,15}")) || !app.safeForRemoteNumber(n) || app.calls.entries.isNotEmpty())
                 return "Unavailable number or busy line"
@@ -269,6 +269,7 @@ class LocalCallService : Service() {
             if (video) {
                 if (!videoAllowed || !line.video) return "Video unavailable on this SIM"
             }
+            if (type == "call.validateDial") return "accepted"
             return if (app.place(n, video, line, VideoProfile.STATE_RX_ENABLED)) "accepted" else "Telecom declined the call"
         }
         val e = app.calls.entries.find { it.id == p.optString("callId") } ?: return "Call has ended"
