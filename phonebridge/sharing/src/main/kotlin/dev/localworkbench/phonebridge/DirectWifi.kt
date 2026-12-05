@@ -522,6 +522,11 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
         }
         return null
     }
+    @Suppress("DEPRECATION")
+    fun meteredInterface(iface:String):Boolean = cm.allNetworks.any { network->
+        cm.getLinkProperties(network)?.interfaceName==iface &&
+            cm.getNetworkCapabilities(network)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)==false
+    }
     fun wiredSockets(selected: ShareRoute): SocketFactory = boundSockets(selected) { wiredRoute(selected.host) == selected }
 
     private fun boundSockets(selected: ShareRoute, current: () -> Boolean): SocketFactory = object : SocketFactory() {

@@ -12,7 +12,7 @@ public:
   int maxFiles=defaultFileLimit, peerMaxFiles=legacyFileLimit;
   Obj networkPolicy() const;
   Obj setNetworkPolicy(const Obj &value);
-  Obj send(const QStringList &paths);
+  Obj send(const QStringList &paths, bool unmetered=false, const QString &queueId={});
   Obj pick();
   Obj openFolder();
   Obj cancelSend();
@@ -21,7 +21,7 @@ public:
 private:
   Link &link;
   bool isolated;
-  QString phase = "Idle", detail, id, phone;
+  QString phase = "Idle", detail, id, phone, queueId;
   QStringList paths;
   Arr metadata, cursors;
   void prepareFile(const QString &transfer);
@@ -36,7 +36,7 @@ private:
   QTimer meter;
   qint64 transferBytes = 0, totalBytes = -1, sampleAt = 0, sampleBytes = 0, speed = 0;
   int fileCount = 0;
-  bool committing = false, workerSending = false, workerCancelled = false;
+  bool queuedUnmetered = false, committing = false, workerSending = false, workerCancelled = false;
   QString method = "Wi-Fi Direct";
   Obj testPolicy{{"enabled",true},{"mobile","ask"}};
   void startWorker(const Obj &request,bool sending);

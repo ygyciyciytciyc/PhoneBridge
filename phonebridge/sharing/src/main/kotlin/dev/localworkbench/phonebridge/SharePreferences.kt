@@ -15,7 +15,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
 import dev.localworkbench.sharing.R
 
-@Composable internal fun SharePreferences(a: ShareExperienceActivity, prefs: Prefs) {
+@Composable internal fun SharePreferences(a: ShareExperienceActivity, prefs: Prefs, openPolicies:()->Unit) {
     val app=a.app; val s=app.sharing
     val state by s.ui.collectAsState()
     val pending by app.transferApproval.pending.collectAsState()
@@ -29,6 +29,7 @@ import dev.localworkbench.sharing.R
         Panel { ItemLine(R.drawable.share_folder,"Files per transfer",prefs.fileLimit.toString()+" on this device", {
             limitText=prefs.fileLimit.toString();editLimit=true
         }) }
+        Panel { ItemLine(R.drawable.share_transfers,"Transfer policies","Scheduling, battery, storage and network",openPolicies) }
         EnginePreferences(a,prefs,!state.busy && !state.preparing && pending==null)
         ReceiveSettings(a,prefs)
         FileInternetPreferences(app,prefs)

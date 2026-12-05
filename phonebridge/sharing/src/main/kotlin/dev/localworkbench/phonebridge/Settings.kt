@@ -30,7 +30,7 @@ enum class BluetoothDiscovery(val label: String) {
     val fileRoutes: Map<String,String> = emptyMap(), val skipIdenticalFiles:Boolean = true,
     val personal: PersonalPrefs = PersonalPrefs(), val maxFiles:Int = SHARE_DEFAULT_FILES,
     val enhancedFiles:Boolean=false, val fileDesktop:String="", val fileAddresses:Map<String,String> = emptyMap(),
-    val syncTree:String="", val syncDesktop:String="") {
+    val syncTree:String="", val syncDesktop:String="", val transferPolicy:TransferPolicy=TransferPolicy()) {
     val filePeer get() = peers.find { it.id == fileDesktop } ?: if(fileDesktop.isEmpty()) peer ?: peers.singleOrNull() else null
     val fileLimit get() = maxFiles.takeIf { it in 1..SHARE_MAX_FILES } ?: SHARE_DEFAULT_FILES
     val peer get() = peers.find { it.id == active }

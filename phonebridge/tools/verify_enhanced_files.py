@@ -36,7 +36,7 @@ def test(serial,package,mode):
         raise RuntimeError(result.stdout[:2600])
     print(f"{mode} on {package} passed",flush=True)
 
-def installed(serial,address):
+def installed(serial,address,queued=False):
     if serial!=usb_serial():raise ValueError("Select the paired USB Galaxy S26 Ultra")
     pkg="dev.localworkbench.phonebridge"
     name="PB-installed-"+uuid.uuid4().hex[:12]+".bin"
@@ -47,6 +47,7 @@ def installed(serial,address):
     def control(op,args=None):
         response=json.loads(sp.check_output(["companionctl",op,json.dumps(args or {})],text=True))
         return response.get("result",response)
+    queue_id=None
     state=control("files.status")
     if state["phase"] in ("Sending","Receiving","Preparing"):raise ValueError("Finish the current desktop transfer first")
     try:
@@ -54,7 +55,7 @@ def installed(serial,address):
         with ThreadPoolExecutor() as threads:
             phone=threads.submit(adb,serial,"shell","am","instrument","-w","-e","class",
                 "dev.localworkbench.phonebridge.share.EnhancedFilesDeviceTest#installedDesktop",
-                "-e","installedDesktop",address,"-e","fixtureName",name,
+                "-e","installedDesktop",address,"-e","fixtureName",name,"-e","queuedWired","yes" if queued else "no",
                 pkg+".test/androidx.test.runner.AndroidJUnitRunner",text=True,timeout=125)
             deadline=time.monotonic()+60
             while not path.exists() or control("files.status")["phase"]!="Received":
@@ -64,11 +65,22 @@ def installed(serial,address):
             assert path.read_bytes()==expected
             peers=control("files.status")["phones"]
             if len(peers)!=1:raise RuntimeError("The installed round trip requires exactly one available test handset")
-            control("files.send",{"urls":[path.as_uri()],"phone":peers[0]["id"]})
+            if queued:
+                result=control("files.queue.add",{"paths":[str(path)],"phone":peers[0]["id"],"priority":"high",
+                    "timing":"at","at":int(time.time()*1000)+4000})
+                assert result["ok"],result
+                queue_id=result["id"]
+                assert any(r["id"]==queue_id and not r.get("started") for r in control("files.status")["queue"])
+            else:
+                assert control("files.send",{"urls":[path.as_uri()],"phone":peers[0]["id"]})["ok"]
             result=phone.result()
             if "OK (1 test)" not in result.stdout:raise RuntimeError(result.stdout[-1900:])
+            if queued:
+                assert not any(r["id"]==queue_id for r in control("files.status")["queue"])
+                print("Verified phone and desktop queues over the selected wired interface",flush=True)
             print("Installed desktop and paired S26 verified both directions through the app UI. SHA-256 "+hashlib.sha256(expected).hexdigest())
     finally:
+        if queue_id and any(r["id"]==queue_id for r in control("files.status")["queue"]):control("files.queue.cancel",{"id":queue_id})
         if path.is_file() and path.read_bytes()==expected:path.unlink()
         if state["engine"]!="enhanced":control("files.engine.set",{"engine":state["engine"]})
 
@@ -80,10 +92,12 @@ def main():
     parser.add_argument("--cable-only",action="store_true",help="Run just the authorized USB accessory check")
     parser.add_argument("--tether-peer",help="Test both directions on the S24 only, requiring its tether interface IP as the source")
     parser.add_argument("--installed",action="store_true",help="Verify a round trip through the S26 UI and the installed, paired desktop")
+    parser.add_argument("--queued-wired",action="store_true",help="Verify both queues over the Galaxy’s selected wired route")
     args=parser.parse_args()
+    if args.queued_wired and not args.installed:parser.error("--queued-wired requires --installed")
     if args.installed:
         if args.cable_only or args.usb_port or args.tether_peer:parser.error("--installed verifies the LAN route")
-        installed(args.receiver,args.address)
+        installed(args.receiver,args.address,args.queued_wired)
         return
     if args.cable_only and not args.usb_port:parser.error("--cable-only requires --usb-port")
     if args.tether_peer and args.usb_port:parser.error("Test tethering and accessory mode separately")

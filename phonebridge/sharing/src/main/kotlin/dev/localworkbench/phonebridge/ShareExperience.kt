@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 
 private enum class Page(val title: String) {
     FOLDER("Desktop folder"), LOCATION("Location"), CONTACT("Contact card"), CLIPBOARD("Clipboard"), HOME(""), PICK("Select files"), NEARBY("Send to nearby device"), RECEIVE("Receive files"),
-    TRANSFER("Transfer"), HISTORY("Transfers"), DEVICES("Devices"), SETTINGS("Sharing settings")
+    QUEUE("Transfer queue"), POLICIES("Transfer policies"), TRANSFER("Transfer"), HISTORY("Transfers"), DEVICES("Devices"), SETTINGS("Sharing settings")
 }
 private val roots = listOf(Page.HOME, Page.HISTORY, Page.DEVICES)
 private fun topIcon(page: Page) = when(page) {
@@ -35,6 +35,8 @@ private fun topIcon(page: Page) = when(page) {
 @Composable fun ShareExperience(a: ShareExperienceActivity) {
     val app = a.app
     FileCostDialog(app)
+    val queue=app.transferQueue
+    LaunchedEffect(a.resumed){if(a.resumed)while(true){queue.wakeForeground();kotlinx.coroutines.delay(3000)}}
     val share = app.sharing
     val ui by share.ui.collectAsState()
     val prefs by app.prefs.collectAsState()
@@ -64,7 +66,7 @@ private fun topIcon(page: Page) = when(page) {
     val inbox by hub.inbox.collectAsState()
     val usbPort by hub.usb.port.collectAsState()
     val hubStatus by hub.status.collectAsState()
-    LaunchedEffect(a.resumed,prefs.enhancedFiles,prefs.fileLimit,prefs.filePeer,prefs.fileAddresses,usbPort){
+    LaunchedEffect(a.resumed,prefs.enhancedFiles,prefs.fileLimit,prefs.filePeer,prefs.fileAddresses,prefs.transferPolicy.preferWired,usbPort){
         if(!prefs.enhancedFiles){hub.reset();hub.usb.close();return@LaunchedEffect}
         if(a.resumed)while(true){hub.poll(prefs);kotlinx.coroutines.delay(3000)}
     }
@@ -79,6 +81,7 @@ private fun topIcon(page: Page) = when(page) {
     val back: () -> Unit = {
         if (page == Page.NEARBY && ui.connectingDesktop) share.cancelDesktopWait()
         page = when(page) {
+            Page.POLICIES -> Page.QUEUE
             Page.NEARBY -> Page.PICK
             Page.TRANSFER -> if(detail.isNotEmpty() || active != null) Page.HISTORY else Page.HOME
             else -> Page.HOME
@@ -89,12 +92,17 @@ private fun topIcon(page: Page) = when(page) {
     LaunchedEffect(a.transfersRequested) { if(a.transfersRequested){page=if(current?.finishedAt==0L)Page.TRANSFER else Page.HISTORY;a.transfersRequested=false} }
     BackHandler(enabled=page != Page.HOME, onBack=back)
     LaunchedEffect(ui.sequence,ui.preparing,ui.files.isEmpty()) {
-        if(ui.sequence != selectionSeen && (ui.files.isNotEmpty() || ui.preparing)) {
+        if(!share.hasQueuedSelection && ui.sequence != selectionSeen && (ui.files.isNotEmpty() || ui.preparing)) {
             selectionSeen=ui.sequence; page=Page.PICK; detail=""
         }
     }
     LaunchedEffect(current?.id, current?.stage) {
-        current?.let { if(it.id != seen && it.finishedAt == 0L) { seen=it.id; detail=""; page=Page.TRANSFER } }
+        current?.let { record->
+            if(record.id!=seen){
+                seen=record.id
+                if(page!=Page.QUEUE && page!=Page.POLICIES){detail="";page=Page.TRANSFER}
+            }
+        }
     }
     LaunchedEffect(a.resumed,page,prefs.shareName,ui.busy,ui.preparing,ui.files,ui.retryNfc,a.accessVersion,armed,personalBusy,prefs.personal) {
         if(!a.resumed || !app.transferApproval.isResumed(a)) return@LaunchedEffect
@@ -157,6 +165,7 @@ private fun topIcon(page: Page) = when(page) {
                                 requestPickerAccess()
                             }
                             Spacer(Modifier.height(10.dp))
+                            TextButton(onClick={page=Page.QUEUE}){Text("Transfer queue")}
                             TextButton(onClick={page=Page.FOLDER}) {
                                 ShareIcon(R.drawable.share_folder, size=20)
                                 Text("Share a folder with desktop", Modifier.padding(start=8.dp))
@@ -165,6 +174,8 @@ private fun topIcon(page: Page) = when(page) {
                             if(live.id.isNotEmpty())TextButton(onClick={page=Page.LOCATION}){Text("Live location · "+live.seconds/60+"m remaining")}
                             Spacer(Modifier.height(12.dp))
                         }
+                        Page.QUEUE -> TransferQueuePage(a,prefs){page=Page.POLICIES}
+                        Page.POLICIES -> TransferPoliciesPage(a,prefs){page=Page.QUEUE}
                         Page.FOLDER -> DesktopFolderPage(a, prefs)
                         Page.LOCATION,Page.CONTACT,Page.CLIPBOARD -> PersonalPage(a,requireNotNull(mode))
                         Page.PICK -> PickFiles(a,ui) {
@@ -217,6 +228,7 @@ private fun topIcon(page: Page) = when(page) {
                                         }
                                     }
                                     if(!link.authenticated && online.isEmpty() && !bluetoothCandidates)Text("Looking for saved devices…",Modifier.padding(18.dp),color=ShareMuted)
+                                    TextButton(onClick={page=Page.QUEUE}){Text("Schedule selected files")}
                                     if(ui.retryNfc)TextButton(onClick=share::retryNfc){Text("Try NFC again")}
                                 }
                                 if((sending || inbox?.offer==null) && ui.status.isNotBlank() && !ui.busy && ui.status!="Ready to share")Text(ui.status,Modifier.padding(10.dp),color=ShareMuted)
@@ -231,9 +243,9 @@ private fun topIcon(page: Page) = when(page) {
                                 more={share.clear();detail="";page=Page.PICK;a.pick()},done={detail="";page=Page.HOME})
                             else Text("No transfer in progress.",color=ShareMuted)
                         }
-                        Page.HISTORY -> ShareHistory(a,active,history){ id->detail=id;page=Page.TRANSFER }
+                        Page.HISTORY -> { TextButton(onClick={page=Page.QUEUE}){Text("Transfer queue")};ShareHistory(a,active,history){ id->detail=id;page=Page.TRANSFER } }
                         Page.DEVICES -> ShareDevices(a,prefs,link,online)
-                        Page.SETTINGS -> SharePreferences(a,prefs)
+                        Page.SETTINGS -> SharePreferences(a,prefs){page=Page.POLICIES}
                     }
                     }
                 }

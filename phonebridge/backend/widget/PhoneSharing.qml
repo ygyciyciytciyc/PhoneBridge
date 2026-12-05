@@ -29,6 +29,14 @@ ColumnLayout {
     readonly property real totalBytes: Number(transfer.totalBytes ?? -1)
     readonly property int percent: totalBytes > 0 ? Math.min(100,Math.floor(100*doneBytes/totalBytes)) : 0
     property string connectingId: ""
+    property string editingTransfer: ""
+    property string queuePhoneId: ""
+    readonly property var queuePhones: transfer.queueDevices || []
+    readonly property var queueRows: transfer.queue || []
+    function queueDate(text: string): real {
+        const parsed=Date.fromLocaleString(Qt.locale("C"),text,"yyyy-MM-dd HH:mm")
+        return isNaN(parsed.getTime()) || Qt.formatDateTime(parsed,"yyyy-MM-dd HH:mm")!==text ? 0 : parsed.getTime()
+    }
     spacing: 9
 
     function measure(value: real, units: var): string {
@@ -109,7 +117,7 @@ ColumnLayout {
         RowLayout {
             anchors.fill: parent; anchors.margins:3; spacing:3
             Repeater {
-                model: ["Files","Clipboard","Devices"]
+                model: ["Files","Queue","Clipboard","Devices"]
                 delegate: AbstractButton {
                     id: tab
                     required property string modelData
@@ -141,6 +149,65 @@ ColumnLayout {
         ColumnLayout {
             id: stack
             width: scroller.width - (scroller.contentHeight>scroller.height?10:0); spacing:8
+            Card {
+                visible:view.section==="Queue"
+                Title { text:view.editingTransfer?"Edit queued transfer":"Schedule files" }
+                ComboBox {
+                    id:queuePhone; Layout.fillWidth:true; Accessible.name:"Scheduled receiver"
+                    model:view.queuePhones; textRole:"label"; valueRole:"id"; enabled:!view.editingTransfer
+                    currentIndex:view.queuePhoneId?view.queuePhones.findIndex(p=>p.id===view.queuePhoneId):(view.queuePhones.length?0:-1)
+                    displayText:currentIndex<0?"Choose a saved phone":currentText
+                    onActivated:index=>view.queuePhoneId=view.queuePhones[index].id
+                }
+                RowLayout {
+                    ComboBox { id:queueTime; Accessible.name:"Send time"; model:["When ready","At a time","Overnight"] }
+                    ComboBox { id:queuePriority; Accessible.name:"Transfer priority"; model:["Low","Normal","High"];currentIndex:1 }
+                }
+                PhoneField {
+                    id:queueAt; Layout.fillWidth:true; visible:queueTime.currentIndex===1
+                    Accessible.name:"Scheduled date and time";placeholderText:"yyyy-MM-dd HH:mm"
+                    text:Qt.formatDateTime(new Date(Date.now()+3600000),"yyyy-MM-dd HH:mm")
+                }
+                Caption { text:"Phone battery, charging, temperature, storage and network policies apply. Overnight uses the phone’s local window." }
+                CallButton {
+                    text:view.editingTransfer?"Save changes":"Choose files to queue";objectName:"queue-pick"
+                    enabled:view.serviceReady && queuePhone.currentIndex>=0 && (queueTime.currentIndex!==1 || view.queueDate(queueAt.text)>Date.now())
+                    onClicked:{
+                        const editing=view.editingTransfer
+                        view.command(editing?"files.queue.edit":"files.queue.pick",{id:editing,phone:queuePhone.currentValue,
+                            timing:["ready","at","overnight"][queueTime.currentIndex],at:queueTime.currentIndex===1?view.queueDate(queueAt.text):0,
+                            priority:["low","normal","high"][queuePriority.currentIndex]})
+                        view.editingTransfer=""
+                    }
+                }
+                CallButton { visible:!!view.editingTransfer;text:"Cancel edit";onClicked:view.editingTransfer="" }
+                Caption { visible:!!view.transfer.queuePickerError;text:view.transfer.queuePickerError || "" }
+            }
+            Card {
+                visible:view.section==="Queue"
+                Title { text:"Queued transfers · "+view.queueRows.length }
+                Repeater {
+                    model:view.queueRows
+                    delegate: ColumnLayout {
+                        required property var modelData
+                        Layout.fillWidth:true
+                        Caption { text:modelData.title+(modelData.count>1?" + "+(modelData.count-1)+" more":"")+" → "+
+                            (view.queuePhones.find(p=>p.id===modelData.phone)?.label || "Saved phone") }
+                        Caption { text:modelData.priority+" · "+(modelData.timing==="at"?Qt.formatDateTime(new Date(modelData.at),"yyyy-MM-dd HH:mm"):modelData.timing)+
+                            " · "+(modelData.review || (modelData.started?"Sending":modelData.waiting || "Queued")) }
+                        RowLayout {
+                            CallButton { text:"Edit"; visible:!modelData.started;onClicked:{
+                                view.editingTransfer=modelData.id;view.queuePhoneId=modelData.phone
+                                queueTime.currentIndex=["ready","at","overnight"].indexOf(modelData.timing)
+                                queuePriority.currentIndex=["low","normal","high"].indexOf(modelData.priority)
+                                if(modelData.at)queueAt.text=Qt.formatDateTime(new Date(modelData.at),"yyyy-MM-dd HH:mm")
+                            } }
+                            CallButton { text:"Retry";visible:!!modelData.review || !!modelData.retryAt;onClicked:view.command("files.queue.retry",{id:modelData.id}) }
+                            CallButton { text:"Cancel";onClicked:{if(view.editingTransfer===modelData.id)view.editingTransfer="";view.command("files.queue.cancel",{id:modelData.id})} }
+                        }
+                    }
+                }
+            }
             Card {
                 visible:view.section==="Files"
                 Title { text:"File transfer engine" }

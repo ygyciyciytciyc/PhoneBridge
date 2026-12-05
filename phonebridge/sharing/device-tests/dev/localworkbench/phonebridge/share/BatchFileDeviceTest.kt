@@ -25,6 +25,9 @@ class BatchFileDeviceTest {
         val role=args.getString("batchRole");assumeTrue(role in setOf("send","receive"))
         val tx=role=="send";val tag="PB-batch-"+UUID.fromString(args.getString("batchId"))
         val count=requireNotNull(args.getString("batchCount")?.toIntOrNull()).also {require(it in 1..SHARE_MAX_FILES)}
+        val queued=args.getString("batchQueued")=="yes"
+        val overnight=args.getString("batchOvernight")=="yes"
+        var queuedId=""
         val slow=args.getString("batchTransport")=="bluetooth"
         val mode=if(slow) PhoneFileTransport.ALWAYS else PhoneFileTransport.DIRECT
         val app=ins.targetContext.applicationContext as SharingApplication;val p=runBlocking{app.loadedPrefs()}
@@ -63,7 +66,26 @@ class BatchFileDeviceTest {
                 app.startActivity(offer)
                 withTimeout(120_000){app.sharing.ui.first{!it.preparing && it.files.size==count && it.files.first().name==name(0)}}
                 withTimeout(65_000){while(!withContext(Dispatchers.Main){app.sharing.bluetoothReachable(peer.key)})delay(200)}
-                withContext(Dispatchers.Main){app.sharing.sendSaved(peer)}
+                withContext(Dispatchers.Main){
+                    if(queued){
+                        val due=System.currentTimeMillis()+6500
+                        if(overnight){
+                            val local=java.time.LocalTime.now();val minute=local.hour*60+local.minute
+                            val testPolicy=p.transferPolicy.copy(overnightStart=(minute+1439)%1440,overnightEnd=(minute+8)%1440)
+                            app.settings.edit{it.copy(transferPolicy=testPolicy)}
+                            app.prefs.first{it.transferPolicy==testPolicy}
+                            ui.moveTaskToBack(true)
+                            withTimeout(6000){while(ui.resumed)delay(50)}
+                        }
+                        queuedId=app.transferQueue.enqueue(QueueTarget(QueueDestination.PHONE,peer.key,peer.name),
+                            QueuePriority.HIGH,if(overnight)QueueTiming.OVERNIGHT else QueueTiming.AT,due,emptyList(),app.sharing.selectedForQueue())
+                        app.sharing.clear()
+                        if(!overnight){
+                            delay(1200)
+                            check(app.transferQueue.rows.value.any{it.id==queuedId && !it.started})
+                        }
+                    }else app.sharing.sendSaved(peer)
+                }
             }else{
                 withTimeout(40_000){
                     while(true){
@@ -94,6 +116,7 @@ class BatchFileDeviceTest {
                 val read=resolver.openInputStream(if(tx)src[i] else received.getValue(name(i)))!!.use{it.readBytes()}
                 check(read.contentEquals(data(i)) && result.files[i].hash==hash(read));fingerprint.update(read)
             }
+            if(queued && tx)withTimeout(10_000){app.transferQueue.rows.first{rows->rows.none{it.id==queuedId}}}
             val status=app.sharing.ui.value;check(status.method==if(slow)"Bluetooth" else "Wi-Fi Direct")
             // Capturing the current app window is optional. Some Android builds do not
             // expose a foreground accessibility window during a sharesheet test.
@@ -103,8 +126,8 @@ class BatchFileDeviceTest {
             }
             ins.sendStatus(0,Bundle().apply {putString("batchResult","files=$count bytes="+result.bytes+" sha256="+fingerprint.digest().hexShare()+" method="+status.method+" role="+status.role)})
         }}finally{runBlocking {
-            withContext(Dispatchers.Main){if(app.sharing.ui.value.busy)app.sharing.cancel()}
-            app.settings.edit{it.copy(maxFiles=p.maxFiles,phoneFileTransport=p.phoneFileTransport,internetFileHandoff=p.internetFileHandoff)}
+            withContext(Dispatchers.Main){if(queuedId.isNotEmpty())app.transferQueue.remove(queuedId);if(app.sharing.ui.value.busy)app.sharing.cancel()}
+            app.settings.edit{it.copy(maxFiles=p.maxFiles,phoneFileTransport=p.phoneFileTransport,internetFileHandoff=p.internetFileHandoff,transferPolicy=if(overnight && tx)p.transferPolicy else it.transferPolicy)}
             src.forEach{resolver.delete(it,null,null)}
             if(!tx)output().forEach{(n,u)->if(resolver.openInputStream(u)?.use{it.readBytes().contentEquals(data(names.getValue(n)))}==true)resolver.delete(u,null,null)}
         };ins.runOnMainSync{if(!ui.isFinishing)ui.finish()}}

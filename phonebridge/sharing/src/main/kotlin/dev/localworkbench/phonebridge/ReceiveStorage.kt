@@ -103,10 +103,12 @@ class ShareDownloads(private val ctx:Context,val files:List<FileMeta>, private v
                 else {if(u!=null){removePending(u);ledger.edit().remove(k).apply()};FileCursor()}
             }
         }
+        checkReceiveSpace(prefs.transferPolicy,files.indices.sumOf{files[it].size-plan[it].offset})
         offset=plan.first().offset;return plan
     }
     private fun open():ParcelFileDescriptor.AutoCloseOutputStream {
         out?.let{return it}
+        if(!planned)checkReceiveSpace(prefs.transferPolicy,files[index].size-offset)
         var u=rows[index]
         if(u==null){
             u=requireNotNull(resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),ContentValues().apply{

@@ -87,6 +87,7 @@ class EnhancedFilesDeviceTest {
     /** Optional round trip through the normal Sharesheet, receiver picker and Accept control. */
     @Test fun installedDesktop()=runBlocking {
         val address=args.getString("installedDesktop") ?: return@runBlocking
+        val queued=args.getString("queuedWired")=="yes"
         val name=requireNotNull(args.getString("fixtureName"))
         require(name.matches(Regex("PB-installed-[a-z0-9]{12}\\.bin")))
         val original=app.loadedPrefs()
@@ -100,12 +101,17 @@ class EnhancedFilesDeviceTest {
         var activity:ShareExperienceActivity?=null
         try {
             cr.openOutputStream(uri)!!.use{it.write(data)}
-            app.settings.edit{it.copy(enhancedFiles=true,fileAddresses=it.fileAddresses+(pc.id to address))}
+            app.settings.edit{it.copy(enhancedFiles=true,fileAddresses=it.fileAddresses+(pc.id to address),
+                transferPolicy=if(queued)original.transferPolicy.copy(queueSavedSends=true,preferWired=true) else original.transferPolicy)}
             app.prefs.first{it.enhancedFiles && it.fileAddresses[pc.id]==address}
             activity=ins.startActivitySync(Intent(Intent.ACTION_SEND).setClass(app,ShareExperienceActivity::class.java)
                 .setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM,uri)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)) as ShareExperienceActivity
             withTimeout(22000){app.enhanced.inbox.first{it!=null}}
+            if(queued){
+                val iface=requireNotNull(app.enhanced.wiredInterface){"Expected a real wired route"}
+                android.util.Log.i("PBQueueTest","Enhanced queue using wired interface "+iface)
+            }
             click("Send (1)  ·  "+Formatter.formatShortFileSize(app,data.size.toLong()))
             click(pc.name)
             suspend fun complete(sending:Boolean) {
@@ -129,8 +135,11 @@ class EnhancedFilesDeviceTest {
             }
         } finally {
             cr.delete(uri,null,null)
-            withContext(Dispatchers.Main){activity?.finish()}
-            app.settings.edit{it.copy(enhancedFiles=original.enhancedFiles,fileAddresses=original.fileAddresses)}
+            withContext(Dispatchers.Main){
+                if(queued)app.transferQueue.rows.value.filter{it.title==name}.forEach{app.transferQueue.remove(it.id)}
+                activity?.finish()
+            }
+            app.settings.edit{it.copy(enhancedFiles=original.enhancedFiles,fileAddresses=original.fileAddresses,transferPolicy=original.transferPolicy)}
         }
         Unit
     }

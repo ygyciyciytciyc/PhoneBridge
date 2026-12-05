@@ -81,7 +81,7 @@ fun checkManifest(files: List<FileMeta>, limit:Int = SHARE_MAX_FILES) {
     require(files.isNotEmpty() && files.all { it.size in 0..SHARE_MAX_BYTES && it.name.isNotBlank() && it.name.length<=256 && it.mime.length<=128 })
     require(files.sumOf { it.size } <= SHARE_MAX_BYTES)
 }
-suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File, direct: Boolean = false): List<ShareSource> {
+suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File, direct: Boolean = false, reserveBytes:Long = 0): List<ShareSource> {
     checkFileCount(uris.size,(ctx.applicationContext as? SharingApplication)?.loadedPrefs()?.fileLimit ?: SHARE_DEFAULT_FILES)
     if (!direct) require(dir.mkdirs())
     val resolver=ctx.contentResolver
@@ -97,12 +97,18 @@ suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File,
         val file=File(dir,index.toString())
         val hash=MessageDigest.getInstance("SHA-256")
         var size=0L
+        var writable=0L
         reader().use { stream -> (if(direct) null else file.outputStream()).use { out ->
             val buf=ByteArray(128*1024)
             while(true) {
                 currentCoroutineContext().ensureActive()
                 val n=stream.read(buf); if(n<0)break
                 total+=n; require(total<=SHARE_MAX_BYTES) { "Selection exceeds 1 TiB" }
+                if(out!=null && reserveBytes>0){
+                    if(writable<n)writable=minOf(4*MIB,android.os.StatFs(dir.path).availableBytes-reserveBytes)
+                    check(writable>=n){"More storage is needed to queue these files"}
+                    writable-=n
+                }
                 size+=n;out?.write(buf,0,n); hash.update(buf,0,n)
             }
         } }

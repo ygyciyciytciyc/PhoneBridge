@@ -26,7 +26,7 @@ Standalone Share and the Share screen in Companion support timed peer-to-peer lo
 
 Open the battery/phone widget and select **Connected** or **Pair phone**. In Companion choose **Direct Wi-Fi → Find nearby desktops** and select the PC. In the desktop widget choose **Wi-Fi Direct** and select the Galaxy. On a new phone use the desktop’s **Pairing code** to review and trust its identity in Companion. Previously paired devices reuse their keys. Companion displays the group frequency.
 
-For desktop sharing, open the same popup and choose **Sharing** below **Settings**. **Files** sends files and opens the received folder, **Clipboard** controls per-phone access, and **Devices** finds saved phones and lets you change the PC’s sharing name. [Sharing setup and controls](FILE-SHARING.md)
+For desktop sharing, open the same popup and choose **Sharing** below **Settings**. **Files** sends files and opens the received folder, **Queue** schedules files for saved phones, **Clipboard** controls per-phone access, and **Devices** finds saved phones and lets you change the PC’s sharing name. [Sharing setup and controls](FILE-SHARING.md)
 
 | Feature | Behavior on this connection |
 | --- | --- |

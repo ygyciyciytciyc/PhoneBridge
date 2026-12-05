@@ -8,7 +8,7 @@ public:
   bool busy() const;
   Obj state(Obj classic) const;
   Obj select(bool useEnhanced);
-  Obj send(const QStringList &paths, const QString &phone);
+  Obj send(const QStringList &paths, const QString &phone, const QString &queueId={});
   Obj pick(const QString &phone);
   Obj cancel();
   Obj usb();

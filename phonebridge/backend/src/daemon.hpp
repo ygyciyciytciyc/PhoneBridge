@@ -3,7 +3,7 @@
 #include "automation.hpp"
 #include "files.hpp"
 #include "remote_mount.hpp"
-#include "enhanced.hpp"
+#include "transfer_queue.hpp"
 #include "clipboard.hpp"
 #include "media.hpp"
 #include "pear.hpp"
@@ -20,6 +20,7 @@ private:
   Link &link;
   FileShares files;
   EnhancedFiles enhanced;
+  DesktopTransferQueue transferQueue;
   RemoteMount folders;
   DesktopClipboard clipboard;
   Platform platform;

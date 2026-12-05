@@ -120,7 +120,7 @@ class FileHandoff(private val app:SharingApplication,val grant:ShareGrant,privat
             fun safe():Boolean{
                 if(!live())return false
                 val p=app.fileNetworks.path() ?:return false
-                return p.network==path.network && p.mode==path.mode && (!p.metered || (once && app.prefs.value.mobileFiles!=MobileFiles.BLOCK))
+                return p.network==path.network && p.mode==path.mode && (!p.metered || (once && !app.sharing.queueBlocksMetered && app.prefs.value.mobileFiles!=MobileFiles.BLOCK))
             }
             val ch=RtcFilePipe(::safe);pipe=ch;val go=CompletableDeferred<Unit>()
             val rtc=withContext(Dispatchers.Main.immediate){LocationPeer(app,scope,{go.complete(Unit)},ch::message,{ch.close()},ch::close,path.mode,

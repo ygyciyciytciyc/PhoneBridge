@@ -30,6 +30,7 @@ class EnhancedFiles(private val app:SharingApplication) {
     private var current:FileEndpoint?=null
     private var connection:List<Any?> = emptyList()
 
+    val wiredInterface:String? get()=current?.wiredInterface
     fun reset() {
         current?.close();current=null;connection=emptyList();inbox.value=null;status.value=""
     }
@@ -40,19 +41,17 @@ class EnhancedFiles(private val app:SharingApplication) {
         val route=app.link.wifi.route?.takeIf{app.link.authenticated && app.link.peerId==pc.id}
         val cable=usb.port.value
         val configured=p.fileAddresses[pc.id].orEmpty()
-        val host = when {
-            cable != 0 -> "127.0.0.1"
-            route != null -> requireNotNull(route.host.hostAddress)
-            configured.isNotBlank() -> configured
-            else -> error("Waiting for the paired desktop over Wi-Fi Direct.")
+        val wired=if(cable==0 && configured.isNotBlank() && (p.transferPolicy.preferWired || route==null))
+            runCatching { app.link.wifi.wiredRoute(InetAddresses.parseNumericAddress(configured)) }.getOrNull() else null
+        val bound=route?.takeIf{cable==0 && wired==null}
+        val addr=when {
+            cable!=0 -> InetAddresses.parseNumericAddress("127.0.0.1")
+            wired!=null -> wired.host
+            bound!=null -> bound.host
+            else -> error("Waiting for Wi-Fi Direct, Ethernet or USB tethering.")
         }
         val port=if(cable!=0)cable else 43892
-        val addr=InetAddresses.parseNumericAddress(host)
         require(cable!=0 || localAddress(addr)){"Enter a local desktop IP address."}
-        val bound=route?.takeIf{cable==0 && it.host==addr}
-        val wired = if (cable == 0 && bound == null) requireNotNull(app.link.wifi.wiredRoute(addr)) {
-            "Waiting for Wi-Fi Direct, Ethernet or USB tethering."
-        } else null
         val key=listOf(pc.id,pc.pin,pc.discoveryKey,addr,port,bound,wired)
         if(key!=connection){
             reset()
@@ -61,7 +60,7 @@ class EnhancedFiles(private val app:SharingApplication) {
                 wired != null -> app.link.wifi.wiredSockets(wired)
                 else -> javax.net.SocketFactory.getDefault() // Loopback endpoint of the USB accessory.
             }
-            current=FileEndpoint(pc,addr,port,BridgeSecurity.client(pc.pin,sockets))
+            current=FileEndpoint(pc,addr,port,BridgeSecurity.client(pc.pin,sockets),wired?.iface)
             connection=key
         }
         return requireNotNull(current)
@@ -69,7 +68,7 @@ class EnhancedFiles(private val app:SharingApplication) {
     suspend fun poll(p:Prefs) {
         try {
             val api=endpoint(p)
-            val snapshot=wire.decodeFromJsonElement<FileInbox>(api.post("poll",obj("maxFiles" to p.fileLimit)))
+            val snapshot=wire.decodeFromJsonElement<FileInbox>(api.post("poll",obj("maxFiles" to p.fileLimit,"queueConditions" to app.desktopQueueConditions(api.wiredInterface?.let(app.link.wifi::meteredInterface) ?: false))))
             snapshot.offer?.let { checkManifest(it.files,p.fileLimit);UUID.fromString(it.id) }
             if(current===api){inbox.value=snapshot;status.value="Connected to "+api.peer.name}
         } catch(e:CancellationException){throw e}
@@ -77,7 +76,7 @@ class EnhancedFiles(private val app:SharingApplication) {
     }
 }
 
-class FileEndpoint(val peer:Peer, address:InetAddress, port:Int, base:OkHttpClient) {
+class FileEndpoint(val peer:Peer, address:InetAddress, port:Int, base:OkHttpClient, val wiredInterface:String?=null) {
     constructor(peer:Peer,address:InetAddress,port:Int) : this(peer,address,port,BridgeSecurity.client(peer.pin))
     private val http=base.newBuilder().retryOnConnectionFailure(false).readTimeout(2,TimeUnit.MINUTES)
         .writeTimeout(2,TimeUnit.MINUTES).build()
@@ -167,6 +166,7 @@ class FileEndpoint(val peer:Peer, address:InetAddress, port:Int, base:OkHttpClie
     suspend fun download(app:SharingApplication,offer:FileOffer,progress:(Long)->Unit,allowed:()->Boolean) {
         checkManifest(offer.files,app.loadedPrefs().fileLimit)
         require(offer.files.all{it.hash.matches(Regex("[a-f0-9]{64}"))})
+        checkReceiveSpace(app.prefs.value.transferPolicy,offer.files.sumOf{it.size})
         val done=BatchProgress(progress)
         // Each stream has its own pending MediaStore row. Publish only after all streams verify.
         val downloads=offer.files.map{ShareDownloads(app,listOf(it))}

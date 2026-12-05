@@ -225,3 +225,13 @@ To restore the previous system helper on this workstation, run the following fro
 ```fish
 sudo install -o root -g root -m 0644 verification/file-sharing/before/wifi7/eht_ap.py verification/file-sharing/before/wifi7/direct_ap.py /usr/local/lib/phonebridge-eht/
 ```
+
+## Scheduled transfers
+
+Open **Transfer queue** in Share, pick a saved device, then choose **When ready**, **At a time** or **Overnight**. You can also schedule the current selection from the receiver screen. On the desktop, open **Sharing → Queue**. Each sender delivers one batch at a time. Higher priorities run first among eligible batches, with the oldest batch first at the same priority. You can edit a pending batch or cancel it.
+
+**Transfer policies** on the phone controls the minimum battery level, the batch size that requires charging, the storage reserve, thermal pausing and metered connections. Zero disables a numeric threshold. **Queue regular sends to saved devices** applies the queue to the ordinary phone sender. Enhanced mode can prefer a configured, reachable Ethernet or USB tether address over Wi-Fi Direct. A connected USB accessory already takes precedence. The phone’s metered-data consent still applies when queued transfers are allowed to use metered data.
+
+The overnight window defaults to 22:00–07:00 in the phone’s local time. The sender can resume an eligible batch after charging starts, the phone cools, or a saved device returns. Android can delay background work during Doze. A scheduled time is the earliest permitted start. The receiving phone’s approval and background-discovery settings still apply.
+
+Android saves an app-private copy of queued files. The desktop keeps references to the selected local files and checks their identities before sending. An interrupted batch with uncertain delivery stays in the queue for review. Confirm the receiver’s copy before choosing **Retry**. Classic transfers reuse verified partial data where supported. Enhanced transfers can restart the affected batch.

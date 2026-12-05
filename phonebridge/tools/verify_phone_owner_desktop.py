@@ -39,7 +39,12 @@ def main():
         else:raise TimeoutError('Phone did not form its group')
         first,back=json.loads(out.stdout);del out
         info=run(*usb,'shell','dumpsys','wifip2p');assert 'mWifiP2pInfo groupFormed: true isGroupOwner: true' in info
-        first['frequency']=frequency;rx.nm_profile(first,gid);made=True
+        actual=int(run(*usb,'exec-out','run-as',pkg,'cat','cache/PB-owner-'+tag+'/frequency'))
+        assert actual==0 or 2412<=actual<=7125
+        print(f'Galaxy group ready on {actual} MHz (requested {frequency} MHz)',flush=True)
+        first['frequency']=actual;rx.nm_profile(first,gid);made=True
+        # Ask NetworkManager for the new synthetic SSID before activating its temporary profile.
+        sp.run(['nmcli','--wait','8','device','wifi','rescan','ifname',iface,'ssid',first['ssid']],capture_output=True,timeout=12)
         run('nmcli','device','set',iface,'autoconnect','no');run('nmcli','--wait','26','connection','up','uuid',gid,'ifname',iface,timeout=32);assert ethernet()==uplink
         with tempfile.TemporaryDirectory() as test,patch.object(rx,'settings',return_value=(False,'block')):
             root=Path(test);src=root/name;src.write_bytes(data);dest=root/'received';first.update(localUpload=[str(src)],localFiles=[dict(name=name,size=len(data),hash=sha,mime='application/octet-stream')]);a=rx.pull(first,iface,dest);b=rx.pull(back,iface,dest)

@@ -60,7 +60,7 @@ bool mediaFile(const QString &s) {
 }
 } // namespace
 Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
-    : store(s), link(l), files(l,test), enhanced(s,test), folders(s,l,runtime,test), clipboard(s,l,test), platform(!test), audio(!test), media(!test),
+    : store(s), link(l), files(l,test), enhanced(s,test), transferQueue(s,l,files,enhanced), folders(s,l,runtime,test), clipboard(s,l,test), platform(!test), audio(!test), media(!test),
       pear(s.home), automation(s, runtime, !test), isolated(test),
       armed(s.get("callsArmed").isEmpty() ? !defer
                                           : s.get("callsArmed") == "true") {
@@ -114,8 +114,8 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
   if(savedLimit>=1 && savedLimit<=FileShares::maximumFileLimit)files.maxFiles=savedLimit;
   enhanced.updateLimit(files.maxFiles);
   folders.changed = [this]{sendState();};
-  enhanced.changed = [this]{sendState();};
-  files.changed = [this]{sendState();};
+  transferQueue.changed = [this]{sendState();};
+  enhanced.changed = files.changed = [this]{transferQueue.transferChanged();sendState();};
   link.message = [this](const QString &t, const Obj &p, Done done) {
     receive(t, p, std::move(done));
   };
@@ -239,7 +239,7 @@ void Daemon::acceptClient() {
       c->setProperty("handled", true);
       const auto raw=c->readLine();
       auto request = QJsonDocument::fromJson(raw).object();
-      if(raw.size()>131072 && request["op"]!="files.send"){c->abort();return;}
+      if(raw.size()>131072 && request["op"]!="files.send" && request["op"]!="files.queue.add"){c->abort();return;}
       QPointer<QLocalSocket> peer(c);
       Reply reply = [peer](Obj result) {
         if (peer && peer->state() == QLocalSocket::ConnectedState) {
@@ -273,7 +273,7 @@ void Daemon::publish(const QString &event, QJsonValue data) {
 }
 void Daemon::sendState() { publish("state", snapshot()); }
 Obj Daemon::snapshot() const {
-  auto sharing = enhanced.state(files.state());
+  auto sharing = transferQueue.state(enhanced.state(files.state()));
   sharing["folder"] = folders.state();
   return {{"clipboard",clipboard.state()},{"sharing",sharing},{"shareDiscovery",shareDiscovery},{"connected", !link.phone.isEmpty()},
           {"status", status},
@@ -286,7 +286,7 @@ Obj Daemon::snapshot() const {
           {"ringtone", media.state}};
 }
 Obj Daemon::brief() const {
-  return {{"sharing",enhanced.state(files.state())},{"backend", "cachyos-companiond"},
+  return {{"sharing",transferQueue.state(enhanced.state(files.state()))},{"backend", "cachyos-companiond"},
           {"protocol", 1},
           {"port", link.port},
           {"connected", !link.phone.isEmpty()},
@@ -529,7 +529,7 @@ void Daemon::receive(const QString &t, const Obj &p, Done done) {
   }
   if (t == "device.status" || t == "device.capabilities") {
     if (t == "device.status") {
-      status = p;
+      status = p;transferQueue.phoneStatus(p);
       processCalls();
     }
     else {
@@ -864,6 +864,8 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
   }
   if(op=="files.network.set"){reply(files.setNetworkPolicy(p));return;}
   if(op=="files.network"){reply(files.networkPolicy());return;}
+  if(op.startsWith("files.queue.")){reply(transferQueue.command(op,p,isolated));return;}
+  if(transferQueue.sending() && (op=="files.send" || op=="files.pick" || op=="files.engine.set")){reply(outcome(false,"A queued transfer is active"));return;}
   if(op=="files.engine.set"){
     auto name=p["engine"].toString();
     if((name!="classic" && name!="enhanced") || !files.canChangeEngine())reply(outcome(false,"Select an engine while file sharing is idle"));
@@ -874,7 +876,7 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
   if(op=="files.pick") {reply(enhanced.enabled()?enhanced.pick(p["phone"].toString()):files.pick());return;}
   if(op=="files.folder") {reply(files.openFolder());return;}
   if(op=="files.cancelSend") {reply(enhanced.enabled()?enhanced.cancel():files.cancelSend());return;}
-  if(op=="files.status") {reply(enhanced.state(files.state()));return;}
+  if(op=="files.status") {reply(transferQueue.state(enhanced.state(files.state())));return;}
   if(op=="files.send") {
     QStringList paths;for(auto item:p["paths"].toArray())paths<<item.toString();
     if(p.contains("urls")){

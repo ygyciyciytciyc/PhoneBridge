@@ -59,6 +59,17 @@ TestCase {
         }
         service.shareState={phase:"Idle",maxFiles:256,maxFileLimit:2048}
     }
+    function test_scheduledFiles() {
+        service.shareState={phase:"Idle",queueDevices:[{id:"paired",label:"Galaxy"}],queue:[]}
+        panel.selectSection("Queue")
+        const pick=findChild(panel,"queue-pick")
+        verify(pick.visible && pick.enabled)
+        pick.clicked();compare(service.lastRequest.op,"files.queue.pick")
+        compare(service.lastRequest.payload.phone,"paired");compare(service.lastRequest.payload.priority,"normal")
+        verify(panel.queueDate("2026-02-30 23:34")===0)
+        verify(panel.queueDate("2027-02-28 23:34")>0)
+        panel.selectSection("Files")
+    }
     function test_localLimit() {
         const field=findChild(panel,"sharing-file-limit"), button=findChild(panel,"sharing-save-limit")
         verify(field!==null && button!==null);verify(!button.enabled)

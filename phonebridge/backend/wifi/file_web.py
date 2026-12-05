@@ -101,6 +101,7 @@ class Pipe:
 
 class Handoff:
     def __init__(self,g,sender,drop,local_iface,route=active_path,peer_factory=Peer,inform=notice):
+        self.unmetered=g.get("localUnmetered") is True
         self.id=g["id"];self.sender=sender;self.drop=drop;self.local_iface=local_iface;self.route=route;self.make=peer_factory;self.inform=inform
         self.release_nearby=lambda:None;self.signal=None;self.key="";self.armed=False;self.local=True;self.once=False;self.round=0;self.pipe=None
         self.cancelled=threading.Event();self.closed=threading.Event();self.events=queue.Queue(48);self.held=[];self.method=""
@@ -189,12 +190,13 @@ class Handoff:
             path=self.route()
             while not path and time.monotonic()<end:self.live();time.sleep(.25);path=self.route()
             if not path or path[0]==self.local_iface:raise OSError("No eligible internet route")
+            if self.unmetered and path[2]:raise Stopped("Waiting for an unmetered transfer connection")
             self.once=consent(self.once,path[2])
             last_check=[0.,False]
             def safe():
                 self.live()
                 if time.monotonic()-last_check[0]>.25:
-                    now=self.route();last_check[:]=[time.monotonic(),bool(now and now[:2]==path[:2] and (not now[2] or self.once and settings()[1]!="block"))]
+                    now=self.route();last_check[:]=[time.monotonic(),bool(now and now[:2]==path[:2] and (not now[2] or not self.unmetered and self.once and settings()[1]!="block"))]
                 return last_check[1]
             pipe=Pipe(safe);self.pipe=pipe;rtc=self.make("pb-files-data-1",path[1],pipe.message,pipe.accept);pipe.rtc=rtc
             try:

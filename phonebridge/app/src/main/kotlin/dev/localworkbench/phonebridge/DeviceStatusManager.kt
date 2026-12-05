@@ -68,7 +68,7 @@ class DeviceStatusManager(private val app: Bridge) {
                 obj("id" to it.subscriptionId,"slot" to it.simSlotIndex,"carrier" to it.carrierName?.toString()) }
         }.getOrDefault(emptyList()) else emptyList()
         return obj("model" to Build.MODEL,"android" to Build.VERSION.RELEASE,"api" to Build.VERSION.SDK_INT,"version" to appVersion,
-            "protocol" to 1,"battery" to if (scale>0 && level>=0) level*100/scale else null,
+            "queueConditions" to app.desktopQueueConditions(),"protocol" to 1,"battery" to if (scale>0 && level>=0) level*100/scale else null,
             "plugged" to battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED,0),"charging" to app.getSystemService(BatteryManager::class.java).isCharging,
             "screen" to app.getSystemService(PowerManager::class.java).isInteractive,"locked" to app.getSystemService(KeyguardManager::class.java).isDeviceLocked,
             "network" to (if(app.link.wifi.route!=null) "wifi" else network),"transport" to "wifi-p2p",

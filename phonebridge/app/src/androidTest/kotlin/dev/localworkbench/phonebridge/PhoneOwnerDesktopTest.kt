@@ -26,6 +26,7 @@ class PhoneOwnerDesktopTest {
         try{runBlocking {
             withContext(Dispatchers.Main){app.link.wifi.yieldToFiles()}
             val route=radio.open(grant,true,args.getString("ownerMHz")?.toIntOrNull() ?: 0);check(route.owner && route.host==route.local)
+            dir.resolve("frequency").writeText(route.mhz.toString())
             dir.resolve("temp").writeText(wire.encodeToString(listOf(grant,back)));check(dir.resolve("temp").renameTo(dir.resolve("ready")))
             val allow={ !app.prefs.value.verifyReceiving && !app.personalCallInProgress }
             ShareStream.receive(app,route,grant,{},{},allow,upload=listOf(meta),peerKey="synthetic/"+id,interrupt={})

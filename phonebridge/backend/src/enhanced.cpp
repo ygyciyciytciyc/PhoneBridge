@@ -11,13 +11,12 @@ EnhancedFiles::EnhancedFiles(Store &storage, bool test):store(storage),isolated(
   connect(&server,&QProcess::readyReadStandardOutput,this,[this] {
     while (server.canReadLine()) {
       auto next=QJsonDocument::fromJson(server.readLine()).object();
-      if (next.contains("phase")) status=next;
+      if (next.contains("phase")) {status=next;if(changed)changed();}
     }
-    if(changed) changed();
   });
   connect(&server,&QProcess::started,this,[this]{updateLimit(limit);});
   auto stopped=[this] {
-    status={{"phase","Failed"},{"message","Enhanced listener stopped. Select Enhanced again to restart it."}};
+    status={{"queueId",status["queueId"].toString()},{"phase","Failed"},{"message","Enhanced listener stopped. Select Enhanced again to restart it."}};
     if(changed) changed();
   };
   connect(&server,&QProcess::finished,this,stopped);
@@ -95,12 +94,12 @@ QString EnhancedFiles::receiver(const QString &phone) const {
   for(const auto &row:phones)if(row.toObject()["id"]==phone)return phone;
   return {};
 }
-Obj EnhancedFiles::send(const QStringList &paths,const QString &phone) {
+Obj EnhancedFiles::send(const QStringList &paths,const QString &phone,const QString &queueId) {
   auto target=receiver(phone);
   if(busy() || target.isEmpty())return outcome(false,"Choose an available receiving phone");
   if(paths.isEmpty() || paths.size()>limit)return outcome(false,"Selection exceeds your file limit or is empty");
-  auto result=command({{"op","send"},{"target",target},{"paths",QJsonArray::fromStringList(paths)}});
-  if(result["ok"].toBool()){status["phase"]="Preparing";status["message"]="Checking selected files";if(changed)changed();}
+  auto result=command({{"op","send"},{"queueId",queueId},{"target",target},{"paths",QJsonArray::fromStringList(paths)}});
+  if(result["ok"].toBool()){status["queueId"]=queueId;status["phase"]="Preparing";status["message"]="Checking selected files";if(changed)changed();}
   return result;
 }
 Obj EnhancedFiles::pick(const QString &phone) {

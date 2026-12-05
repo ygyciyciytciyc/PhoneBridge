@@ -71,8 +71,10 @@ class Hub:
         self.work, self.downloads, self.peers, self.emit = work, downloads, peers, emit
         self.lock = threading.RLock()
         self.online = {}
+        self.conditions = {}
         self.job = None
         self.preparing = None
+        self.preparing_id = ""
         self.results = {}
         self.sync_hashes = {}
         self.limit = DEFAULT_FILES
@@ -83,14 +85,14 @@ class Hub:
         with self.lock:
             now = time.monotonic()
             phones = [{"id": k, "name": label} for k, (stamp, label, _) in self.online.items() if now - stamp < 45]
-            state = dict(self.last, phones=phones)
+            state = dict(self.last, phones=phones, queueConditions={p["id"]: self.conditions[p["id"]] for p in phones if p["id"] in self.conditions})
             if self.preparing:
-                state.update(phase="Preparing", message="Checking selected files", canCancel=True)
+                state.update(phase="Preparing", queueId=self.preparing_id, message="Checking selected files", canCancel=True)
             if self.job:
                 j = self.job
                 sending = j["owner"] == DESKTOP or j["phase"] == "offered"
                 done = sum(j["counts"])
-                state.update(phase="Sending" if sending else "Receiving", message=j["message"],
+                state.update(phase="Sending" if sending else "Receiving", queueId=j["queueId"], message=j["message"],
                              fileCount=len(j["files"]), totalBytes=j["total"], transferredBytes=done,
                              bitsPerSecond=int(done * 8 / max(.1, now - j["started"])), canCancel=True)
             return state
@@ -102,10 +104,16 @@ class Hub:
                 self.last_report = now
                 self.emit(self.snapshot())
 
-    def poll(self, peer, limit):
+    def poll(self, peer, limit, conditions=None):
         with self.lock:
             name = self.peers()[peer][0]
             self.online[peer] = (time.monotonic(), name, limit)
+            if isinstance(conditions, dict) and isinstance(conditions.get("hold"), str) and len(conditions["hold"]) <= 160 and all(
+                type(conditions.get(k)) is int and 0 <= conditions[k] <= (1 << 62) for k in ("free", "chargeFrom")
+            ) and all(type(conditions.get(k)) is bool for k in ("unmetered", "overnight")):
+                self.conditions[peer] = {k: conditions[k] for k in ("hold", "free", "chargeFrom", "unmetered", "overnight")}
+            else:
+                self.conditions.pop(peer, None)
             j = self.job
             offer = None
             if j and j["target"] == peer and j["phase"] == "offered":
@@ -114,7 +122,7 @@ class Hub:
             return dict(phones=[p for p in self.snapshot()["phones"] if p["id"] != peer],
                         offer=offer, maxFiles=self.limit)
 
-    def start(self, owner, target, files, paths=None, sync=None):
+    def start(self, owner, target, files, paths=None, sync=None, queue_id=""):
         with self.lock:
             if self.job or self.preparing:
                 raise ValueError("Another transfer is in progress")
@@ -132,7 +140,7 @@ class Hub:
             folder = self.work / batch
             folder.mkdir(mode=0o700)
             now = time.monotonic()
-            self.job = dict(id=batch, owner=owner, target=target, name="Desktop" if owner == DESKTOP else peers[owner][0],
+            self.job = dict(id=batch, queueId=queue_id, owner=owner, target=target, name="Desktop" if owner == DESKTOP else peers[owner][0],
                             files=files, paths=paths, folder=folder, sync=destinations, busy=set(), completed=set(), staged={}, served=set(),
                             phase="offered" if paths else "upload", started=now, touched=now, counts=[0]*len(files),
                             total=sum(f["size"] for f in files), message="Waiting for the receiving phone" if paths else "Receiving files")
@@ -229,7 +237,7 @@ class Hub:
     def finish(self, j, ok, message):
         self.results[j["id"]] = (time.monotonic(), j["owner"], j["target"], ok, message)
         self.job = None
-        self.last = dict(phase=("Received" if j["target"] == DESKTOP else "Sent") if ok else ("Cancelled" if message=="Transfer cancelled" else "Failed"),
+        self.last = dict(queueId=j["queueId"], phase=("Received" if j["target"] == DESKTOP else "Sent") if ok else ("Cancelled" if message=="Transfer cancelled" else "Failed"),
                          message=message, totalBytes=j["total"], transferredBytes=sum(j["counts"]),
                          fileCount=len(j["files"]), canCancel=False)
         for tmp, _ in j["staged"].values():
@@ -302,7 +310,7 @@ class Hub:
             if self.preparing:
                 self.preparing.set()
                 self.preparing = None
-                self.last = {"phase":"Cancelled", "message":"Transfer cancelled"}
+                self.last = {"phase":"Cancelled", "queueId":self.preparing_id, "message":"Transfer cancelled"}
                 self.report(True)
             if self.job:
                 self.stop(self.job["id"], DESKTOP)
@@ -326,7 +334,7 @@ class Hub:
                 self.sync_hashes[dest] = cached
         return cached[1] == data["hash"]
 
-    def queue_local(self, target, paths):
+    def queue_local(self, target, paths, queue_id=""):
         with self.lock:
             if self.job or self.preparing:
                 raise ValueError("Another transfer is in progress")
@@ -335,6 +343,7 @@ class Hub:
             if sum(p.stat().st_size for p in paths) > LIMIT:
                 raise ValueError("Selection exceeds 1 TiB")
             stop = self.preparing = threading.Event()
+            self.preparing_id = queue_id
             self.report(True)
         def prepare():
             try:
@@ -352,12 +361,12 @@ class Hub:
                 with self.lock:
                     if not stop.is_set():
                         self.preparing = None
-                        self.start(DESKTOP, target, files, paths)
+                        self.start(DESKTOP, target, files, paths, queue_id=queue_id)
             except (OSError, ValueError) as e:
                 with self.lock:
                     if not stop.is_set():
                         self.preparing = None
-                        self.last = {"phase":"Failed","message":str(e)[:160]}
+                        self.last = {"phase":"Failed","queueId":queue_id,"message":str(e)[:160]}
                         self.report(True)
         threading.Thread(target=prepare,daemon=True).start()
 
@@ -406,7 +415,7 @@ class Handler(BaseHTTPRequestHandler):
                     limit = data["maxFiles"]
                     if type(limit) != int or not 1 <= limit <= MAX_FILES:
                         raise ValueError("Invalid file limit")
-                    result = hub.poll(peer, limit)
+                    result = hub.poll(peer, limit, data.get("queueConditions"))
                 elif op == "/offer":
                     result = hub.start(peer, data["target"], data["files"], sync=data.get("sync"))
                 elif op == "/commit":
@@ -490,6 +499,7 @@ def run(home, downloads, port=PORT):
             threading.Thread(target=maintenance, daemon=True).start()
             hub.report(True)
             for line in sys.stdin:
+                req = {}
                 try:
                     req = json.loads(line)
                     if req["op"] == "limit":
@@ -499,11 +509,11 @@ def run(home, downloads, port=PORT):
                     elif req["op"] == "cancel":
                         hub.cancel()
                     elif req["op"] == "send":
-                        hub.queue_local(req["target"], [Path(p) for p in req["paths"]])
+                        hub.queue_local(req["target"], [Path(p) for p in req["paths"]], req.get("queueId",""))
                 except (KeyError, TypeError, OSError, ValueError) as e:
                     with hub.lock:
                         if not hub.job:
-                            hub.last = {"phase":"Failed", "message":str(e)[:160]}
+                            hub.last = {"phase":"Failed", "queueId":req.get("queueId","") if isinstance(req,dict) else "", "message":str(e)[:160]}
                         hub.report(True)
             server.shutdown()
             hub.cancel()

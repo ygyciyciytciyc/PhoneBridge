@@ -97,7 +97,7 @@ void FileShares::sampleProgress() {
   if (update && changed) changed();
 }
 Obj FileShares::state() const {
-  return {{"phase",phase},{"message",detail},{"bytes",verifiedBytes},{"route",route},{"method",method},{"network",networkPolicy()},{"maxFiles",maxFiles},{"maxFileLimit",maximumFileLimit},{"maxTransferBytes",maximumTransferBytes},
+  return {{"queueId",queueId},{"phase",phase},{"message",detail},{"bytes",verifiedBytes},{"route",route},{"method",method},{"network",networkPolicy()},{"maxFiles",maxFiles},{"maxFileLimit",maximumFileLimit},{"maxTransferBytes",maximumTransferBytes},
           {"transferredBytes",transferBytes+reused},{"totalBytes",totalBytes},{"bitsPerSecond",speed},{"fileCount",fileCount},{"canCancel",phase=="Sending" && !committing}};
 }
 Obj FileShares::openFolder() {
@@ -132,7 +132,7 @@ Obj FileShares::pick() {
   picker.start("zenity",{"--file-selection","--multiple","--separator=\n","--title=Send files with PhoneBridge"});
   return outcome(true);
 }
-Obj FileShares::send(const QStringList &selected) {
+Obj FileShares::send(const QStringList &selected,bool unmetered,const QString &queued) {
   if(link.phone.isEmpty() || busy() || worker.state()!=QProcess::NotRunning || selected.isEmpty())return outcome(false,"Choose files and an available connected phone");
   if(selected.size()>maxFiles)return outcome(false,QString("You selected %1 files. This PC allows %2 per transfer. Change Files per transfer in Sharing.").arg(selected.size()).arg(maxFiles));
   if(selected.size()>peerMaxFiles)return outcome(false,QString("The phone allows %1 files per transfer. Update it or raise Files per transfer in its Sharing settings.").arg(peerMaxFiles));
@@ -145,7 +145,7 @@ Obj FileShares::send(const QStringList &selected) {
     rows.append(Obj{{"name",f.fileName()},{"size",f.size()},{"mime",QMimeDatabase().mimeTypeForFile(f,QMimeDatabase::MatchExtension).name()}});
   }
   route={{"interface",link.interfaceName},{"senderHost",link.inviteHost()},{"client",link.peerAddress}};
-  paths=selected;metadata=rows;phone=link.phone;id=uid();index=0;startProgress(total,int(rows.size()));
+  queueId=queued;queuedUnmetered=unmetered;paths=selected;metadata=rows;phone=link.phone;id=uid();index=0;startProgress(total,int(rows.size()));
   cursors={};publish("Sending","Checking file contents");prepareFile(id);
   return outcome(true);
 }
@@ -155,7 +155,7 @@ void FileShares::prepareFile(const QString &transfer) {
   if(phone!=link.phone){fail("Phone disconnected");return;}
   if(index==paths.size()){
     index=0;
-    link.ask("share.begin",{{"files",metadata},{"id",id},{"version",2},{"webStream",!isolated && networkPolicy()["enabled"].toBool() && rtcAvailable()}},[this,transfer](bool ok,QString reason){
+    link.ask("share.begin",{{"files",metadata},{"id",id},{"version",2},{"queuedUnmetered",queuedUnmetered},{"webStream",!isolated && networkPolicy()["enabled"].toBool() && rtcAvailable()}},[this,transfer](bool ok,QString reason){
       if(id!=transfer)return;
       if(!ok){auto n=reason.startsWith("limit/")?reason.mid(6).toInt():0;
         fail(n>=1 && n<=maximumFileLimit?QString("The phone allows %1 files per transfer. Raise its file limit or select fewer files.").arg(n):"Phone declined the transfer");return;}
@@ -233,7 +233,7 @@ void FileShares::chunk() {
 void FileShares::startWorker(const Obj &request,bool sending){
   workerSending=sending;workerCancelled=false;
   worker.start("/usr/bin/python3",{"-B",QCoreApplication::applicationDirPath()+"/receive_share.py"});
-  auto local=request;local["localMaxFiles"]=maxFiles;
+  auto local=request;local["localMaxFiles"]=maxFiles;local["localUnmetered"]=sending && queuedUnmetered;
   worker.write(bytes(local));worker.closeWriteChannel();
 }
 bool FileShares::validGrant(const Obj &grant){
@@ -249,7 +249,7 @@ bool FileShares::validGrant(const Obj &grant){
 bool FileShares::receive(const Obj &grant, bool useCallLink) {
   if(isolated || link.phone.isEmpty() || busy() || worker.state()!=QProcess::NotRunning || !validGrant(grant))return false;
   if (link.interfaceName.isEmpty() || link.peerAddress.isEmpty()) return false;
-  route={};startProgress(-1,0);
+  queueId.clear();route={};startProgress(-1,0);
   publish("Receiving", useCallLink ? "Receiving on the desktop call connection" : "Joining the sending phone’s Wi-Fi Direct group");
   auto request=grant;
   request.remove("pairedClient");

@@ -60,6 +60,7 @@ class FileNetworkPolicy(private val app:SharingApplication){
     suspend fun permit(id:String,peer:String,route:InternetPath,once:Boolean):Boolean=withContext(Dispatchers.Main.immediate){
         if(!app.prefs.value.internetFileHandoff)throw FileConsentException("Internet continuation is off")
         if(!route.metered)return@withContext false
+        if(app.sharing.queueBlocksMetered)throw FileConsentException("Waiting for an unmetered transfer connection")
         when(app.prefs.value.mobileFiles){
             MobileFiles.BLOCK->throw FileConsentException("Mobile data is blocked. The partial file was kept.")
             MobileFiles.ALWAYS->return@withContext true

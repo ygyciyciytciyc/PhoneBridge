@@ -19,6 +19,7 @@ add_test(NAME enhanced-file-transfers COMMAND "/usr/bin/python3" -B "${CMAKE_CUR
 add_test(NAME file-sharing-integrity COMMAND "/usr/bin/python3" -B "${CMAKE_CURRENT_SOURCE_DIR}/file_sharing.py")
 add_test(NAME direct-wifi-radio COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/direct_wifi.py")
 add_test(NAME dedicated-phone-owner-station COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/phone_owned.py")
+add_test(NAME scheduled-file-transfers COMMAND "${COMPANION_TEST_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/scheduled_transfers.py" $<TARGET_FILE:cachyos-companiond>)
 add_test(NAME desktop-sharing-panel COMMAND "${COMPANION_TEST_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/sharing_panel.py" $<TARGET_FILE:cachyos-companiond>)
 get_target_property(qmake6 Qt6::qmake IMPORTED_LOCATION)
 get_filename_component(qt6_bindir "${qmake6}" DIRECTORY)

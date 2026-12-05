@@ -46,14 +46,18 @@ class ShareDiscoveryService : Service() {
 
 class ShareDiscoveryResume : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) return
+        val clockChanged=intent.action in setOf(Intent.ACTION_TIME_CHANGED,Intent.ACTION_TIMEZONE_CHANGED)
+        if (!clockChanged && intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) return
         val app = context.applicationContext as SharingApplication
         val pending = goAsync()
         app.scope.launch {
             try {
                 val prefs=app.loadedPrefs()
-                if (ShareDiscoveryService.eligible(app, prefs)) ShareDiscoveryService.start(app)
-                FileFolderSync.resume(app,prefs)
+                if(!clockChanged){
+                    if (ShareDiscoveryService.eligible(app, prefs)) ShareDiscoveryService.start(app)
+                    FileFolderSync.resume(app,prefs)
+                }
+                app.transferQueue.restoreWake()
             } finally { pending.finish() }
         }
     }

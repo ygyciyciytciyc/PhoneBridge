@@ -13,7 +13,11 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--count',type=int,default=100,choices=range(1,2049),metavar='1..2048')
     parser.add_argument('--transport',choices=('direct','bluetooth'),default='direct')
-    opt=parser.parse_args(); phones=usb(); tag=str(uuid.uuid4()); prefix='dev.localworkbench.phonebridge.share.'
+    parser.add_argument('--queued',action='store_true',help='Schedule the sender through the persistent transfer queue')
+    parser.add_argument('--overnight',action='store_true',help='Use the background scheduler within a temporary local overnight window')
+    opt=parser.parse_args()
+    if opt.overnight and not opt.queued:parser.error('--overnight requires --queued')
+    phones=usb(); tag=str(uuid.uuid4()); prefix='dev.localworkbench.phonebridge.share.'
     def run(role,test,params):
         sn,pkg=phones[role];cmd=['adb','-s',sn,'shell','am','instrument','-w','-r','-e','class',prefix+test]
         for k,v in params.items():cmd+=['-e',k,str(v)]
@@ -27,7 +31,7 @@ def main():
         identities=dict(zip(phones,pool.map(identity,phones)))
         def test(role,other):
             out=run(role,'BatchFileDeviceTest#savedPhonesDeliverTheWholeSelection',dict(batchRole='send' if role=='s24' else 'receive',batchCount=opt.count,
-                batchId=tag,batchPeer=identities[other],batchTransport=opt.transport))
+                batchId=tag,batchPeer=identities[other],batchTransport=opt.transport,batchQueued='yes' if opt.queued else 'no',batchOvernight='yes' if opt.overnight else 'no'))
             result=re.search(r'batchResult=([^\r\n]+)',out)[1];print(role,result,flush=True)
             return re.search(r'sha256=([0-9a-f]{64})',result)[1]
         rx=pool.submit(test,'s26','s24');deadline=time.monotonic()+55
