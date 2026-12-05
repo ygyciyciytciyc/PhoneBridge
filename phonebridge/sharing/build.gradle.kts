@@ -7,6 +7,8 @@ android {
     namespace = "dev.localworkbench.sharing"
     compileSdk { version = release(37) { minorApiLevel = 0 } }
     defaultConfig { minSdk = 35 }
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild { ndkBuild { path = file("src/main/jni/Android.mk") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true }
 }

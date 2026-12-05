@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.*
 import dev.localworkbench.sharing.R
 import kotlin.math.ceil
 
-@Composable internal fun ColumnScope.TransferView(a: ShareExperienceActivity, r: TransferDetails, cancel: () -> Unit, retry: () -> Unit, more: () -> Unit, done: () -> Unit) {
+@Composable internal fun ColumnScope.TransferView(a: ShareExperienceActivity, r: TransferDetails, cancel: () -> Unit, retry: () -> Unit, more: () -> Unit, done: () -> Unit, diagnostics: () -> Unit) {
     val finished=r.finishedAt!=0L
     val complete=r.stage==TransferStage.COMPLETE
     val color=if(complete) ShareGreen else ShareAccent
@@ -66,6 +66,7 @@ import kotlin.math.ceil
             }
         }
     }
+    TextButton(onClick=diagnostics,modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Diagnostics")}
     if(finished) {
         if(r.sending && !complete){ShareButton("Resume transfer",R.drawable.share_send,click=retry);Spacer(Modifier.height(9.dp))}
         ShareButton("Send more",R.drawable.share_send,click=more);Spacer(Modifier.height(9.dp))

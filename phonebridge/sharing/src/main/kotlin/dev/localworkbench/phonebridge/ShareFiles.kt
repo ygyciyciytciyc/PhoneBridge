@@ -32,6 +32,9 @@ fun Prefs.withShareChoice(choice: ContactSaveChoice, peer: ShareContact): Prefs 
 
 @Serializable data class FileMeta(val name: String, val size: Long, val mime: String, val hash: String = "")
 class ShareSource(val meta: FileMeta, val file: File?, private val reader: () -> InputStream) {
+    internal var preparedHashNanos = 0L
+        private set
+    internal fun recordPreparation(nanos: Long) { preparedHashNanos = nanos }
     constructor(meta: FileMeta, file: File) : this(meta, file, file::inputStream)
     fun open(offset: Long = 0): InputStream {
         require(offset in 0..meta.size)
@@ -98,6 +101,7 @@ suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File,
         val hash=MessageDigest.getInstance("SHA-256")
         var size=0L
         var writable=0L
+        var hashNanos=0L
         reader().use { stream -> (if(direct) null else file.outputStream()).use { out ->
             val buf=ByteArray(128*1024)
             while(true) {
@@ -109,11 +113,14 @@ suspend fun stageShares(ctx: Context, uris: List<Uri>, text: String?, dir: File,
                     check(writable>=n){"More storage is needed to queue these files"}
                     writable-=n
                 }
-                size+=n;out?.write(buf,0,n); hash.update(buf,0,n)
+                size+=n;out?.write(buf,0,n)
+                val start=System.nanoTime()
+                hash.update(buf,0,n)
+                hashNanos+=System.nanoTime()-start
             }
         } }
         val meta=FileMeta(name,size,mime.take(128),hash.digest().hexShare())
-        return if(direct) ShareSource(meta,null,reader) else ShareSource(meta,file)
+        return (if(direct) ShareSource(meta,null,reader) else ShareSource(meta,file)).also { it.recordPreparation(hashNanos) }
     }
     return try {
         if(uris.isEmpty()) {

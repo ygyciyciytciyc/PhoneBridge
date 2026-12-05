@@ -27,7 +27,7 @@ import java.util.UUID
 @Serializable data class QueuedTransfer(
     val id:String, val target:QueueTarget, val title:String, val bytes:Long, val created:Long,
     val priority:QueuePriority, val timing:QueueTiming, val at:Long=0,
-    val retryAt:Long=0, val attempts:Int=0, val review:String="", val started:Boolean=false
+    val retryAt:Long=0, val attempts:Int=0, val review:String="", val started:Boolean=false, val deliveryAttempts:Int=0
 ) {
     fun due(now:Long,policy:TransferPolicy):Long {
         val earliest=maxOf(now,retryAt,if(timing==QueueTiming.AT)at else 0L)
@@ -35,7 +35,7 @@ import java.util.UUID
     }
 }
 internal val queueOrder=compareByDescending<QueuedTransfer>{it.priority.ordinal}.thenBy{it.created}.thenBy{it.id}
-internal data class QueueResult(val delivered:Boolean=false,val reason:String="",val review:Boolean=false)
+internal data class QueueResult(val delivered:Boolean=false,val reason:String="",val review:Boolean=false,val attempted:Boolean=false)
 
 /** Each visible directory contains a committed manifest and immutable, private payloads.
  * Job state is replaced independently, so changing a priority never rewrites file data. */
@@ -254,7 +254,7 @@ class TransferQueue(private val app:SharingApplication) {
                     else {
                         reasons.value=reasons.value+(row.id to result.reason)
                         replace(row.copy(retryAt=System.currentTimeMillis()+waiting*(1L shl row.attempts.coerceAtMost(4)),
-                            attempts=(row.attempts+1).coerceAtMost(4),review=if(result.review)result.reason else ""))
+                            attempts=(row.attempts+1).coerceAtMost(4),deliveryAttempts=row.deliveryAttempts+(if(result.attempted)1 else 0),review=if(result.review)result.reason else ""))
                     }
                 } catch(e:CancellationException){
                     replace(row.copy(retryAt=System.currentTimeMillis()+waiting))

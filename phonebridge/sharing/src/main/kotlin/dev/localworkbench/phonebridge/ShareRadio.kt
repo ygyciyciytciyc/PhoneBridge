@@ -47,9 +47,10 @@ class ShareRadio(private val app: SharingApplication) {
             override fun onFailure(reason:Int){ if(wait.isActive)wait.resume(reason) }
         }) }
     }
-    suspend fun open(grant:ShareGrant,owner:Boolean,frequency:Int=0):ShareRoute = withContext(Dispatchers.Main.immediate) {
+    suspend fun open(grant:ShareGrant,owner:Boolean,frequency:Int=0,onRetry:()->Unit={}):ShareRoute = withContext(Dispatchers.Main.immediate) {
         val bands=if(grant.version>=3 && frequency==0)grant.bands and capabilities(app) else 0
-        for(band in order(bands)) {
+        for((index,band) in order(bands).withIndex()) {
+            if(index>0)onRetry()
             try { return@withContext attempt(grant,owner,frequency,band) }
             catch(e:Exception) {
                 currentCoroutineContext().ensureActive()

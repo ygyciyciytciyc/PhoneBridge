@@ -36,6 +36,8 @@ class FileSharing(private val app: SharingApplication) {
     private var offeringOverWifi = false
     private var backgroundRunning = false
     private var backgroundRequested = false
+    private var requestedRetry:TransferDetails?=null
+    private var queuedAttempts=0
     @Volatile private var queuedId=""
     val hasQueuedSelection get()=queuedId.isNotEmpty()
     private var dispatchingQueue=false
@@ -262,18 +264,19 @@ class FileSharing(private val app: SharingApplication) {
         val list=sources.map{(it.file ?: return).name to it.meta}
         val tmp=File(dir,"selection.tmp");tmp.writeText(wire.encodeToString(list));check(tmp.renameTo(File(dir,"selection.json")))
     }
-    fun retrySelection(wanted:List<FileMeta>):Boolean {
+    fun retrySelection(wanted:List<FileMeta>, previous:TransferDetails?=null):Boolean {
         if(hasQueuedSelection || ui.value.busy || reserving || wanted.size !in 1..app.prefs.value.fileLimit)return false
-        if(sources.map{it.meta}==wanted)return true
+        if(sources.map{it.meta}==wanted){requestedRetry=previous;return true}
         for(dir in folder.listFiles().orEmpty().filter{it.isDirectory}){
             val list=runCatching { wire.decodeFromString<List<Pair<String,FileMeta>>>(File(dir,"selection.json").readText()) }.getOrNull() ?:continue
             if(list.map{it.second}!=wanted || list.any{!validStageIndex(it.first) || File(dir,it.first).length()!=it.second.size || !File(dir,it.first).isFile}) continue
             if(staged!=null && staged!=dir)return false
-            staged=dir;sources=list.map{ShareSource(it.second,File(dir,it.first))};ui.update{it.copy(files=wanted,status="Choose a receiver to resume")};refresh();return true
+            requestedRetry=previous;staged=dir;sources=list.map{ShareSource(it.second,File(dir,it.first))};ui.update{it.copy(files=wanted,status="Choose a receiver to resume")};refresh();return true
         };return false
     }
     fun select(uris:List<Uri>,text:String?=null) {
         if(ui.value.busy || reserving || personalRadio || hasQueuedSelection)return
+        requestedRetry=null
         prepare?.cancel()
         staged?.deleteRecursively();sources=emptyList()
         val path=File(folder,UUID.randomUUID().toString());staged=path
@@ -295,7 +298,7 @@ class FileSharing(private val app: SharingApplication) {
         sources = sources.filterIndexed { index, _ -> index in indices };saveSelection()
         ui.update { it.copy(files = sources.map(ShareSource::meta)) }
     }
-    fun clear() { if(ui.value.busy || reserving || hasQueuedSelection)return;prepare?.cancel();staged?.deleteRecursively();staged=null;sources=emptyList()
+    fun clear() { if(ui.value.busy || reserving || hasQueuedSelection)return;requestedRetry=null;prepare?.cancel();staged?.deleteRecursively();staged=null;sources=emptyList()
         ui.value=ShareView(sequence=ui.value.sequence);refresh() }
     private fun queueRegular(target:QueueTarget):Boolean {
         if(hasQueuedSelection || !app.prefs.value.transferPolicy.queueSavedSends)return false
@@ -343,7 +346,7 @@ class FileSharing(private val app: SharingApplication) {
         val p=app.prefs.value
         queueUnavailable(row.target,p)?.let{return QueueResult(reason=it)}
         if(!row.target.trusted(p))return QueueResult(reason="The receiver is no longer paired",review=true)
-        queuedId=row.id;queueManuallyStopped=false;sources=payload;staged=null
+        queuedId=row.id;queuedAttempts=row.deliveryAttempts;queueManuallyStopped=false;sources=payload;staged=null
         ui.update{it.copy(files=payload.map(ShareSource::meta),status="Preparing queued transfer",method="")}
         val before=transfers.current.value?.id
         try {
@@ -365,7 +368,7 @@ class FileSharing(private val app: SharingApplication) {
             // A transfer that reached the data phase but lost its receipt may already be on the receiver.
             val review=queueManuallyStopped || !detail.contains("Waiting for an unmetered") && (detail.contains("verif",true) || detail.contains("declined",true) || detail.contains("could not accept",true) ||
                 detail.contains("file limit",true) || (record?.bytes ?: 0)>0)
-            return QueueResult(reason=detail,review=review)
+            return QueueResult(reason=detail,review=review,attempted=record!=null)
         } finally {
             withContext(NonCancellable){
                 val preflight=queuePreflight;queuePreflight=null
@@ -373,7 +376,7 @@ class FileSharing(private val app: SharingApplication) {
                 desktopWait?.cancelAndJoin()
                 val transfer=job
                 if(transfer?.isActive==true){stopTransfer();transfer.join()}
-                reserving=false;sources=emptyList();queuedId="";queueManuallyStopped=false
+                reserving=false;sources=emptyList();queuedId="";queuedAttempts=0;queueManuallyStopped=false
                 ui.update{it.copy(files=emptyList(),busy=false,connectingDesktop=false)}
                 refresh()
             }
@@ -419,6 +422,18 @@ class FileSharing(private val app: SharingApplication) {
             } else ui.update {it.copy(status="Verification settings were kept.")}
         }
     }
+    private fun beginTransfer(id:String, peer:String, sending:Boolean, files:List<FileMeta>) {
+        if(transfers.current.value?.let { it.id==id && it.finishedAt==0L }==true)return
+        transfers.begin(id,peer,sending,files)
+        if(sending) {
+            sources.forEach { transfers.probe.preparedHash(it.meta.size,it.preparedHashNanos) }
+            val prior=requestedRetry
+            if(hasQueuedSelection)transfers.probe.retry("Queued delivery",queuedAttempts)
+            else if(prior!=null && prior.peer==peer && prior.files==files)
+                transfers.probe.retry("Manual resume",1+(prior.diagnostics?.retries ?: 0))
+            requestedRetry=null
+        }
+    }
     private fun launchTransfer(peer:ShareContact?,g:ShareGrant,route:String,owner:Boolean,approved:Boolean=false,callLink:ShareRoute?=null,
         upload:List<FileMeta>?=null,desktopKey:String=if(peer==null)app.link.peerId else "") {
         val data=sources.toList()
@@ -428,7 +443,7 @@ class FileSharing(private val app: SharingApplication) {
             role=if(callLink?.owner ?: owner)"Wi-Fi host" else "Wi-Fi client",
             status=if(callLink != null && !owner)"Receiving from the desktop…" else if(callLink != null)"Sending on the desktop call connection…" else if(owner)"Starting sender’s Wi-Fi group…" else "Joining sender’s Wi-Fi group…") }
         val peerName = peer?.name ?: app.link.desktop?.shareName?.ifBlank { app.link.ui.value.peer } ?: app.link.ui.value.peer
-        transfers.begin(g.id, peerName, owner, if (owner) data.map { it.meta } else emptyList())
+        beginTransfer(g.id, peerName, owner, if (owner) data.map { it.meta } else emptyList())
         directory.stop()
         bluetooth.configure(emptyMap(), false)
         job=app.scope.launch {
@@ -447,7 +462,7 @@ class FileSharing(private val app: SharingApplication) {
                 } else {
                     val frequency = if (owner && route == "Paired PC" && g.bands==0) app.link.wifi.frequency else 0
                     app.link.wifi.yieldToFiles()
-                    radio.open(g,owner,frequency)
+                    radio.open(g,owner,frequency){transfers.probe.retry("Wi-Fi Direct band fallback")}
                 }
                 android.util.Log.i("PhoneBridgeFiles","file link method=$route role="+(if(link.owner)"owner" else "client")+" interface="+link.iface+" frequencyMHz="+link.mhz+" local="+link.local.hostAddress+" host="+link.host.hostAddress)
                 ui.update { it.copy(status=if(owner)"Sending files…" else "Receiving files…") }
@@ -458,8 +473,8 @@ class FileSharing(private val app: SharingApplication) {
                     {method->ui.update{it.copy(method=method,status=method)}},{runCatching{interrupt?.close()}},releaseNearby=::releaseTemporary) else null
                 webTransfer=web
                 val files=if(owner) {
-                    ShareStream.send(link,g,data,transfers::data,::progress,transfers::reuse,web){interrupt=it};data.map { it.meta }
-                } else ShareStream.receive(app,link,g,transfers::data,::progress,::permitted,transfers::reuse,web,upload,if(upload!=null)"pc/"+desktopKey else g.pin){interrupt=it}
+                    ShareStream.send(link,g,data,transfers::data,::progress,transfers::reuse,web,transfers.probe){interrupt=it};data.map { it.meta }
+                } else ShareStream.receive(app,link,g,transfers::data,::progress,::permitted,transfers::reuse,web,upload,if(upload!=null)"pc/"+desktopKey else g.pin,transfers.probe){interrupt=it}
                 success=true
                 ui.update { it.copy(bytes=files.sumOf { f->f.size },status=if(owner)"Sent "+count(files.size) else "Saved "+count(files.size)+" to your folders") }
                 android.util.Log.i("PhoneBridgeFiles","verified files="+files.size+" method=$route owner="+link.owner)
@@ -540,7 +555,7 @@ class FileSharing(private val app: SharingApplication) {
     private fun verifiedPeer(peer:String,id:String)=contacts().any{it.key==peer} || tapPeer?.let{it.id==id && it.peer.key==peer}==true
     private fun beginModern(id:String,peer:String,owner:Boolean,files:List<FileMeta>,method:String){
         reserving=true;ui.update{it.copy(busy=true,bytes=0,status="Waiting for approval or connection",method=method,role=if(owner)"Sender" else "Receiver")}
-        transfers.begin(id,peer,owner,files);activityStart();refresh()
+        beginTransfer(id,peer,owner,files);activityStart();refresh()
     }
     private fun finishModern(ok:Boolean,message:String,owner:Boolean){
         transfers.finish(ok,message);retireBackground()
@@ -607,8 +622,8 @@ class FileSharing(private val app: SharingApplication) {
             if(!verifiedPeer(keyId,offer.id) || (bg && !backgroundOkay(keyId)) || (!bg && !foreground))return
             if(!slow && app.prefs.value.phoneFileTransport.wantsBluetooth(bg))return
             if(slow){
-                ui.update{it.copy(status="Receiving files over Bluetooth…")};transfers.data(offer.files)
-                BluetoothFileData.receive(app,socket,ch,offer,::progress,transfers::reuse){verifiedPeer(keyId,offer.id) && (!bg || backgroundOkay(keyId))}
+                ui.update{it.copy(status="Receiving files over Bluetooth…")};transfers.probe.route("Bluetooth L2CAP");transfers.data(offer.files)
+                BluetoothFileData.receive(app,socket,ch,offer,::progress,transfers::reuse,transfers.probe){verifiedPeer(keyId,offer.id) && (!bg || backgroundOkay(keyId))}
                 ok=true;message="Saved "+count(offer.files.size)+" to your folders"
             }else{
                 fileBluetooth.timed(socket,6000){ch.text("joining/"+grant.id)}
@@ -650,8 +665,8 @@ class FileSharing(private val app: SharingApplication) {
                     if(tapped!=null){tapExpiry?.cancel();offerSave(peer)}
                     fileBluetooth.timed(socket,6000){ch.text("start/"+grant.id)}
                     if(slow){
-                        ui.update{it.copy(status="Sending files over Bluetooth…",method="Bluetooth")};transfers.data(offer.files)
-                        BluetoothFileData.send(socket,ch,grant.id,files,::progress,reply.size==4,transfers::reuse);ok=true;message="Sent "+count(files.size)
+                        ui.update{it.copy(status="Sending files over Bluetooth…",method="Bluetooth")};transfers.probe.route("Bluetooth L2CAP");transfers.data(offer.files)
+                        BluetoothFileData.send(socket,ch,grant.id,files,::progress,reply.size==4,transfers::reuse,transfers.probe);ok=true;message="Sent "+count(files.size)
                     }else{
                         check(fileBluetooth.timed(socket,8000){ch.text(128)}=="joining/"+grant.id)
                         fileBluetooth.timed(socket,3500){ch.text("switch/"+grant.id)}
@@ -712,20 +727,20 @@ class FileSharing(private val app: SharingApplication) {
         }
         val files=sources.toList()
         enhancedTransfer(name,files.map{it.meta},true) { api ->
-            api.upload(files,target,::progress)
+            api.upload(files,target,::progress,probe=transfers.probe)
         }
     }
     fun receiveEnhanced(offer:FileOffer) {
         if(!foreground || !accepting || sources.isNotEmpty() || app.enhanced.inbox.value?.offer?.id!=offer.id)return
         enhancedTransfer(offer.name,offer.files,false) { api ->
-            api.download(app,offer,::progress){app.prefs.value.enhancedFiles && app.prefs.value.filePeer==api.peer}
+            api.download(app,offer,::progress,transfers.probe){app.prefs.value.enhancedFiles && app.prefs.value.filePeer==api.peer}
         }
     }
     private fun enhancedTransfer(name:String,files:List<FileMeta>,sending:Boolean,body:suspend(FileEndpoint)->Unit) {
         if(!app.prefs.value.enhancedFiles || reserving || ui.value.busy || ui.value.preparing || personalRadio)return
         val id=UUID.randomUUID().toString()
         ui.update{it.copy(busy=true,bytes=0,method=if(app.enhanced.usb.port.value!=0)"USB cable" else "Local network",role="")}
-        transfers.begin(id,name,sending,files)
+        beginTransfer(id,name,sending,files)
         job=app.scope.launch {
             var success=false
             var detail="Transfer cancelled"
@@ -735,6 +750,7 @@ class FileSharing(private val app: SharingApplication) {
                 if(sending && hasQueuedSelection && queueBlocksMetered && api.wiredInterface?.let(app.link.wifi::meteredInterface)==true)
                     error("Waiting for an unmetered transfer connection")
                 check(allowed(sending,name,id)){"Verification incomplete"}
+                transfers.probe.route(api.path.name,api.path.iface,api.path.mhz ?: 0)
                 activityStart();transfers.data(files)
                 body(api)
                 success=true;detail=if(sending)"Receiver confirmed delivery" else "Saved "+count(files.size)+" to your folders"
@@ -853,9 +869,12 @@ class FileSharing(private val app: SharingApplication) {
                     launchTransfer(null,g,"Paired PC",false,approved=true,callLink=existing,upload=files,desktopKey=peer)
                     return@withLock true
                 }
-                desktopDownload=ShareDownloads(app,files,"pc/"+peer);desktopId=id;desktopPeer=peer;desktopPlanReply="accepted"
+                desktopId=id;desktopPeer=peer;desktopPlanReply="accepted"
                 ui.update { it.copy(busy=true,status="Receiving from "+app.link.ui.value.peer+"…",bytes=0,method="Paired PC",role="Wi-Fi client") }
                 transfers.begin(id, app.link.desktop?.shareName?.ifBlank { app.link.ui.value.peer } ?: app.link.ui.value.peer, false, files)
+                transfers.probe.route("Desktop control TCP",existing?.iface.orEmpty(),existing?.mhz?.takeIf{it>0} ?: app.link.wifi.frequency)
+                app.link.observeDesktopTransfer(transfers.probe)
+                desktopDownload=ShareDownloads(app,files,"pc/"+peer,transfers.probe)
                 transfers.data(files)
                 if(p.l("version")>=2){
                     val cursors=withContext(Dispatchers.IO){desktopDownload!!.prepare()};transfers.reuse(cursors)

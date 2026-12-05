@@ -1,7 +1,7 @@
 package dev.localworkbench.phonebridge
 
 import android.content.Context
-import android.os.SystemClock
+import androidx.core.content.edit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.Serializable
@@ -11,7 +11,8 @@ import java.util.Locale
 @Serializable data class TransferDetails(
     val id: String, val peer: String, val sending: Boolean, val files: List<FileMeta>,
     val stage: TransferStage = TransferStage.CONNECTING, val bytes: Long = 0,
-    val reusedBytes:Long=0, val skippedFiles:Int=0, val bitsPerSecond: Long = 0, val finishedAt: Long = 0, val message: String = ""
+    val reusedBytes:Long=0, val skippedFiles:Int=0, val bitsPerSecond: Long = 0, val finishedAt: Long = 0, val message: String = "",
+    val diagnostics: TransferDiagnostics? = null
 ) {
     val total get() = files.sumOf { it.size }
 }
@@ -45,40 +46,69 @@ class TransferProgress(private val app: SharingApplication) {
     }.getOrDefault(emptyList()))
     val current = MutableStateFlow<TransferDetails?>(null)
     private var ticker: Job? = null
-    private var rate: PayloadRate? = null
+    @Volatile var probe = TransferProbe()
+        private set
     @Volatile private var counted = 0L
 
     fun begin(id: String, peer: String, sending: Boolean, files: List<FileMeta>) {
+        // Bluetooth negotiation can hand the same delivery to the Wi-Fi engine.
+        if (current.value?.let { it.id == id && it.finishedAt == 0L } == true) return
         ticker?.cancel()
-        rate = null; counted = 0
-        current.value = TransferDetails(id, peer, sending, files)
-    }
-    fun data(files: List<FileMeta>) {
-        val start = SystemClock.elapsedRealtime()
-        counted = 0L // Each transport starts at its newly verified receiver offset.
-        rate = PayloadRate(start)
-        current.update { it?.copy(files = files, stage = TransferStage.TRANSFERRING) }
-        ticker?.cancel()
+        probe.close()
+        val session = TransferProbe()
+        probe = session
+        counted = 0
+        current.value = TransferDetails(id, peer, sending, files, diagnostics = session.sample())
         ticker = app.scope.launch {
-            while (isActive) {
+            var lastRoute: DiagnosticRoute? = null
+            var ticks = 0
+            while (isActive && probe === session) {
+                val route = session.route
+                if (route != lastRoute || ticks++ % 4 == 0) {
+                    val sensors = withContext(Dispatchers.IO) { phoneSensors(app, route) }
+                    session.sensors(route, sensors)
+                    lastRoute = route
+                }
+                val stats = session.sample()
+                current.update { record ->
+                    if (record?.id != id || record.finishedAt != 0L) record else
+                        record.copy(bytes = counted + record.reusedBytes,
+                            bitsPerSecond = stats.instantBps ?: 0, diagnostics = stats)
+                }
                 delay(500)
-                val bytes = counted
-                val speed = rate?.sample(bytes, SystemClock.elapsedRealtime()) ?: 0
-                current.update { it?.copy(bytes = bytes + it.reusedBytes, bitsPerSecond = speed) }
             }
         }
     }
-    fun reuse(plan:List<FileCursor>) { current.update { it?.copy(reusedBytes=plan.sumOf{c->c.offset},skippedFiles=plan.count{c->c.skip}) } }
-    fun count(bytes: Long) { counted = bytes }
+
+    fun data(files: List<FileMeta>) {
+        counted = 0
+        probe.startLeg()
+        current.update { it?.copy(files = files, stage = TransferStage.TRANSFERRING) }
+    }
+
+    fun reuse(plan: List<FileCursor>) {
+        current.update { it?.copy(reusedBytes = plan.sumOf { cursor -> cursor.offset },
+            skippedFiles = plan.count { cursor -> cursor.skip }) }
+    }
+
+    fun count(bytes: Long) {
+        counted = bytes
+        probe.count(bytes)
+    }
+
     fun finish(success: Boolean, message: String) {
-        ticker?.cancel(); ticker = null
+        ticker?.cancel()
+        ticker = null
         val before = current.value ?: return
+        if (before.finishedAt != 0L) return
+        probe.close()
+        val stats = probe.sample()
         val result = before.copy(stage = if (success) TransferStage.COMPLETE else TransferStage.STOPPED,
-            bytes = counted + before.reusedBytes, bitsPerSecond = rate?.average(counted, SystemClock.elapsedRealtime()) ?: 0L,
-            finishedAt = System.currentTimeMillis(), message = message)
-        current.value = result
+            bytes = counted + before.reusedBytes, bitsPerSecond = stats.sustainedBps ?: 0,
+            finishedAt = System.currentTimeMillis(), message = message, diagnostics = stats)
         val rows = (listOf(result) + recent.value.filterNot { it.id == result.id }).take(24)
+        saved.edit { putString("recent", wire.encodeToString(rows)) }
         recent.value = rows
-        saved.edit().putString("recent", wire.encodeToString(rows)).apply()
+        current.value = result
     }
 }

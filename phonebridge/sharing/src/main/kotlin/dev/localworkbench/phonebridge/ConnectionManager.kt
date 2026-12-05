@@ -13,9 +13,13 @@ import java.util.concurrent.ConcurrentHashMap
 
 fun CoroutineScope.launchMain(block: suspend CoroutineScope.() -> Unit) = launch(Dispatchers.Main.immediate,block=block)
 data class Link(val state: String = "Disconnected", val peer: String = "", val authenticated: Boolean = false,
-    val latency: Long? = null, val error: String = "")
+    val latency: Long? = null, val error: String = "", val jitter: Double? = null)
 class ConnectionManager(private val app: SharingApplication) {
     val ui = MutableStateFlow(Link())
+    @Volatile private var desktopSocket: java.net.Socket? = null
+    internal fun observeDesktopTransfer(probe: TransferProbe) {
+        if (authenticated) desktopSocket?.let { probe.attach(it) }
+    }
     private var socket: WebSocket? = null
     private var client: OkHttpClient? = null
     @Volatile private var generation = 0
@@ -78,9 +82,9 @@ class ConnectionManager(private val app: SharingApplication) {
     }
     private fun schedule(ms: Long) { retry?.cancel(); retry=app.scope.launch { delay(ms); if (running) open() } }
     private fun clear() {
-        generation++; authenticated=false; desktop=null; beatAt=0; statusAt=0; peerId=""; ping=null
+        generation++; desktopSocket=null; authenticated=false; desktop=null; beatAt=0; statusAt=0; peerId=""; ping=null
         app.recordBackups.disconnect()
-        ui.update { it.copy(authenticated=false,latency=null) }
+        ui.update { it.copy(authenticated=false,latency=null,jitter=null) }
         watchdog?.cancel(); socket?.cancel(); socket=null
         client?.connectionPool?.evictAll(); client?.dispatcher?.executorService?.shutdown(); client=null
         acks.values.forEach { it.complete(false) }; acks.clear()
@@ -100,12 +104,12 @@ class ConnectionManager(private val app: SharingApplication) {
         }
         val p=proposed.copy(host=route.host.hostAddress!!)
         connecting=p; val gen=generation
-        ui.update { it.copy(state="Connecting",peer=p.name,authenticated=false,latency=null,error="") }
-        val http=BridgeSecurity.client(p.pin, wifi.sockets(route)); client=http
+        ui.update { it.copy(state="Connecting",peer=p.name,authenticated=false,latency=null,jitter=null,error="") }
+        val http=BridgeSecurity.client(p.pin, wifi.sockets(route) { connected -> if (gen==generation) desktopSocket=connected }); client=http
         val url=HttpUrl.Builder().scheme("https").host(p.host).port(p.port).addPathSegment("bridge").build()
         fun fail(label: String) {
             if (gen!=generation) return
-            clear(); ui.update { it.copy(state="Disconnected",authenticated=false,latency=null,error=label) }
+            clear(); ui.update { it.copy(state="Disconnected",authenticated=false,latency=null,jitter=null,error=label) }
             if (running) {
                 // A paired station can finish associating just after the phone's last TLS attempt.
                 val maximum=if(wifi.route?.owner==true)5_000L else 60_000L
@@ -140,7 +144,16 @@ class ConnectionManager(private val app: SharingApplication) {
                         "desktop.heartbeat" -> {
                             val now=SystemClock.elapsedRealtime()
                             val match=ping?.takeIf { it.first==f.payload.s("echo") }
-                            if (match!=null) { beatAt=now;ping=null;ui.update { it.copy(latency=now-match.second) };app.refresh() }
+                            if (match!=null) {
+                                beatAt=now;ping=null
+                                val rtt=now-match.second
+                                ui.update { previous ->
+                                    val delta=previous.latency?.let { kotlin.math.abs(rtt-it).toDouble() }
+                                    val jitter=if(delta==null) null else previous.jitter?.let { (it*3+delta)/4 } ?: delta
+                                    previous.copy(latency=rtt,jitter=jitter)
+                                }
+                                app.refresh()
+                            }
                             if (f.ack) send(ProtocolManager.reply(f,true))
                         }
                         "backup.record.request" -> app.recordBackups.request(f.payload,p.id,gen)

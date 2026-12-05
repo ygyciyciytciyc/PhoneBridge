@@ -50,6 +50,15 @@ import java.security.MessageDigest
             if(it.moveToFirst())android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI,it.getLong(0)) else null
         }
         check(lookup()==null){"Choose a fresh synthetic filename"}
+        fun verifyMetrics(record:TransferDetails) {
+            val stats=requireNotNull(record.diagnostics)
+            assertEquals(size,stats.payloadBytes)
+            check((stats.sustainedBps ?: 0)>0 && (stats.hashBps ?: 0)>0)
+            check((if(record.sending)stats.readBps else stats.writeBps)?.let{it>0}==true)
+            if(direct)check(stats.frequencyMhz!=null && stats.retransmissions!=null && stats.rttUs!=null && stats.jitterUs!=null)
+            else check(stats.transport=="Bluetooth L2CAP" && stats.retransmissions==null)
+            check(stats.batteryC!=null)
+        }
         var source:android.net.Uri?=null
         val activity=ins.startActivitySync(Intent(app,ShareExperienceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ShareExperienceActivity
         val marker="PhoneBridgeBGTest"
@@ -79,7 +88,7 @@ import java.security.MessageDigest
                         check(!activity.resumed){"Receiving opened the main Share screen"}
                         if(live?.id==d.id && live.stage==TransferStage.TRANSFERRING && live.bytes>0)sawProgress=true
                         if(live?.id==d.id && live.finishedAt!=0L){
-                            check(live.stage==TransferStage.COMPLETE){live.message};check(live.bytes==size && live.reusedBytes==0L);break
+                            check(live.stage==TransferStage.COMPLETE){live.message};check(live.bytes==size && live.reusedBytes==0L);verifyMetrics(live);break
                         }
                         delay(75)
                     }
@@ -111,7 +120,7 @@ import java.security.MessageDigest
                 withTimeout(45_000){while(!withContext(Dispatchers.Main){app.sharing.bluetoothReachable(peer.key)})delay(200)}
                 withContext(Dispatchers.Main){app.sharing.sendSaved(peer)}
                 val end=withTimeout(if(large)3_000_000L else 145_000L){app.sharing.transfers.current.filterNotNull().first{it.files.any{f->f.name==name} && it.finishedAt!=0L}}
-                check(end.stage==TransferStage.COMPLETE){end.message};check(end.bytes==size && end.reusedBytes==0L);assertEquals(sha,end.files.single().hash)
+                check(end.stage==TransferStage.COMPLETE){end.message};check(end.bytes==size && end.reusedBytes==0L);assertEquals(sha,end.files.single().hash);verifyMetrics(end)
                 check(app.sharing.ui.value.method==expectedMethod)
                 if(!direct)check(before==wifi() && original==net.activeNetwork){"Default or infrastructure WLAN changed"}
                 android.util.Log.i(marker,"PASS sender bytes="+size+" role="+app.sharing.ui.value.role+" payloadBps="+end.bitsPerSecond+" SHA256 "+sha+" WLAN count="+before.size)
@@ -119,6 +128,8 @@ import java.security.MessageDigest
         }}finally{runBlocking{
             withContext(Dispatchers.Main){if(app.sharing.ui.value.busy)app.sharing.cancel()}
             app.settings.edit {it.copy(backgroundFiles=p.backgroundFiles,verifyBackgroundFiles=p.verifyBackgroundFiles,phoneFileTransport=p.phoneFileTransport)}
+            // Instrumentation kills this process after the test returns. Flush the pending Android preference write.
+            withContext(Dispatchers.IO) { check(app.getSharedPreferences("file-transfer-history",0).edit().commit()) }
             source?.let{app.contentResolver.delete(it,null,null)}
             lookup()?.let{u->val same=sha.isNotEmpty() && fileHash(u)==sha
                 if(same)app.contentResolver.delete(u,null,null)}

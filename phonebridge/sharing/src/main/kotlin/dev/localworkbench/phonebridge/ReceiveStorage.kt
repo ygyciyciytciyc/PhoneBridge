@@ -35,14 +35,14 @@ fun validateCursors(files:List<FileMeta>,plan:List<FileCursor>):List<FileCursor>
     require(files.size==plan.size && files.zip(plan).all{(f,c)->c.offset in 0..f.size && (!c.skip || c.offset==f.size)})
     return plan
 }
-internal fun InputStream.shareDigest():String {
+internal fun InputStream.shareDigest(probe:TransferProbe?=null):String {
     val h=MessageDigest.getInstance("SHA-256");val buf=ByteArray(512*1024)
-    while(true){val n=read(buf);if(n<0)break;h.update(buf,0,n)}
+    while(true){val n=readPayload(buf,buf.size,probe);if(n<0)break;h.hashPayload(buf,n,probe)}
     return h.digest().hexShare()
 }
 
 /** Private ledger. A pending MediaStore row can only be opened by its owner. No path or URI is accepted from a peer. */
-class ShareDownloads(private val ctx:Context,val files:List<FileMeta>, private val peer:String=""):AutoCloseable {
+class ShareDownloads(private val ctx:Context,val files:List<FileMeta>, private val peer:String="", private val probe:TransferProbe?=null):AutoCloseable {
     private val resolver=ctx.contentResolver
     private val ledger=ctx.getSharedPreferences("received-files-v2",Context.MODE_PRIVATE)
     private val prefs=(ctx.applicationContext as? SharingApplication)?.prefs?.value ?: Prefs()
@@ -65,7 +65,7 @@ class ShareDownloads(private val ctx:Context,val files:List<FileMeta>, private v
     private fun done(f:FileMeta,h:String):Uri? {
         if(!prefs.skipIdenticalFiles)return null
         val k=doneKey(f,h);val u=uri(k)
-        if(u!=null && length(u)==f.size && runCatching { resolver.openInputStream(u)!!.use { it.shareDigest()==h } }.getOrDefault(false))return u
+        if(u!=null && length(u)==f.size && runCatching { resolver.openInputStream(u)!!.use { it.shareDigest(probe)==h } }.getOrDefault(false))return u
         if(u!=null)ledger.edit().remove(k).apply()
         // Previous releases received into this one folder. Never scan the user's gallery or other downloads.
         val coll=MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -73,7 +73,7 @@ class ShareDownloads(private val ctx:Context,val files:List<FileMeta>, private v
             arrayOf("Download/PhoneBridge/",f.size.toString(),ctx.packageName),null)?.use{c->
             while(c.moveToNext()){
                 val candidate=android.content.ContentUris.withAppendedId(coll,c.getLong(0))
-                val match=runCatching{resolver.openInputStream(candidate)!!.use{it.shareDigest()==h}}.getOrDefault(false)
+                val match=runCatching{resolver.openInputStream(candidate)!!.use{it.shareDigest(probe)==h}}.getOrDefault(false)
                 if(match){ledger.edit().putString(k,candidate.toString()).apply();return@use candidate}
             };null
         }
@@ -119,7 +119,7 @@ class ShareDownloads(private val ctx:Context,val files:List<FileMeta>, private v
         }
         if(offset>0)resolver.openInputStream(u)!!.use{input->
             var left=offset;val buf=ByteArray(512*1024)
-            while(left>0){val n=input.read(buf,0,minOf(left,buf.size.toLong()).toInt());if(n<=0)throw EOFException();hash.update(buf,0,n);left-=n}
+            while(left>0){val n=input.readPayload(buf,minOf(left,buf.size.toLong()).toInt(),probe);if(n<=0)throw EOFException();hash.hashPayload(buf,n,probe);left-=n}
         }
         return ParcelFileDescriptor.AutoCloseOutputStream(resolver.openFileDescriptor(u,"rw")!!).also{
             try{check(it.channel.size()==offset);it.channel.position(offset);out=it}catch(e:Throwable){it.close();throw e}
@@ -127,12 +127,14 @@ class ShareDownloads(private val ctx:Context,val files:List<FileMeta>, private v
     }
     fun write(data:ByteArray,count:Int=data.size) {
         require(index<files.size && !plan[index].skip && count in 0..data.size && count.toLong()<=files[index].size-offset)
-        open().write(data,0,count);hash.update(data,0,count);offset+=count
+        val stream=open()
+        if(probe==null)stream.write(data,0,count) else probe.write(stream,data,count)
+        hash.hashPayload(data,count,probe);offset+=count
     }
     fun finish(expected:String) {
         require(index<files.size && offset==files[index].size && expected.matches(hex) && (files[index].hash.isEmpty() || files[index].hash==expected))
         if(!plan[index].skip){
-            open().use{it.fd.sync()};out=null
+            open().use{if(probe==null)it.fd.sync() else probe.sync(it.fd::sync)};out=null
             if(hash.digest().hexShare()!=expected){removePending(rows[index]);partialKeys[index]?.let{ledger.edit().remove(it).apply()};error("File checksum mismatch. Retry to receive a fresh copy.")}
         }
         hashes[index]=expected;hash=MessageDigest.getInstance("SHA-256");index++;offset=plan.getOrNull(index)?.offset ?: 0L

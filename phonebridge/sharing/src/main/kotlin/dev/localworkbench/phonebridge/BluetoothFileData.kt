@@ -14,13 +14,13 @@ internal object BluetoothFileData {
         try { withContext(Dispatchers.IO){ block { last.set(android.os.SystemClock.elapsedRealtime()) } } }
         finally {watchdog.cancel()}
     }
-    suspend fun send(socket:BluetoothSocket,ch:SavedFileChannel,id:String,files:List<ShareSource>,progress:(Long)->Unit,resume:Boolean=false,reused:(List<FileCursor>)->Unit={})=active(socket) { beat->
+    suspend fun send(socket:BluetoothSocket,ch:SavedFileChannel,id:String,files:List<ShareSource>,progress:(Long)->Unit,resume:Boolean=false,reused:(List<FileCursor>)->Unit={},probe:TransferProbe?=null)=active(socket) { beat->
         val manifest=files.map{it.meta};val plan=if(resume)validateCursors(manifest,wire.decodeFromString<List<FileCursor>>(ch.readMetadata(CURSOR_BYTES))) else manifest.map{FileCursor()}
         withContext(Dispatchers.Main.immediate){reused(plan)};beat()
         var count=0L;val buf=ByteArray(SavedFileChannel.CHUNK)
         for((i,file) in files.withIndex())file.open(plan[i].offset).use { input->
             var remaining=file.meta.size-plan[i].offset
-            while(remaining>0){currentCoroutineContext().ensureActive();val n=input.read(buf,0,minOf(remaining,buf.size.toLong()).toInt());if(n<0)throw IOException("Source file changed")
+            while(remaining>0){currentCoroutineContext().ensureActive();val n=input.readPayload(buf,minOf(remaining,buf.size.toLong()).toInt(),probe);if(n<0)throw IOException("Source file changed")
                 ch.write(buf,n);beat();remaining-=n;count+=n;progress(count)}
             check(input.read()==-1){"Source file changed"}
         }
@@ -28,8 +28,8 @@ internal object BluetoothFileData {
         runCatching { ch.text("ack/"+id) };Unit
     }
     suspend fun receive(app:Context,socket:BluetoothSocket,ch:SavedFileChannel,offer:SavedFileOffer,progress:(Long)->Unit,
-                        reused:(List<FileCursor>)->Unit={},stillAllowed:suspend ()->Boolean)=active(socket) { beat->
-        ShareDownloads(app,offer.files,offer.pin).use { downloads->
+                        reused:(List<FileCursor>)->Unit={},probe:TransferProbe?=null,stillAllowed:suspend ()->Boolean)=active(socket) { beat->
+        ShareDownloads(app,offer.files,offer.pin,probe).use { downloads->
             val plan=if(offer.version>=2)downloads.prepare() else offer.files.map{FileCursor()}
             if(offer.version>=2)ch.writeMetadata(wire.encodeToString(plan),CURSOR_BYTES);beat();withContext(Dispatchers.Main.immediate){reused(plan)}
             var bytes=0L

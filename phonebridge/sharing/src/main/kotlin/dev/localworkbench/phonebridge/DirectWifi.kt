@@ -604,7 +604,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
                     clientAddress(it.address.hostAddress.orEmpty(), it.networkPrefixLength.toInt())
                 }?.address }.getOrNull()
                 val link = if (info?.groupFormed == true && !info.isGroupOwner &&
-                    host?.hostAddress == HOST && local != null) ShareRoute(false, iface, local, host) else null
+                    host?.hostAddress == HOST && local != null) ShareRoute(false, iface, local, host, group.frequency) else null
                 candidateOwner = if (link != null && (group.networkName == savedGroupName(false) || group.networkName == sharedGroup()?.groupName)) group.owner?.deviceAddress.orEmpty() else ""
                 publish(link, group.frequency)
             }
@@ -621,7 +621,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
     }
 
     /** Android also supports local-only P2P groups without a ConnectivityManager Network. */
-    fun sockets(selected: ShareRoute): SocketFactory = boundSockets(selected) { route == selected }
+    fun sockets(selected: ShareRoute, opened: (Socket) -> Unit = {}): SocketFactory = boundSockets(selected, opened) { route == selected }
 
     /** USB tethering is a downstream interface and may not have a ConnectivityManager Network. */
     @Suppress("DEPRECATION")
@@ -646,7 +646,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
     }
     fun wiredSockets(selected: ShareRoute): SocketFactory = boundSockets(selected) { wiredRoute(selected.host) == selected }
 
-    private fun boundSockets(selected: ShareRoute, current: () -> Boolean): SocketFactory = object : SocketFactory() {
+    private fun boundSockets(selected: ShareRoute, opened: (Socket) -> Unit = {}, current: () -> Boolean): SocketFactory = object : SocketFactory() {
         override fun createSocket(): Socket {
             if (!current()) throw IOException("The selected connection changed")
             val socket = Socket()
@@ -654,6 +654,7 @@ class DirectWifi(private val app: SharingApplication, private val changed: (Bool
                 @Suppress("DEPRECATION")
                 cm.allNetworks.firstOrNull { cm.getLinkProperties(it)?.interfaceName == selected.iface }?.bindSocket(socket)
                 socket.bind(InetSocketAddress(selected.local, 0))
+                opened(socket)
                 return socket
             } catch (e: Exception) { socket.close(); throw e }
         }

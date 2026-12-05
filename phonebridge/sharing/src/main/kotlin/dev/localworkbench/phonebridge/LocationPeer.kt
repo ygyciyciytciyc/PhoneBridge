@@ -141,14 +141,20 @@ class LocationPeer(context: Context, private val scope: CoroutineScope,
         if(value.state()==DataChannel.State.OPEN){open();flushRoutes()}
     }
     /** Return transport and candidate types only. Do not retain IP addresses, ports or SDP. */
-    suspend fun pathTypes():Pair<String,String>?=withTimeoutOrNull(2500) {
+    private suspend fun <T> selectedPath(read: (org.webrtc.RTCStats, org.webrtc.RTCStats?) -> T?): T? = withTimeoutOrNull(2500) {
         suspendCancellableCoroutine { wait -> pc.getStats { report ->
             val rows=report.statsMap
             val selected=rows.values.firstOrNull { it.type=="transport" }?.members?.get("selectedCandidatePairId")?.toString()?.let(rows::get)
                 ?:rows.values.firstOrNull { it.type=="candidate-pair" && it.members["state"]=="succeeded" && it.members["nominated"]==true }
             val local=selected?.members?.get("localCandidateId")?.toString()?.let(rows::get)
-            if(wait.isActive)wait.resume(local?.let { (it.members["networkType"]?.toString() ?: "unknown") to (it.members["candidateType"]?.toString() ?: "unknown") })
+            if(wait.isActive)wait.resume(selected?.let { read(it, local) })
         } }
+    }
+    suspend fun pathTypes(): Pair<String,String>? = selectedPath { _, local ->
+        local?.let { (it.members["networkType"]?.toString() ?: "unknown") to (it.members["candidateType"]?.toString() ?: "unknown") }
+    }
+    suspend fun roundTripMicros(): Long? = selectedPath { pair, _ ->
+        (pair.members["currentRoundTripTime"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it > 0 }?.let { (it * 1_000_000).toLong() }
     }
     @Synchronized fun sendBinary(bytes:ByteArray,off:Int,n:Int):Boolean {
         val ch=channel ?:return false

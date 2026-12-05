@@ -23,7 +23,12 @@ class LocalDialerTest {
             scenario.onActivity { bridge = it.app }
             runBlocking {
                 withContext(Dispatchers.Main.immediate) {
-                    withTimeout(45000) { bridge.localDialer.ready.first { it } }
+                    val prefs = bridge.loadedPrefs()
+                    check(prefs.enabled && prefs.calls && prefs.desktopMode) { "Enable paired desktop call integration for this fixture" }
+                    bridge.link.start(prefs.active)
+                    if (!bridge.link.authenticated) bridge.link.wifi.requestSavedDesktop(prefs.active)
+                    withTimeout(150_000) { bridge.link.ui.first { it.authenticated } }
+                    withTimeout(45_000) { bridge.localDialer.ready.first { it } }
                     assertEquals("accepted", bridge.localDialer.execute(Frame("device.dialer.probe")))
                     val stale = Frame("call.mute", obj("callId" to UUID.randomUUID().toString(), "muted" to true))
                     assertEquals("Call has ended", bridge.localDialer.execute(stale))

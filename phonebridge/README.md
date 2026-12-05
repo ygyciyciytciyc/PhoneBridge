@@ -39,6 +39,28 @@ For desktop sharing, open the same popup and choose **Sharing** below **Settings
 
 The desktop retains the eight call previews, its dial pad and per-number preferences. Foreground service recovery, heartbeats, signed peer challenges and acknowledged messages run inside the installed application. The phone's local network permission controls access. USB ADB is used for development and physical verification.
 
+## Transfer and connection diagnostics
+
+Open **Transfers → Diagnostics** in Companion’s share screen or in PhoneBridge Share. With a paired desktop connected, the idle dashboard shows heartbeat latency and jitter alongside the control socket’s TCP measurements. It also shows Wi-Fi frequency, signal strength, battery temperature and Android thermal pressure. During a delivery, open **Diagnostics** from the transfer screen. The last 24 transfer records can retain their final readings.
+
+The throughput plot samples newly transmitted payload every half second. The sustained rate divides payload bytes by elapsed time starting at the first data phase. It includes stalls, handoffs and receipt waits. Verified resume offsets and identical files add zero bytes. The socket counters cover retransmitted TCP segments on this phone, smoothed round-trip time and TCP round-trip variation. Internet handoffs use the selected WebRTC candidate pair for latency and changes between RTT samples. Bluetooth and USB accessory transfers show the measurements available for their transport.
+
+Disk read, disk write and SHA-256 rates use the bytes and elapsed work time from local file or document-provider operations. The write rate includes the receiver’s file sync. The dashboard identifies retry reasons and estimates a bottleneck when the readings show thermal pressure, connection recovery, a weak radio link or a local processing limit. Android and driver availability vary by interface. A missing measurement appears as **Unavailable**. A reported zero retransmission count means the kernel measured zero.
+
+The USB Galaxy S26 Ultra sent a generated 32 MiB file to the S24 FE over a 5,180 MHz Wi-Fi Direct group. Both endpoints stored the same SHA-256. The sender measured 313.2 Mbit/s sustained, a 25.8 ms TCP round-trip time, 7.2 ms of RTT variation, three retransmitted segments and zero transfer retries. Its battery sensor reported 32.0 °C. Neither handset exposed RSSI on that P2P interface. The reverse saved-device test verified 12 files, the physical NFC tap initiated a three-file transfer and the paired desktop exchanged eight files in each direction.
+
+A separate 16 MiB transfer resumed from a verified 512 KiB offset after an interruption. Resending the completed file transferred zero payload bytes.
+
+With the matching debug and instrumentation APKs installed, these commands exercise the same hardware paths from this directory.
+
+```fish
+python3 -B tools/verify_background_files.py --receiver s24 --wifi-direct --bytes 33554432
+python3 -B tools/verify_file_batch.py --count 12 --transport direct
+python3 -B tools/verify_file_batch.py --count 3 --transport nfc
+python3 -B tools/verify_desktop_batch.py --count 8
+python3 -B tools/verify_phone_resume.py
+```
+
 ## Remote phone control
 
 1. Connect Companion to its saved desktop over Wi-Fi Direct. On the phone, open **Remote control**. Turn on **Playback audio** or **Remote input** for this session if desired. Android asks for audio permission and offers a separate **PhoneBridge remote input** accessibility service.
@@ -67,7 +89,7 @@ To pin a particular phone to PC devices, use `pactl list short sources` and `pac
 
 ## Development environment
 
-The source is derived from the workstation's verified official Android CLI `empty-activity` project. Companion and Share have separate application IDs and share the Gradle project in this directory. The toolchain uses the checked-in Gradle 9.4.1 wrapper, AGP 9.2.1, Kotlin and Compose compiler 2.4.21, Compose BOM 2026.09.00, Material 3, OpenJDK 17 and Android Build Tools 37.0.0. The app targets API 37.0 and requires API 35 or newer. The dependency catalog also pins OkHttp, Coroutines, Serialization, Room, KSP, DataStore and libphonenumber.
+The source is derived from the workstation's verified official Android CLI `empty-activity` project. Companion and Share have separate application IDs and share the Gradle project in this directory. The toolchain uses the checked-in Gradle 9.4.1 wrapper, AGP 9.2.1, Kotlin and Compose compiler 2.4.21, Compose BOM 2026.09.00, Material 3, OpenJDK 17 and Android Build Tools 37.0.0. The app targets API 37.0 and requires API 35 or newer. The shared transfer library builds its socket telemetry with Android NDK r28c (28.2.13676358). Install it with `android sdk install ndk/28.2.13676358`. The dependency catalog also pins OkHttp, Coroutines, Serialization, Room, KSP, DataStore and libphonenumber.
 
 The machine used for verification has a Ryzen 9 7900 and 93 GiB RAM. Gradle has an 8 GiB heap, eight workers, parallel builds, and build and configuration caches. The Kotlin daemon has a 3 GiB heap. The persistent Fish configuration selects the full OpenJDK 17 installation and the Android SDK.
 

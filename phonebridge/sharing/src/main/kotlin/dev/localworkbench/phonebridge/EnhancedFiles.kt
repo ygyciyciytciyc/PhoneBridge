@@ -60,7 +60,12 @@ class EnhancedFiles(private val app:SharingApplication) {
                 wired != null -> app.link.wifi.wiredSockets(wired)
                 else -> javax.net.SocketFactory.getDefault() // Loopback endpoint of the USB accessory.
             }
-            current=FileEndpoint(pc,addr,port,BridgeSecurity.client(pc.pin,sockets),wired?.iface)
+            val path = when {
+                bound != null -> DiagnosticRoute("Wi-Fi Direct HTTPS",bound.iface,bound.mhz.takeIf { it > 0 } ?: app.link.wifi.frequency.takeIf { it > 0 })
+                wired != null -> DiagnosticRoute("Wired HTTPS",wired.iface)
+                else -> DiagnosticRoute("USB accessory")
+            }
+            current=FileEndpoint(pc,addr,port,BridgeSecurity.client(pc.pin,sockets),wired?.iface,path)
             connection=key
         }
         return requireNotNull(current)
@@ -76,10 +81,20 @@ class EnhancedFiles(private val app:SharingApplication) {
     }
 }
 
-class FileEndpoint(val peer:Peer, address:InetAddress, port:Int, base:OkHttpClient, val wiredInterface:String?=null) {
+class FileEndpoint internal constructor(val peer:Peer, address:InetAddress, port:Int, base:OkHttpClient, val wiredInterface:String?, internal val path:DiagnosticRoute) {
+    constructor(peer:Peer,address:InetAddress,port:Int,base:OkHttpClient,wiredInterface:String?=null) :
+        this(peer,address,port,base,wiredInterface,DiagnosticRoute(if(wiredInterface==null)"HTTPS" else "Wired HTTPS",wiredInterface.orEmpty()))
     constructor(peer:Peer,address:InetAddress,port:Int) : this(peer,address,port,BridgeSecurity.client(peer.pin))
     private val http=base.newBuilder().retryOnConnectionFailure(false).readTimeout(2,TimeUnit.MINUTES)
-        .writeTimeout(2,TimeUnit.MINUTES).build()
+        .writeTimeout(2,TimeUnit.MINUTES)
+        .eventListenerFactory { call ->
+            val meter = call.request().tag(TransferProbe::class.java)
+            if (meter == null || path.name == "USB accessory") EventListener.NONE else object : EventListener() {
+                private var watched: Closeable? = null
+                override fun connectionAcquired(call: Call, connection: Connection) { watched = meter.attach(connection.socket()) }
+                override fun connectionReleased(call: Call, connection: Connection) { watched?.close(); watched = null }
+            }
+        }.build()
     private val url=HttpUrl.Builder().scheme("https").host(requireNotNull(address.hostAddress)).port(port).build()
     private val auth="Bearer "+b64(ShareKeys.mac(ShareKeys.raw(peer.discoveryKey),"enhanced desktop access"))
     fun close(){http.dispatcher.cancelAll();http.connectionPool.evictAll()}
@@ -109,10 +124,10 @@ class FileEndpoint(val peer:Peer, address:InetAddress, port:Int, base:OkHttpClie
         }
     }
     // The desktop remembers the result, so retrying the acknowledgment cannot create another copy.
-    private suspend fun acknowledge(path:String,id:String) {
+    private suspend fun acknowledge(path:String,id:String,probe:TransferProbe?) {
         val data=obj("id" to id)
         try { post(path,data) }
-        catch(first:IOException) { delay(300); post(path,data) }
+        catch(first:IOException) { delay(300); probe?.retry("Delivery acknowledgment"); post(path,data) }
     }
     private suspend fun abandon(id:String) {
         withContext(NonCancellable){withTimeoutOrNull(2500){runCatching{post("cancel",obj("id" to id))}}}
@@ -125,7 +140,7 @@ class FileEndpoint(val peer:Peer, address:InetAddress, port:Int, base:OkHttpClie
         val lanes=Semaphore(4)
         (0 until count).map{index->async{lanes.withPermit{block(index)}}}.awaitAll()
     }
-    suspend fun upload(files:List<ShareSource>,target:String,progress:(Long)->Unit,sync:JsonObject?=null) {
+    suspend fun upload(files:List<ShareSource>,target:String,progress:(Long)->Unit,sync:JsonObject?=null,probe:TransferProbe?=null) {
         val metadata=files.map{it.meta}
         val id=post("offer",obj("target" to target,"files" to wire.encodeToJsonElement(metadata),"sync" to sync)).s("id")
         UUID.fromString(id)
@@ -140,16 +155,16 @@ class FileEndpoint(val peer:Peer, address:InetAddress, port:Int, base:OkHttpClie
                     override fun writeTo(sink:BufferedSink){
                         try { file.open().use{src->
                             val buf=ByteArray(128*1024);var left=file.meta.size
-                            while(left>0){val n=src.read(buf,0,minOf(left,buf.size.toLong()).toInt())
+                            while(left>0){val n=src.readPayload(buf,minOf(left,buf.size.toLong()).toInt(),probe)
                                 if(n<=0)throw EOFException("Source file changed")
                                 sink.write(buf,0,n);left-=n;done.add(n)}
                             if(src.read()!=-1)throw IOException("Source file changed")
                         } } catch(e:RuntimeException){throw IOException("Cannot read the selected document",e)}
                     }
                 }
-                execute(request("file/$id/$index").put(body).build()){}
+                execute(request("file/$id/$index").tag(TransferProbe::class.java,probe).put(body).build()){}
             }
-            acknowledge("commit",id)
+            acknowledge("commit",id,probe)
             if(target!="desktop")while(true){
                 val result=post("status",obj("id" to id))
                 when(result.s("state")){
@@ -163,18 +178,19 @@ class FileEndpoint(val peer:Peer, address:InetAddress, port:Int, base:OkHttpClie
             throw e
         }
     }
-    suspend fun download(app:SharingApplication,offer:FileOffer,progress:(Long)->Unit,allowed:()->Boolean) {
+    suspend fun download(app:SharingApplication,offer:FileOffer,progress:(Long)->Unit,allowed:()->Boolean) = download(app,offer,progress,null,allowed)
+    suspend fun download(app:SharingApplication,offer:FileOffer,progress:(Long)->Unit,probe:TransferProbe?,allowed:()->Boolean) {
         checkManifest(offer.files,app.loadedPrefs().fileLimit)
         require(offer.files.all{it.hash.matches(Regex("[a-f0-9]{64}"))})
         checkReceiveSpace(app.prefs.value.transferPolicy,offer.files.sumOf{it.size})
         val done=BatchProgress(progress)
         // Each stream has its own pending MediaStore row. Publish only after all streams verify.
-        val downloads=offer.files.map{ShareDownloads(app,listOf(it))}
+        val downloads=offer.files.map{ShareDownloads(app,listOf(it),probe=probe)}
         var saved=false
         try {
             transferFiles(offer.files.size){index->
                 val f=offer.files[index];val dest=downloads[index]
-                execute(request("file/"+offer.id+"/"+index).get().build()){body->
+                execute(request("file/"+offer.id+"/"+index).tag(TransferProbe::class.java,probe).get().build()){body->
                     require(body.contentLength()==f.size)
                     val input=body.byteStream();val buf=ByteArray(128*1024)
                     var left=f.size
@@ -187,7 +203,7 @@ class FileEndpoint(val peer:Peer, address:InetAddress, port:Int, base:OkHttpClie
             check(allowed()){"Receiving permission was withdrawn"}
             withContext(Dispatchers.IO){downloads.forEach{it.commit()}}
             saved=true
-            acknowledge("receipt",offer.id)
+            acknowledge("receipt",offer.id,probe)
         } catch(e:Throwable){
             if(!saved)abandon(offer.id)
             throw e

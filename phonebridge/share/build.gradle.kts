@@ -25,6 +25,8 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.json)
     implementation(libs.coroutines)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test)
     androidTestImplementation(libs.test.android.junit)
     androidTestImplementation(libs.test.runner)
 }

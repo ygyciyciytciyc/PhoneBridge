@@ -12,10 +12,11 @@ from verify_background_files import usb
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--count',type=int,default=100,choices=range(1,2049),metavar='1..2048')
-    parser.add_argument('--transport',choices=('direct','bluetooth'),default='direct')
+    parser.add_argument('--transport',choices=('direct','bluetooth','nfc'),default='direct')
     parser.add_argument('--queued',action='store_true',help='Schedule the sender through the persistent transfer queue')
     parser.add_argument('--overnight',action='store_true',help='Use the background scheduler within a temporary local overnight window')
     opt=parser.parse_args()
+    if opt.transport=='nfc' and opt.queued:parser.error('NFC needs both sharing screens in the foreground')
     if opt.overnight and not opt.queued:parser.error('--overnight requires --queued')
     phones=usb(); tag=str(uuid.uuid4()); prefix='dev.localworkbench.phonebridge.share.'
     def run(role,test,params):
@@ -42,6 +43,13 @@ def main():
             time.sleep(.25)
         else:raise RuntimeError('The fixture receiver did not become ready')
         tx=pool.submit(test,'s24','s26')
+        if opt.transport=='nfc':
+            while not tx.done():
+                log=sp.check_output(['adb','-s',phones['s24'][0],'logcat','-b','main','-d','-s','PBBatchTest:I','*:S'],text=True)
+                if 'NFC sender ready PB-batch-'+tag in log:
+                    print('Both sharing screens are ready. Touch the backs of the phones together.',flush=True)
+                    break
+                time.sleep(.3)
         try:sent=tx.result()
         except Exception:
             sn,pkg=phones['s26']

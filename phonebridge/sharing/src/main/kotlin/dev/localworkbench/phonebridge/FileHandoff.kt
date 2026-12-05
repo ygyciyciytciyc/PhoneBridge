@@ -102,7 +102,7 @@ class FileHandoff(private val app:SharingApplication,val grant:ShareGrant,privat
             if(m.l("round")>=e && pending.size<30)pending+=m
         };@Suppress("UNREACHABLE_CODE") error("No reply")
     }
-    suspend fun <T> continueTransfer(block:suspend(DataInputStream,DataOutputStream)->T):T=withContext(Dispatchers.IO){
+    suspend fun <T> continueTransfer(probe:TransferProbe?=null,block:suspend(DataInputStream,DataOutputStream)->T):T=withContext(Dispatchers.IO){
         local=false;watcher?.cancel();checkLive()
         withContext(Dispatchers.Main.immediate){change("Preparing internet P2P");app.fileNetworks.notice("Wi-Fi Direct disconnected. Preparing a direct internet connection.")}
         // Restore ordinary WLAN early for an owned temporary group. A shared desktop call group has no release callback.
@@ -114,9 +114,13 @@ class FileHandoff(private val app:SharingApplication,val grant:ShareGrant,privat
         var previous:Exception?=null
         for(e in 1..3){
             round=e;checkLive()
+            probe?.retry(if(e==1)"Internet handoff" else "Internet reconnect")
             val path=withTimeoutOrNull(30_000){var p=app.fileNetworks.path();while(p==null){delay(300);checkLive();p=app.fileNetworks.path()};p}
                 ?:throw IOException("No eligible internet connection. The partial file was kept.")
             once=app.fileNetworks.permit(grant.id,name,path,once) || once
+            val network = app.getSystemService(android.net.ConnectivityManager::class.java)
+            val networkType = if(path.mode==LocationNetwork.CELLULAR) "mobile data" else "Wi-Fi"
+            probe?.route("WebRTC · $networkType", network.getLinkProperties(path.network)?.interfaceName.orEmpty())
             fun safe():Boolean{
                 if(!live())return false
                 val p=app.fileNetworks.path() ?:return false
@@ -137,7 +141,16 @@ class FileHandoff(private val app:SharingApplication,val grant:ShareGrant,privat
                 val label=if(path.mode==LocationNetwork.CELLULAR)"Internet P2P · mobile data" else "Internet P2P · Wi-Fi"
                 withContext(Dispatchers.Main.immediate){change(label);app.fileNetworks.notice("Continuing the transfer over "+label.substringAfter(" · ")+".")}
                 val selected=rtc.pathTypes();android.util.Log.i("PhoneBridgeFiles","File payload authorized on "+path.mode+"; selected="+selected?.first+"/"+selected?.second)
-                val result=block(DataInputStream(BufferedInputStream(ch.input,65536)),DataOutputStream(BufferedOutputStream(ch.output,32768)))
+                val result=coroutineScope {
+                    val latency = probe?.let { meter -> launch {
+                        while(isActive) {
+                            rtc.roundTripMicros()?.let(meter::internetLatency)
+                            delay(1000)
+                        }
+                    } }
+                    try { block(DataInputStream(BufferedInputStream(ch.input,65536)),DataOutputStream(BufferedOutputStream(ch.output,32768))) }
+                    finally { latency?.cancelAndJoin() }
+                }
                 if(sender){send(msg("done",e));delay(450)} else withTimeoutOrNull(4500){take("done",e)}
                 return@withContext result
             }catch(x:IOException){checkLive();if(x is FileConsentException)throw x;previous=x;signal?.send(msg("retry",e))}

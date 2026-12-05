@@ -28,6 +28,7 @@ class BatchFileDeviceTest {
         val queued=args.getString("batchQueued")=="yes"
         val overnight=args.getString("batchOvernight")=="yes"
         var queuedId=""
+        val tap=args.getString("batchTransport")=="nfc"
         val slow=args.getString("batchTransport")=="bluetooth"
         val mode=if(slow) PhoneFileTransport.ALWAYS else PhoneFileTransport.DIRECT
         val app=ins.targetContext.applicationContext as SharingApplication;val p=runBlocking{app.loadedPrefs()}
@@ -65,7 +66,16 @@ class BatchFileDeviceTest {
                 offer.putParcelableArrayListExtra(Intent.EXTRA_STREAM,ArrayList(src))
                 app.startActivity(offer)
                 withTimeout(120_000){app.sharing.ui.first{!it.preparing && it.files.size==count && it.files.first().name==name(0)}}
-                withTimeout(65_000){while(!withContext(Dispatchers.Main){app.sharing.bluetoothReachable(peer.key)})delay(200)}
+                if(tap) {
+                    val size=android.text.format.Formatter.formatShortFileSize(app,names.values.sumOf { data(it).size.toLong() })
+                    withTimeout(20_000) {
+                        var button=ins.shareNode("Send ($count)  ·  $size")
+                        while(button==null){delay(100);button=ins.shareNode("Send ($count)  ·  $size")}
+                        check(generateSequence(button){it.parent}.first{it.isClickable}.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                        while(ins.shareNode("Choose a receiver")==null)delay(100)
+                    }
+                    Log.i("PBBatchTest","NFC sender ready $tag")
+                } else withTimeout(65_000){while(!withContext(Dispatchers.Main){app.sharing.bluetoothReachable(peer.key)})delay(200)}
                 withContext(Dispatchers.Main){
                     if(queued){
                         val due=System.currentTimeMillis()+6500
@@ -84,7 +94,7 @@ class BatchFileDeviceTest {
                             delay(1200)
                             check(app.transferQueue.rows.value.any{it.id==queuedId && !it.started})
                         }
-                    }else app.sharing.sendSaved(peer)
+                    }else if(!tap)app.sharing.sendSaved(peer)
                 }
             }else{
                 withTimeout(40_000){
@@ -110,6 +120,9 @@ class BatchFileDeviceTest {
             };error("unreachable")}}finally{stop.delete()}
             check(result.stage==TransferStage.COMPLETE){result.message};check(result.files.size==count && result.reusedBytes==0L)
             check(result.bytes==names.values.sumOf{data(it).size.toLong()})
+            val stats=requireNotNull(result.diagnostics)
+            check(stats.payloadBytes==result.bytes)
+            if(!slow)check(stats.retransmissions!=null && stats.rttUs!=null && stats.frequencyMhz!=null)
             val received=if(tx) emptyMap() else output().also{check(it.keys==names.keys){"Expected $count verified files, found "+it.size}}
             val fingerprint=MessageDigest.getInstance("SHA-256")
             repeat(count){i->
@@ -117,7 +130,7 @@ class BatchFileDeviceTest {
                 check(read.contentEquals(data(i)) && result.files[i].hash==hash(read));fingerprint.update(read)
             }
             if(queued && tx)withTimeout(10_000){app.transferQueue.rows.first{rows->rows.none{it.id==queuedId}}}
-            val status=app.sharing.ui.value;check(status.method==if(slow)"Bluetooth" else "Wi-Fi Direct")
+            val status=app.sharing.ui.value;check(status.method==when {tap->"NFC";slow->"Bluetooth";else->"Wi-Fi Direct"})
             // Capturing the current app window is optional. Some Android builds do not
             // expose a foreground accessibility window during a sharesheet test.
             if(ins.shareNode("Transfer complete")!=null)runCatching {

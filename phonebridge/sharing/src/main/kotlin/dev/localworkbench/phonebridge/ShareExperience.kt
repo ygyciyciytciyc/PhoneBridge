@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 
 private enum class Page(val title: String) {
     FOLDER("Desktop folder"), LOCATION("Location"), CONTACT("Contact card"), CLIPBOARD("Clipboard"), HOME(""), PICK("Select files"), NEARBY("Send to nearby device"), RECEIVE("Receive files"),
-    QUEUE("Transfer queue"), POLICIES("Transfer policies"), TRANSFER("Transfer"), HISTORY("Transfers"), DEVICES("Devices"), SETTINGS("Sharing settings")
+    QUEUE("Transfer queue"), POLICIES("Transfer policies"), TRANSFER("Transfer"), DIAGNOSTICS("Diagnostics"), HISTORY("Transfers"), DEVICES("Devices"), SETTINGS("Sharing settings")
 }
 private val roots = listOf(Page.HOME, Page.HISTORY, Page.DEVICES)
 private fun topIcon(page: Page) = when(page) {
@@ -49,6 +49,7 @@ private fun topIcon(page: Page) = when(page) {
     val notice by app.notice.collectAsState()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var detail by rememberSaveable { mutableStateOf("") }
+    var diagnosticsFromTransfer by rememberSaveable { mutableStateOf(false) }
     var seen by rememberSaveable { mutableStateOf(current?.takeIf { it.finishedAt != 0L }?.id.orEmpty()) }
     var selectionSeen by rememberSaveable { mutableIntStateOf(if(a.transfersRequested || a.settingsRequested)ui.sequence else -1) }
     val loaded by produceState(false) { app.settings.flow.first(); value=true }
@@ -81,12 +82,13 @@ private fun topIcon(page: Page) = when(page) {
     val back: () -> Unit = {
         if (page == Page.NEARBY && ui.connectingDesktop) share.cancelDesktopWait()
         page = when(page) {
+            Page.DIAGNOSTICS -> if(diagnosticsFromTransfer) Page.TRANSFER else Page.HISTORY
             Page.POLICIES -> Page.QUEUE
             Page.NEARBY -> Page.PICK
             Page.TRANSFER -> if(detail.isNotEmpty() || active != null) Page.HISTORY else Page.HOME
             else -> Page.HOME
         }
-        detail=""
+        if(page!=Page.TRANSFER)detail=""
     }
     LaunchedEffect(a.settingsRequested) { if(a.settingsRequested) { page=Page.SETTINGS; a.settingsRequested=false } }
     LaunchedEffect(a.transfersRequested) { if(a.transfersRequested){page=if(current?.finishedAt==0L)Page.TRANSFER else Page.HISTORY;a.transfersRequested=false} }
@@ -100,13 +102,13 @@ private fun topIcon(page: Page) = when(page) {
         current?.let { record->
             if(record.id!=seen){
                 seen=record.id
-                if(page!=Page.QUEUE && page!=Page.POLICIES){detail="";page=Page.TRANSFER}
+                if(page !in setOf(Page.QUEUE,Page.POLICIES,Page.DIAGNOSTICS)){detail="";page=Page.TRANSFER}
             }
         }
     }
     LaunchedEffect(a.resumed,page,prefs.shareName,ui.busy,ui.preparing,ui.files,ui.retryNfc,a.accessVersion,armed,personalBusy,prefs.personal) {
         if(!a.resumed || !app.transferApproval.isResumed(a)) return@LaunchedEffect
-        val receive=page in setOf(Page.HOME,Page.RECEIVE,Page.DEVICES,Page.HISTORY)
+        val receive=page in setOf(Page.HOME,Page.RECEIVE,Page.DEVICES,Page.HISTORY,Page.DIAGNOSTICS)
         app.personal.screen(mode, page==Page.HOME || page==Page.RECEIVE)
         share.setVisible(true,receive || (mode!=null && armed==null))
         if(mode==PersonalMode.CONTACT && armed==PersonalMode.CONTACT && !personalBusy && nearby) {
@@ -237,13 +239,26 @@ private fun topIcon(page: Page) = when(page) {
                             }
                         }
                         Page.TRANSFER -> {
-                            val record=if(detail.isEmpty()) current else history.firstOrNull { it.id==detail }
+                            val record=current?.takeIf { detail.isEmpty() || it.id==detail } ?: history.firstOrNull { it.id==detail }
                             if(record!=null)TransferView(a,record,share::cancel,
-                                retry={detail="";if(share.retrySelection(record.files)){page=Page.NEARBY;requestPickerAccess()}else{page=Page.PICK;a.pick()}},
-                                more={share.clear();detail="";page=Page.PICK;a.pick()},done={detail="";page=Page.HOME})
+                                retry={detail="";if(share.retrySelection(record.files,record)){page=Page.NEARBY;requestPickerAccess()}else{page=Page.PICK;a.pick()}},
+                                more={share.clear();detail="";page=Page.PICK;a.pick()},done={detail="";page=Page.HOME},
+                                diagnostics={detail=record.id;diagnosticsFromTransfer=true;page=Page.DIAGNOSTICS})
                             else Text("No transfer in progress.",color=ShareMuted)
                         }
-                        Page.HISTORY -> { TextButton(onClick={page=Page.QUEUE}){Text("Transfer queue")};ShareHistory(a,active,history){ id->detail=id;page=Page.TRANSFER } }
+                        Page.DIAGNOSTICS -> {
+                            val record = if(diagnosticsFromTransfer) current?.takeIf { it.id==detail } ?: history.firstOrNull { it.id==detail }
+                                else current?.takeIf { active!=null || it.id==detail }
+                            LaunchedEffect(active?.id) { if(!diagnosticsFromTransfer && active!=null)detail=active.id }
+                            DiagnosticsPage(app, record, link, a.resumed)
+                        }
+                        Page.HISTORY -> {
+                            Row {
+                                TextButton(onClick={page=Page.QUEUE}){Text("Transfer queue")}
+                                TextButton(onClick={detail=active?.id.orEmpty();diagnosticsFromTransfer=false;page=Page.DIAGNOSTICS}){Text("Diagnostics")}
+                            }
+                            ShareHistory(a,active,history){ id->detail=id;page=Page.TRANSFER }
+                        }
                         Page.DEVICES -> ShareDevices(a,prefs,link,online)
                         Page.SETTINGS -> SharePreferences(a,prefs){page=Page.POLICIES}
                     }
