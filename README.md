@@ -4,20 +4,21 @@ Use a Galaxy’s SIM from your Linux desktop. PhoneBridge Phone handles the call
 
 **PhoneBridge Webcam** is a standalone Android and Linux app that turns a phone into a wireless camera and microphone over Wi-Fi Direct. [Setup and supported formats](phonebridge/WEBCAM.md)
 
-The current source build also includes **Remote control**. Share a phone screen from Companion and open it in its own native Linux window. [Remote control setup](phonebridge/README.md#remote-phone-control)
+Use **Remote control** to share a phone screen from Companion and open it in its own Linux window. [Remote control setup](phonebridge/README.md#remote-phone-control)
 
 ## What to install
 
-**PhoneBridge 1.9.0 developer preview** adds a standalone Linux companion and live transfer notifications. If you already use 1.8.1, the Linux archive is the only download you need for this upgrade. [GitHub release](https://github.com/ygyciyciytciyc/PhoneBridge/releases/tag/v1.9.0-preview.1) · [Release notes and SHA-256 checksums](docs/releases/1.9.0-preview.md#sha-256-checksums)
+**PhoneBridge 2.0.0 beta preview** adds a multi-phone control center, encrypted clipboard sync, versioned backups and transfer diagnostics. To upgrade from 1.9.0, update the desktop package and each PhoneBridge Android app you use. [GitHub release](https://github.com/ygyciyciytciyc/PhoneBridge/releases/tag/v2.0.0-beta-preview) · [Release notes and SHA-256 checksums](docs/releases/2.0.0-beta-preview.md#sha-256-checksums)
 
 | File in Releases | Where it goes | What it does |
 | --- | --- | --- |
-| [Linux desktop archive](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v1.9.0-preview.1/PhoneBridge-Desktop-linux-x86_64.tar.gz) | CachyOS or Arch Linux, x86-64 | Standalone Qt app with native notifications on GNOME, KDE Plasma and Hyprland. The same archive includes the optional Quickshell bar, daemon and helpers. |
-| [Phone 1.4 APK](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v1.9.0-preview.1/PhoneBridge-Phone.apk) | Android handset with the SIM | Default phone app with a customizable AMOLED keypad and call screens. Carrier video depends on the phone, SIM and operator. |
-| [Companion 1.8.1 APK](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v1.9.0-preview.1/PhoneBridge-Companion.apk) | Same handset | Desktop pairing, call controls, phone contacts on the PC and file sharing. |
-| [Share 1.7.1 APK](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v1.9.0-preview.1/PhoneBridge-Share.apk) | Any participating Android phone | Files, location, contact cards and clipboard. On a phone with Companion installed, both UIs use the same sharing service. |
+| [Linux desktop archive](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v2.0.0-beta-preview/PhoneBridge-Desktop-linux-x86_64.tar.gz) | CachyOS or Arch Linux, x86-64 | Standalone Qt companion, optional Quickshell bar, daemon and tools for webcam, remote control and backups. |
+| [Phone APK](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v2.0.0-beta-preview/PhoneBridge-Phone.apk) | Android handset with the SIM | Default dialer, call journal, SMS drafts, offline screening and programmable in-call keypad tones. |
+| [Companion APK](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v2.0.0-beta-preview/PhoneBridge-Companion.apk) | Same handset | Desktop pairing, call controls, contacts, screen sharing and file transfers. |
+| [Share APK](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v2.0.0-beta-preview/PhoneBridge-Share.apk) | Any participating Android phone | Files, location, contact cards and clipboard. On a phone with Companion installed, both UIs use the same sharing service. |
+| [Webcam APK](https://github.com/ygyciyciytciyc/PhoneBridge/releases/download/v2.0.0-beta-preview/PhoneBridge-Webcam.apk) | Android phone used as a camera or microphone | Sends camera video and microphone audio over Wi-Fi Direct to the Linux webcam receiver. |
 
-All three apps require Android 15 (API 35) or newer. A file-sharing-only phone can install Share by itself. For desktop SIM calls, install Phone and Companion on the handset that has the SIM.
+All four apps require Android 15 (API 35) or newer. A file-sharing-only phone can install Share by itself. Webcam also works on its own. For desktop SIM calls, install Phone and Companion on the handset that has the SIM.
 
 ## Set it up
 
@@ -33,7 +34,7 @@ All three apps require Android 15 (API 35) or newer. A file-sharing-only phone c
 
    Open **Settings → DTMF profiles** in Phone to save menu choices, voicemail steps or conference codes. Run a profile from the keypad during a connected call. [DTMF profile instructions](phonebridge-phone/README.md#programmable-dtmf-profiles)
 
-2. **Choose a desktop interface.** The standalone app needs the common runtime packages plus `pyside6 libnotify`. For a PC with a working PhoneBridge backend, add `--ui-only` to the installer command to reuse the running daemon and pairing. Run these commands from the download directory in your graphical session. [Desktop dependencies and installation](packaging/desktop/README.md#install-on-cachyos-or-arch-linux)
+2. **Choose a desktop interface.** The standalone app needs the common runtime packages plus `pyside6 libnotify`. Run the full installer from your graphical session for a first install or a 2.0.0 upgrade. It updates the daemon and preserves saved pairing. [Desktop dependencies and installation](packaging/desktop/README.md#install-on-cachyos-or-arch-linux)
 
    ```sh
    tar -xzf PhoneBridge-Desktop-linux-x86_64.tar.gz
@@ -44,7 +45,7 @@ All three apps require Android 15 (API 35) or newer. A file-sharing-only phone c
    "$HOME/.local/bin/phonebridge-desktop"
    ```
 
-   Open **PhoneBridge** from the applications menu. Closing the window keeps live alerts active. Select a call notification to open its controls or a transfer to open Sharing. Use **PhoneBridge → Quit PhoneBridge** to exit. For the Quickshell bar, install with `--frontend bar` and start `phonebridge-bar.service`. Calls and transfer progress appear under the clock. Choose one PhoneBridge interface for login so each event appears once. [Switching desktop interfaces](packaging/desktop/README.md)
+   On an upgrade, restart `phonebridge.service` and the service for your selected interface between calls. Open **PhoneBridge** from the applications menu. Closing the window keeps live alerts active. Select a call notification to open its controls or a transfer to open Sharing. Use **PhoneBridge → Quit PhoneBridge** to exit. For the Quickshell bar, install with `--frontend bar` and start `phonebridge-bar.service`. Calls and transfer progress appear under the clock. Choose one PhoneBridge interface for login so each event appears once. [Switching desktop interfaces](packaging/desktop/README.md)
 
 3. **Pair over Wi-Fi Direct.** On the phone, open **Companion → Direct Wi-Fi → Find nearby desktops**. Open PhoneBridge or the battery/phone button on the bar, choose **Pair phone → Wi-Fi Direct** and select the handset. Select the PC on the phone and accept the connection. In the desktop panel choose **Pairing code**, then scan or paste that invitation on the phone.
 
@@ -58,7 +59,7 @@ Manage incoming-call screening in **PhoneBridge Phone → Settings → Caller ID
 
 Open **PhoneBridge → Sharing** in the standalone app, run `phonebridge-desktop --sharing`, or select **Sharing** in the bar’s phone panel. Both interfaces report live transfer progress, speed, route and the final result while the sharing page is closed.
 
-In the current source build, **Settings → File transfer engine** lets you switch between **Classic** (the default) and **Enhanced**. Select the same engine under **Share → Settings** on each phone. Enhanced streams selected documents, sends up to four files concurrently and supports desktop drag and drop, local Wi-Fi or Ethernet, USB cable, USB tethering, phone-to-phone delivery through the desktop and continuous folder sync. [Enhanced setup and transfer steps](phonebridge/FILE-SHARING.md#enhanced-file-transfers)
+**Settings → File transfer engine** lets you switch between **Classic** (the default) and **Enhanced**. Select the same engine under **Share → Settings** on each phone. Enhanced streams selected documents, sends up to four files concurrently and supports desktop drag and drop, local Wi-Fi or Ethernet, USB cable, USB tethering, phone-to-phone delivery through the desktop and continuous folder sync. [Enhanced setup and transfer steps](phonebridge/FILE-SHARING.md#enhanced-file-transfers)
 
 | Tab | What you can do |
 | --- | --- |
@@ -74,7 +75,7 @@ Open **PhoneBridge Share → Send files**, choose your files and select the rece
 
 Bluetooth finds nearby saved devices. By default file data travels over Wi-Fi Direct. The progress screen reports transfer speed in bits per second. Transfers to a connected PC reuse its existing group so the desktop call connection can stay up. Completed files appear in the receiver’s folder for that file type. [Sharing modes and approvals](phonebridge/FILE-SHARING.md)
 
-**Large selections.** Companion 1.8.1, Share 1.7.1 and the matching desktop package allow **256 files per transfer** by default. On Android, open **Share → Settings → Files per transfer**. On CachyOS, open **Sharing → Files → Files per transfer**. Enter a number from **1 to 2,048** on each participating device. For 1,001 files, both ends must allow at least 1,001. The combined size limit is **1 TiB** for both phone-to-phone and desktop transfers. Update both endpoints for the new limits. The [1.5 preview](docs/releases/initial-preview.md) accepts up to 32 files.
+**Large selections.** Companion, Share and the matching desktop package allow **256 files per transfer** by default. On Android, open **Share → Settings → Files per transfer**. On CachyOS, open **Sharing → Files → Files per transfer**. Enter a number from **1 to 2,048** on each participating device. For 1,001 files, both ends must allow at least 1,001. The combined size limit is **1 TiB** for both phone-to-phone and desktop transfers. The [1.5 preview](docs/releases/initial-preview.md) accepts up to 32 files.
 
 ### When a transfer moves out of range
 
@@ -140,7 +141,7 @@ When dialing, choose the phone and an active SIM, or leave **Phone default** sel
 | Folder | Contents |
 | --- | --- |
 | [phonebridge-phone](phonebridge-phone/) | Complete Android dialer project, Gradle wrapper, resources and tests. |
-| [phonebridge](phonebridge/) | One Gradle project containing [Companion](phonebridge/app/), [standalone Share](phonebridge/share/) and their [shared library](phonebridge/sharing/). |
+| [phonebridge](phonebridge/) | Gradle project for [Companion](phonebridge/app/), [Share](phonebridge/share/), their [shared library](phonebridge/sharing/) and [Webcam](phonebridge/webcam/). |
 | [phonebridge/backend](phonebridge/backend/) | Current C++ desktop daemon and CLI, radio and audio helpers, and tests. The earlier Python desktop implementation is also included in [phonebridge/desktop](phonebridge/desktop/). |
 | [desktop](desktop/) | Standalone Qt companion, application launcher runtime and native desktop notifications. |
 | [quickshell](quickshell/) | The custom shell, complete status bar, call cards, preview picker, QML, scripts, artwork and sounds. The bar starts from [shell.qml](quickshell/shell.qml). |
@@ -149,7 +150,7 @@ When dialing, choose the phone and an active SIM, or leave **Phone default** sel
 
 ## Build from source
 
-**Android.** Install JDK 17, Android SDK Platform 37 and Android SDK Build Tools 37.0.0. Set `ANDROID_HOME` to the SDK location, or set `sdk.dir` in a local `local.properties` in each project. From the repository root run the following in a POSIX shell. Gradle can download its pinned distribution and dependencies on the first run.
+**Android.** Install JDK 17, Android SDK Platforms 37.0 and 37.1, Build Tools 37.0.0 and NDK 28.2.13676358. Set `ANDROID_HOME` to the SDK location, or set `sdk.dir` in a local `local.properties` in each project. From the repository root run the following in a POSIX shell. Gradle can download its pinned distribution and dependencies on the first run.
 
 ```sh
 (cd phonebridge-phone && ./gradlew :app:assembleRelease)
@@ -178,7 +179,7 @@ python3 -B packaging/tests/desktop_ui.py
 
 ## Android signing
 
-The 1.9.0 preview includes the signed Phone 1.4, Companion 1.8.1 and Share 1.7.1 APKs from the 1.8.1 release. All three are non-debuggable builds signed with the same **development certificate** as earlier previews. Its SHA-256 fingerprint is `c9b6d4c8f9de816c5446a1174a0564c7ed4ef7bed239c14d02f23a3b7fe086d7`. Install over an older preview to preserve app data and pairing. Switching to an unrelated signing key requires uninstalling the preview apps, which removes their local data.
+The four 2.0.0 beta preview APKs are non-debuggable release builds signed with the same **development certificate** as earlier previews. Its SHA-256 fingerprint is `c9b6d4c8f9de816c5446a1174a0564c7ed4ef7bed239c14d02f23a3b7fe086d7`. Install each APK over the corresponding earlier preview to preserve app data and pairing.
 
 ## Desktop build and verification
 
@@ -190,7 +191,7 @@ The exported bar uses bundled helper paths and a configurable weather location. 
 
 The [personal sharing report](docs/personal-sharing-verification.md) covers the earlier phone and desktop checks. See the [transfer tests](phonebridge/RELIABLE-FILES-TESTS.md) and [internet handoff tests](phonebridge/INTERNET-FILE-HANDOFF.md#verification-on-december-2-2026) for the later builds. On an isolated Wayland desktop, the installed bar acknowledged an incoming test call. Clicking **Answer** and **End call** on its rendered cards delivered both commands to the simulated handset over the authenticated connection.
 
-To check a download, compare its `sha256sum` with the value in that version’s release notes. Maintainers can follow the [publishing guide](RELEASING.md) to prepare the four downloads for a new release.
+To check a download, compare its `sha256sum` with the value in that version’s release notes. Maintainers can use the publishing guide to prepare all five downloads. [Publishing guide](RELEASING.md)
 
 Companion and Share include [WebRTC](phonebridge/third-party/webrtc/README.md) for internet transfers and [ZXing](phonebridge/third-party/zxing/README.md) for QR pairing. Their notices are included in the repository.
 
