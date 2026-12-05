@@ -50,7 +50,7 @@ class PersonalSharing(private val app:SharingApplication) {
             PersonalMode.CONTACT -> viaTap && armed.value==mode && app.prefs.value.personal.card.valid()
             PersonalMode.LOCATION -> armed.value==null && location.view.value.id.isEmpty()
             PersonalMode.PIN -> armed.value==null
-            PersonalMode.CLIP, PersonalMode.SYNC -> !viaTap && armed.value==null && app.sharing.contacts().any { it.key==peer.key }
+            PersonalMode.CLIP, PersonalMode.SYNC -> !viaTap && clip.permitted(peer.key) && armed.value==null && app.sharing.contacts().any { it.key==peer.key }
         }
     }
     suspend fun authorize(mode:PersonalMode,details:String,binding:String,sending:Boolean?=null):Boolean {
@@ -123,7 +123,7 @@ class PersonalSharing(private val app:SharingApplication) {
         if(mode==PersonalMode.LOCATION && location.view.value.id.isNotEmpty())return false
         if(owner && (armed.value!=mode || screen?.setting!=mode.setting) || !owner && !canReceive(mode,peer,tap))return false
         if(mode==PersonalMode.CONTACT && !tap || mode.setting==PersonalMode.CLIP &&
-            (tap || app.sharing.contacts().none { it.key==peer.key }))return false
+            (tap || !clip.permitted(peer.key) || app.sharing.contacts().none { it.key==peer.key }))return false
         busy.value=true;inMode=mode;nearbyExchange=true
         exchange=app.scope.launch {
             var ok=false
@@ -134,7 +134,7 @@ class PersonalSharing(private val app:SharingApplication) {
                 if(!owner)navigate.value=mode.setting
                 if(mode==PersonalMode.LOCATION && owner)location.prepare(minutes)
                 if(mode.setting==PersonalMode.CLIP)withTimeout(3500) { while(!clip.focused)delay(40) }
-                val outboundClip=if(owner && mode==PersonalMode.CLIP)clip.read(true) ?:error("Copy some text and keep Share open") else ""
+                val outboundClip=if(owner && mode==PersonalMode.CLIP)clip.readContent(true) ?:error("Copy a supported item and keep Share open") else null
                 if(mode==PersonalMode.SYNC)clip.phone(peer.key,owner)
                 message.value="Connecting to "+peer.name+" over Wi-Fi Direct"
                 val reply=app.sharing.personalGroup(g,owner) { route ->
@@ -144,7 +144,7 @@ class PersonalSharing(private val app:SharingApplication) {
                             PersonalMode.LOCATION->location.offer(peer,route)
                             PersonalMode.PIN->obj("link" to pin.value)
                             PersonalMode.CONTACT->obj("card" to wire.encodeToJsonElement(app.prefs.value.personal.card))
-                            PersonalMode.CLIP->obj("text" to outboundClip)
+                            PersonalMode.CLIP->requireNotNull(outboundClip).also { check(clip.permitted(peer.key));withContext(Dispatchers.IO){app.clipboardHistory.remember(it,app.prefs.value.personal.clipboardMinutes)} }.packet()
                             PersonalMode.SYNC->obj("sync" to true)
                         }
                     },{ data ->
@@ -153,7 +153,7 @@ class PersonalSharing(private val app:SharingApplication) {
                             PersonalMode.LOCATION->location.answer(peer,data,route)
                             PersonalMode.CONTACT->{ saveCard(peer,data);obj("ok" to true,"card" to wire.encodeToJsonElement(app.prefs.value.personal.card)) }
                             PersonalMode.PIN->{ val link=data.s("link");require(MapPin.valid(link)); app.settings.edit {it.copy(personal=it.personal.copy(lastPin=link,lastSender=peer.name))};obj("ok" to true) }
-                            PersonalMode.CLIP->obj("ok" to clip.write(data.s("text")))
+                            PersonalMode.CLIP->obj("ok" to (ClipboardContent.fromPacket(data)?.let{clip.applyContent(it,peer.key)}==true))
                             PersonalMode.SYNC->obj("ok" to data.b("sync"))
                         }
                     },{clip.phoneTick(peer.key,it)})

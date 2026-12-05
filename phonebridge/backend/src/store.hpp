@@ -23,6 +23,11 @@ public:
   Obj commandResult(const QString &id) const;
   void rememberCommand(const QString &id, const Obj &result);
   void reset();
+  void pruneClipboard();
+  QString rememberClip(const Obj &content,int minutes);
+  Arr clipRows(const QString &search={});
+  Obj clipEntry(const QString &id);
+  bool editClip(const QString &id,const Obj &changes);
   bool sync(const QString &pub, const QString &kind, const Obj &p);
   Arr rows(const QString &pub, const QString &kind) const;
   void observeEnded(const QString &pub, const Obj &call);

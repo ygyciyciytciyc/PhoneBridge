@@ -53,13 +53,13 @@ internal fun PersonalMode.icon()=when(setting) { PersonalMode.LOCATION->R.drawab
         s.arm(type)
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Panel { OptionRow("Enable "+mode.title.lowercase(),prefs.enabled(mode),mode.icon(),if(mode==PersonalMode.CLIP) "Sync text and links across your devices." else "") { s.setting(mode,it,false) }
+        Panel { OptionRow("Enable "+mode.title.lowercase(),prefs.enabled(mode),mode.icon(),if(mode==PersonalMode.CLIP) "Share text, images, formatting and copied files." else "") { s.setting(mode,it,false) }
             HorizontalDivider(Modifier.padding(horizontal=14.dp),thickness=.5.dp,color=ShareEdge)
             OptionRow("Require biometrics",prefs.locked(mode),R.drawable.share_finger) { s.setting(mode,it,true) } }
         if(!prefs.enabled(mode)) {
             Text(when(mode){PersonalMode.LOCATION->"Enable location sharing to send a map pin or share your position for a time you choose."
                 PersonalMode.CONTACT->"Choose what goes on your card. Both phones must open contact exchange before tapping."
-                else->"Send copied text to a saved device. Auto-sync runs while Share has focus."},color=ShareMuted)
+                else->"Send copied content to a saved device and keep a searchable history."},color=ShareMuted)
         } else if(prefs.locked(mode) && !unlocked) {
             ShareButton("Unlock "+mode.title.lowercase(),mode.icon()) { scope.launch {
                 unlocked=app.transferApproval.verify("Unlock "+mode.title.lowercase(),"View sharing settings and saved details","personal-view/"+mode.name+"/"+java.util.UUID.randomUUID())
@@ -116,7 +116,8 @@ internal fun PersonalMode.icon()=when(setting) { PersonalMode.LOCATION->R.drawab
                 } }
             }
             else -> {
-                Row(Modifier.padding(vertical=7.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) { ShareIcon(R.drawable.share_info,size=19,color=ShareMuted);Text("Choose a saved device. Auto-sync pauses when Share loses focus. Text marked sensitive is skipped during automatic sync.",color=ShareMuted,fontSize=14.sp,lineHeight=19.sp) }
+                Row(Modifier.padding(vertical=7.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) { ShareIcon(R.drawable.share_info,size=19,color=ShareMuted);Text("Choose a saved device for sync. Copies marked sensitive are skipped.",color=ShareMuted,fontSize=14.sp,lineHeight=19.sp) }
+                ClipboardTools(a,p)
                 ShareButton("Send latest clipboard",R.drawable.share_clip,enabled=!busy){outgoing(PersonalMode.CLIP)}
                 if(clipTarget.isEmpty())ShareButton("Start two-way auto-sync",R.drawable.share_link,false,enabled=!busy){outgoing(PersonalMode.SYNC)}
                 if(clipTarget.isNotEmpty() || prefs.clipboardPC.isNotEmpty()) {
@@ -132,7 +133,7 @@ internal fun PersonalMode.icon()=when(setting) { PersonalMode.LOCATION->R.drawab
             if(current==PersonalMode.CLIP || current==PersonalMode.SYNC) {
                 p.peers.forEach { pc ->
                     val connected=link.authenticated && app.link.peerId==pc.id
-                    Panel { ItemLine(R.drawable.share_laptop,pc.name,if(connected && app.link.desktop?.clipboardAllowed!=true)"Enable clipboard in the PC connection panel" else if(connected)"Connected PC" else "Offline",if(!connected)null else ({
+                    Panel { ItemLine(R.drawable.share_laptop,pc.name,if(connected && app.link.desktop?.clipboardAllowed!=true)"Enable clipboard in the PC connection panel" else if(connected)"Connected PC" else "Offline",if(!connected || !s.clip.permitted(pc.id))null else ({
                         val sync=current==PersonalMode.SYNC
                         scope.launch {
                             val ok=if(sync)s.clip.startPC(pc.id,true) else s.clip.manual(pc.id)
@@ -144,7 +145,7 @@ internal fun PersonalMode.icon()=when(setting) { PersonalMode.LOCATION->R.drawab
             }
             p.shareContacts.forEach { phone -> Panel {
                 ItemLine(R.drawable.share_phone,phone.name,if(phone.key in online)"Nearby · Wi-Fi Direct" else "Saved phone",
-                    if(phone.key in online) ({ s.saved(phone) }) else null)
+                    if(phone.key in online && (mode.setting!=PersonalMode.CLIP || s.clip.permitted(phone.key))) ({ s.saved(phone) }) else null)
                 if(current==PersonalMode.LOCATION || current==PersonalMode.PIN)TextButton(onClick={s.remote(phone)}){Text(if(current==PersonalMode.PIN)"Send pin over the Internet" else "Invite over the Internet")}
             } }
             if(current==PersonalMode.LOCATION || current==PersonalMode.PIN)Text("Or tap phones with the other phone ready to receive.",color=ShareMuted)

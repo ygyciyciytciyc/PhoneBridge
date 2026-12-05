@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+    <activity android:name="dev.localworkbench.phonebridge.share.ClipboardSourceFixture" android:exported="true" android:excludeFromRecents="true" android:label="PhoneBridge clipboard test"/>
         <provider android:name="dev.localworkbench.phonebridge.share.FolderFixtureProvider"
         android:authorities="dev.localworkbench.phonebridge.share.test.folders" android:exported="true"
         android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">

@@ -33,7 +33,7 @@ def archive(build, output):
             "automation_audio.py": BACKEND / "automation_audio.py",
             "voice_routes.py": BACKEND / "voice_routes.py",
             "share_bluetooth.py": BACKEND / "share_bluetooth.py",
-            "clipboard_wayland.py": BACKEND / "clipboard_wayland.py",
+            "phonebridge-clipboard": build / "phonebridge-clipboard",
         }
         for name, source in files.items():
             dest = payload / "bin" / name

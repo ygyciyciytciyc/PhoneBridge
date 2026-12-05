@@ -115,11 +115,15 @@ A nearby tap or Wi-Fi Direct connection exchanges connection details. Positions 
 
 On each phone, enable **Contact card**, fill in just the fields you want to share, and choose **Save my card**. Both people choose **Ready to exchange cards** and touch their unlocked phones together. Both receive the other card. **Save to contacts** opens the Android contact editor for review. **Clear received card** removes the received copy from Share.
 
-### Share clipboard text
+### Share and manage clipboard items
 
-Enable **Clipboard**, choose **Send latest clipboard**, then choose one saved phone or the connected, paired PC. For a PC, open the desktop popup and choose **Sharing → Clipboard → Allow clipboard**. For automatic updates choose **Start two-way auto-sync** and select that one recipient. A receiving phone must accept. Both phones must have Share open for phone-to-phone sync.
+In **Share → Clipboard**, enable sharing and choose **Send latest clipboard** or **Start two-way auto-sync**. Select one saved recipient. On the PC, allow the connected handset under **Sharing → Clipboard**. For phone-to-phone sync, open Share on both phones and accept the session. Transfers use the paired, encrypted Wi-Fi Direct connection.
 
-Your keyboard stays unchanged. Android sends and accepts clipboard changes while the Share window has focus. PC sync can resume when you return to Share if that PC is still connected and no biometric confirmation is required. If you copied new text on the phone while away, it goes to the PC on return. Otherwise the PC can supply its current shareable text. With biometrics enabled, start a new approved session. The PC uses Wayland and `wl-clipboard`. Select **Turn off auto-sync** in Share or disable the desktop allowance at any time. Sync supports plain text up to 24 KiB and skips copies marked sensitive by Android or the desktop clipboard provider. Apps that do not mark a secret as sensitive cannot be detected reliably.
+Enable **Background sync** on the phone to receive copies while another app is open. To send copies made in other apps automatically, choose **Enable keyboard**, then **Choose keyboard** and select **PhoneBridge keyboard** in Android. The keyboard offers a globe button to switch back. Sessions that require biometric verification use Share in the foreground. **Device permissions** controls eligible recipients. **Turn off auto-sync** ends the session and clears the saved PC selection.
+
+Clipboard entries can contain plain text (24 KiB), HTML with a plain-text fallback (96 KiB of markup), PNG, JPEG, GIF or WebP images, or up to eight file references totalling 2 MiB. Recipients can paste files through local Android content URIs or Wayland file URLs. Both ends skip copies flagged as sensitive by the source.
+
+Open **Clipboard history** on Android or **PC clipboard history** on the desktop to search text or filenames, copy an entry again, pin it, set its expiration or delete it. Each device keeps its own history. New entries expire after one day by default. Pinning protects against capacity eviction. The selected expiration still applies to pinned entries. PhoneBridge clears an expired system clipboard item when it still owns the item and the platform grants access. Each history holds up to 80 entries and 32 MiB of encoded content.
 
 ## Source map
 

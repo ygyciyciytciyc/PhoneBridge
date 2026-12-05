@@ -51,7 +51,7 @@ TRANSFER_QML = PROJECT.parent / "quickshell/CallApp/TransferNotice.qml"
 TRANSFER_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "transfer-notice.patch"))
 ENGINE_SETTINGS_PATCH = ("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / "file-engine-settings.patch"))
 FEATURE_PATCHES = [("patch", "--force", "--silent", "--fuzz=0", "-p1", "-i", str(ROOT / name))
-                for name in ("spam-settings.patch", "spam-events.patch", "contact-messaging.patch", "remote-screen.patch")]
+                for name in ("spam-settings.patch", "spam-events.patch", "contact-messaging.patch", "remote-screen.patch", "clipboard-history.patch")]
 
 
 def run(*a, **kw):
@@ -216,8 +216,9 @@ def install():
     binary = ROOT / "build/cachyos-companiond"
     cli = ROOT / "build/companionctl"
     mount_helper = ROOT / "build/phonebridge-fs"
-    if not all(p.is_file() for p in (binary, cli, mount_helper)):
-        raise SystemExit("Build the daemon, CLI and FUSE helper before installing.")
+    clipboard_binary = ROOT / "build/phonebridge-clipboard"
+    if not all(p.is_file() for p in (binary, cli, mount_helper, clipboard_binary)):
+        raise SystemExit("Build the daemon, CLI, clipboard and FUSE helpers before installing.")
     p2p_helper = (ROOT / "wifi/wifi_p2p.py").read_bytes()
     file_receiver = (ROOT / "wifi/receive_share.py").read_bytes()
     enhanced_files = (ROOT / "wifi/enhanced_files.py").read_bytes()
@@ -227,8 +228,7 @@ def install():
     automation_audio = (ROOT / "automation_audio.py").read_bytes()
     voice_routes = (ROOT / "voice_routes.py").read_bytes()
     share_radio = (ROOT / "share_bluetooth.py").read_bytes()
-    clipboard_worker = (ROOT / "clipboard_wayland.py").read_bytes()
-    release_hash = sha(automation_audio + "".join(sha(blob) for blob in (binary.read_bytes(), cli.read_bytes(), mount_helper.read_bytes(), p2p_helper, file_receiver, enhanced_files, file_accessory, file_web, file_rtc, voice_routes, share_radio, clipboard_worker)).encode())[:20]
+    release_hash = sha(automation_audio + "".join(sha(blob) for blob in (binary.read_bytes(), cli.read_bytes(), mount_helper.read_bytes(), p2p_helper, file_receiver, enhanced_files, file_accessory, file_web, file_rtc, voice_routes, share_radio, clipboard_binary.read_bytes())).encode())[:20]
     release = Path.home() / ".local/lib/phonebridge/releases" / release_hash
     # Keep history across binary upgrades. Refuse to overwrite an unrelated command or unit alias.
     if BIN.exists() and not BIN.is_symlink():
@@ -355,9 +355,14 @@ def install():
                 sqlite3.connect(private_backup / "bridge.sqlite") as dest,
             ):
                 src.backup(dest)
+                if dest.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='clipboard_entry'").fetchone():
+                    dest.execute("PRAGMA secure_delete=ON")
+                    dest.execute("DELETE FROM clipboard_entry")
+                    dest.commit()
+                    dest.execute("VACUUM")
         try:
             release.mkdir(parents=True, exist_ok=True)
-            for path in (binary, cli, mount_helper):
+            for path in (binary, cli, mount_helper, clipboard_binary):
                 managed_file(release / path.name, path.read_bytes(), 0o700)
             run("systemctl", "--user", "stop", "phonebridge.service")
             managed_file(release / "wifi_p2p.py",p2p_helper,0o700)
@@ -369,7 +374,6 @@ def install():
             managed_file(release / "automation_audio.py",automation_audio,0o700)
             managed_file(release / "voice_routes.py",voice_routes,0o700)
             managed_file(release / "share_bluetooth.py",share_radio,0o700)
-            managed_file(release / "clipboard_wayland.py",clipboard_worker,0o700)
             for helper, helper_data in extras.items():
                 managed_file(helper, helper_data, 0o600)
             for n in NAMES:

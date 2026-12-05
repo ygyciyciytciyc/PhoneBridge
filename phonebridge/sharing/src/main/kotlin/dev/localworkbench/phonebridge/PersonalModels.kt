@@ -18,7 +18,9 @@ enum class PersonalMode(val title: String) {
     val location: Boolean = false, val contact: Boolean = false, val clipboard: Boolean = false,
     val locationLock: Boolean = false, val contactLock: Boolean = false, val clipboardLock: Boolean = false,
     val card: ContactCard = ContactCard(), val lastCard: ContactCard? = null, val lastPin:String = "",
-    val lastSender:String = "", val clipboardPC:String = ""
+    val lastSender:String = "", val clipboardPC:String = "",
+    val clipboardBackground:Boolean = false, val clipboardMinutes:Int = 1440,
+    val clipboardBlocked:Set<String> = emptySet()
 ) {
     fun enabled(mode: PersonalMode) = when (mode.setting) {
         PersonalMode.LOCATION -> location; PersonalMode.CONTACT -> contact; else -> clipboard

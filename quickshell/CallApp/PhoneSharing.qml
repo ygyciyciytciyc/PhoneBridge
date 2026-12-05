@@ -11,6 +11,26 @@ ColumnLayout {
     readonly property var folder: transfer.folder || ({})
     readonly property var discovery: live.shareDiscovery
     readonly property var clip: live.clipboardState
+    readonly property int clipRevision: clip?.revision ?? 0
+    readonly property bool showClipboard: visible && section === "Clipboard" && serviceReady
+    readonly property var clipTimes: [1, 60, 1440, 10080, 0]
+    readonly property var clipLabels: ["1 minute", "1 hour", "1 day", "7 days", "Never"]
+    property var clipRows: []
+    property var clipDevices: []
+    function loadClipboard() {
+        if (showClipboard) clipDebounce.restart()
+        else { clipDebounce.stop(); clipRows = []; clipDevices = [] }
+    }
+    onShowClipboardChanged: loadClipboard()
+    onClipRevisionChanged: loadClipboard()
+    Timer { id: clipDebounce; interval: 100; onTriggered: if (view.showClipboard) view.command("clipboard.history",{search:clipSearch.text}) }
+    Connections {
+        target: view.live
+        ignoreUnknownSignals: true
+        function onClipboardHistoryReceived(search, rows, devices) {
+            if (view.showClipboard && search === clipSearch.text) { view.clipRows = rows; view.clipDevices = devices }
+        }
+    }
     readonly property bool enhanced: transfer.engine === "enhanced"
     readonly property var filePhones: transfer.phones || []
     property string chosenPhone: ""
@@ -422,7 +442,7 @@ ColumnLayout {
                     ColumnLayout {
                         Layout.fillWidth:true; spacing:2
                         Title { text:"Clipboard access" }
-                        Caption { text:!view.online?"Connect a saved phone to set its permission.":view.clip.allowed?"Allowed for "+view.handset+".":"Off for "+view.handset+"." }
+                        Caption { text:!view.online?"Choose a saved phone to change its permission.":view.clip.allowed?"Allowed for "+view.handset+".":"Off for "+view.handset+"." }
                     }
                     CallButton {
                         objectName:"sharing-clipboard-allow"; text:view.clip.allowed?"Turn off":"Allow clipboard"
@@ -430,15 +450,76 @@ ColumnLayout {
                         onClicked:view.command("clipboard.allow",{enabled:!view.clip.allowed})
                     }
                 }
+                Repeater {
+                    model: view.clipDevices.filter(d => !d.connected)
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        PhoneText { Layout.fillWidth: true; textFormat: Text.PlainText; text: parent.modelData.name || "Saved phone" }
+                        CallButton {
+                            text: parent.modelData.allowed ? "Turn off" : "Allow"
+                            onClicked: view.command("clipboard.allow",{device:parent.modelData.id, enabled:!parent.modelData.allowed})
+                        }
+                    }
+                }
             }
             Card {
                 visible:view.section==="Clipboard"
                 Title { text:view.clip.sync && view.online?"Two-way sync is active":"Two-way sync" }
-                Caption { text:view.clip.sync && view.online ? "Copied text syncs while Share has focus on your phone." : "After allowing access here, open Share → Clipboard on the phone and start two-way auto-sync with this PC." }
+                Caption { text:view.clip.sync && view.online ? "Clipboard sync is active for this phone. Background access follows the settings in Share." : "After allowing access here, open Share → Clipboard on the phone and start two-way auto-sync with this PC." }
                 CallButton {
                     objectName:"sharing-clipboard-send"; text:"Send PC clipboard now"; symbol:"sent"
                     enabled:view.online && view.clip.sync===true && view.clip.allowed===true
                     onClicked:view.command("clipboard.push",{})
+                }
+            }
+            Card {
+                visible: view.section === "Clipboard"
+                RowLayout {
+                    Layout.fillWidth: true
+                    Title { text: "PC clipboard history" }
+                    CallButton { text: "Save current copy"; enabled: view.serviceReady; onClicked: view.command("clipboard.capture", {}) }
+                }
+                PhoneField {
+                    id: clipSearch; objectName: "sharing-clipboard-search"; Layout.fillWidth: true
+                    placeholderText: "Search text or filenames"; maximumLength: 256
+                    onTextChanged: view.loadClipboard()
+                }
+                RowLayout {
+                    Caption { text: "New entries expire after" }
+                    ComboBox {
+                        objectName: "sharing-clipboard-retention"; Accessible.name: "New entries expire after"
+                        model: view.clipLabels; currentIndex: view.clipTimes.indexOf(view.clip.retentionMinutes ?? 1440)
+                        onActivated: index => view.command("clipboard.retention", {minutes:view.clipTimes[index]})
+                    }
+                }
+                Caption { visible: view.clipRows.length === 0; text: clipSearch.text ? "No matching entries." : "Clipboard history is empty." }
+                Repeater {
+                    model: view.clipRows
+                    delegate: ColumnLayout {
+                        id: entry; required property var modelData; Layout.fillWidth: true; spacing: 4
+                        Caption { text: (entry.modelData.pinned ? "Pinned · " : "") + entry.modelData.format +
+                                    (entry.modelData.expires ? " · Expires " + new Date(entry.modelData.expires).toLocaleString(Qt.locale(), Locale.ShortFormat) : "") }
+                        PhoneText { Layout.fillWidth: true; textFormat: Text.PlainText; text: entry.modelData.title; maximumLineCount: 2; wrapMode: Text.Wrap; elide: Text.ElideRight }
+                        Flow {
+                            Layout.fillWidth: true; spacing: 4
+                            CallButton { objectName:"clipboard-copy-"+entry.modelData.id; text: "Copy"; onClicked: view.command("clipboard.copy", {id:entry.modelData.id}) }
+                            CallButton { objectName:"clipboard-pin-"+entry.modelData.id; text: entry.modelData.pinned ? "Unpin" : "Pin"; onClicked: view.command("clipboard.edit", {id:entry.modelData.id,pinned:!entry.modelData.pinned}) }
+                            CallButton { text: "Expiry"; onClicked: expiryMenu.open()
+                                Menu {
+                                    id: expiryMenu
+                                    Repeater {
+                                        model: view.clipLabels
+                                        delegate: MenuItem {
+                                            required property int index; required property string modelData; text: modelData
+                                            onTriggered: view.command("clipboard.edit", {id:entry.modelData.id,minutes:view.clipTimes[index]})
+                                        }
+                                    }
+                                }
+                            }
+                            CallButton { objectName:"clipboard-delete-"+entry.modelData.id; text: "Delete"; onClicked: view.command("clipboard.edit", {id:entry.modelData.id,remove:true}) }
+                        }
+                    }
                 }
             }
             Card {

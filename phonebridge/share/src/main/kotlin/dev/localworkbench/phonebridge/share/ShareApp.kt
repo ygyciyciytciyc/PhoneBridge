@@ -20,8 +20,10 @@ class ShareApp : SharingApplication() {
         val delegate = companionAvailable()
         val card = ComponentName(this, ShareCardService::class.java)
         val state = if (delegate) PackageManager.COMPONENT_ENABLED_STATE_DISABLED else PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        if (packageManager.getComponentEnabledSetting(card) != state)
-            packageManager.setComponentEnabledSetting(card, state, PackageManager.DONT_KILL_APP)
+        for(component in listOf(card,ComponentName(this, ClipboardKeyboard::class.java))) {
+            if (packageManager.getComponentEnabledSetting(component) != state)
+                packageManager.setComponentEnabledSetting(component,state,PackageManager.DONT_KILL_APP)
+        }
         if (delegate) {
             stopService(Intent(this, ShareConnectionService::class.java))
             stopService(Intent(this, ShareDiscoveryService::class.java))

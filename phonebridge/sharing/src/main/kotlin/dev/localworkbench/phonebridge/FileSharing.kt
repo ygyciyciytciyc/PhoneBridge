@@ -205,7 +205,7 @@ class FileSharing(private val app: SharingApplication) {
         if (choice != ContactSaveChoice.ONCE) app.set { it.withShareChoice(choice, peer) }
         prompt.value = null
     }
-    fun forget(key:String) { app.set { it.copy(shareContacts=it.shareContacts.filterNot { c->c.key==key }) };refresh() }
+    fun forget(key:String) { app.set { it.copy(shareContacts=it.shareContacts.filterNot { c->c.key==key },personal=it.personal.copy(clipboardBlocked=it.personal.clipboardBlocked-key)) };refresh() }
     fun rememberPersonal(peer:ShareContact) { offerSave(peer) }
     private fun offerSave(peer:ShareContact) {
         val p=app.prefs.value

@@ -263,13 +263,15 @@ void Link::receive(SoupWebsocketConnection *c, int kind, const QByteArray &v) {
     store.acceptBlob(phone, std::exchange(clients[c].offer, {}), v);
     return;
   }
-  if (v.size() > 512000)
+  if (v.size() > (c == active ? 3*1024*1024+4096 : 512000))
     throw std::runtime_error("Frame limit");
   auto f = QJsonDocument::fromJson(v).object();
   if (!validFrame(f))
     throw std::runtime_error("Invalid frame");
   auto t = f["type"].toString();
   auto p = f["payload"].toObject();
+  if (v.size() > 512000 && t != "clipboard.put" && t != "clipboard.ready")
+    throw std::runtime_error("Frame limit");
   if (c != active) {
     if (active || t != "auth.proof")
       throw std::runtime_error("Session unavailable");

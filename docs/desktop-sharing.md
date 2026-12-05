@@ -1,6 +1,6 @@
 # Sharing in the desktop Phone companion
 
-Open **PhoneBridge** from the applications menu or open the phone popup in the bar. Select **Sharing**, directly below **Settings**. A transfer also displays progress while the companion window is closed. The connection badge names the phone that will receive a file or clipboard text.
+Open **PhoneBridge** from the applications menu or open the phone popup in the bar. Select **Sharing**, directly below **Settings**. A transfer also displays progress while the companion window is closed. The connection badge names the phone that will receive a file or clipboard item.
 
 Under **Files → Files per transfer**, choose how many files the PC will send or accept in one batch. The default is 256. Enter a whole number from 1 to 2,048 and choose **Save limit**. Set the phone’s **Share → Settings → Files per transfer** to a compatible value. Both devices have a 1 TiB total size limit.
 
@@ -9,7 +9,7 @@ The **File transfer engine** setting is available from desktop **Settings** and 
 | Tab | What it controls |
 | --- | --- |
 | **Files** | Choose files to send over Wi-Fi Direct. During a transfer this tab shows progress and the measured speed in bits per second. You can cancel an outgoing transfer until the phone starts confirming delivery. **Open folder** opens the PC’s received files even when the phone is offline. |
-| **Clipboard** | Allow or revoke access for the connected phone. To start two-way sync, also approve it in **Share → Clipboard** on the phone. **Send PC clipboard now** is available during that session. Opening the desktop page does not read or send your clipboard. |
+| **Clipboard** | Allow or revoke access for the connected phone. To start two-way sync, also approve it in **Share → Clipboard** on the phone. **Send PC clipboard now** sends the current item during an active session. Search text and filenames in **PC clipboard history**, pin entries, adjust expiry or use **Save current copy**. The panel reads the system clipboard when you request a copy or start sharing. |
 | **Devices** | Turn Bluetooth discovery for saved phones on or off, connect a nearby saved phone over Wi-Fi Direct, or change the sharing name shown for this PC. Live location and NFC contact exchange are available in the phone apps. |
 
 ## Enhanced hardware verification, December 4, 2026

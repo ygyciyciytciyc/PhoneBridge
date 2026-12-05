@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import sqlite3
 import ssl
 import sys
 import tempfile
@@ -181,7 +182,13 @@ async def run():
             await lab.attach(invite["key"][0])
             # Only synthetic text reaches the isolated in-memory clipboard.
             session = str(uuid.uuid4())
-            assert (await lab.local("clipboard.status")) == {"allowed": False, "sync": False}
+            status = await lab.local("clipboard.status")
+            assert not status["allowed"] and not status["sync"] and status["retentionMinutes"] == 1440
+            listed=(await lab.local("clipboard.history",{"search":"unused"}))["devices"]
+            chosen=next(d["id"] for d in listed if d["connected"])
+            assert not (await lab.local("clipboard.allow", {"device":123,"enabled":True}))["ok"]
+            assert not (await lab.local("clipboard.allow", {"device":"unknown","enabled":True}))["ok"]
+            assert (await lab.local("clipboard.allow", {"device":chosen,"enabled":False}))["ok"]
             assert not await lab.packet("clipboard.put", {"text": "fixture"})
             assert (await lab.local("clipboard.allow", {"enabled": True}))["ok"]
             assert await lab.packet("clipboard.sync", {"session": session})
@@ -200,6 +207,43 @@ async def run():
                     await lab.ws.send(json.dumps(frame("ack", {"ref": outbound["id"], "ok": True})))
                     break
             assert (await pending)["ok"]
+            assert await lab.packet("clipboard.end", {"session": session})
+            assert await lab.packet("clipboard.sync", {"session": session, "rich": True})
+            rich = {"text":"Generated HTML", "html":"<b>Generated HTML</b>"}
+            assert await lab.packet("clipboard.ready", {"session":session, "initialClip":rich})
+            rows = (await lab.local("clipboard.history", {"search":"generated html"}))["rows"]
+            assert len(rows) == 1 and rows[0]["format"] == "Formatted text"
+            item = rows[0]["id"]
+            assert (await lab.local("clipboard.edit", {"id":item,"pinned":True}))["ok"]
+            assert (await lab.local("clipboard.edit", {"id":item,"minutes":0}))["ok"]
+            assert (await lab.local("clipboard.retention", {"minutes":60}))["ok"]
+            assert await lab.packet("clipboard.put", {"session":session,"clip":rich})
+            rows = (await lab.local("clipboard.history", {"search":"Generated HTML"}))["rows"]
+            assert len(rows) == 1 and rows[0]["pinned"] and rows[0]["expires"] == 0
+            data = base64.b64encode(bytes(range(256))*2500).decode()
+            file = {"name":"fixture.bin","mime":"application/octet-stream","data":data}
+            assert not await lab.packet("clipboard.put", {"session":session,"clip":{"files":[dict(file,name="../fixture.bin")]}})
+            assert await lab.packet("clipboard.put", {"session":session,"clip":{"files":[file]}})
+            pending = asyncio.create_task(lab.local("clipboard.push"))
+            while True:
+                outbound = json.loads(await asyncio.wait_for(lab.ws.recv(),4))
+                if outbound["type"] == "clipboard.receive":
+                    assert outbound["payload"]["clip"]["files"] == [file]
+                    await lab.ws.send(json.dumps(frame("ack", {"ref":outbound["id"],"ok":True})))
+                    break
+            assert (await pending)["ok"]
+            assert await lab.packet("clipboard.put", {"session":session,"text":"Timer fixture"})
+            timed=(await lab.local("clipboard.history",{"search":"Timer fixture"}))["rows"][0]["id"]
+            with sqlite3.connect(lab.base/"state/bridge.sqlite") as db:
+                db.execute("UPDATE clipboard_entry SET expires=? WHERE id=?", (int(time.time()*1000)+650,timed))
+            assert (await lab.local("clipboard.edit",{"id":timed,"pinned":True}))["ok"]
+            revision=(await lab.local("clipboard.status"))["revision"]
+            async with asyncio.timeout(4):
+                while (await lab.local("clipboard.status"))["revision"]==revision: await asyncio.sleep(.05)
+            assert not (await lab.local("clipboard.copy",{"id":timed}))["ok"]
+            assert not (await lab.local("clipboard.capture"))["ok"]
+            assert (await lab.local("clipboard.edit", {"id":item,"remove":True}))["ok"]
+            assert not (await lab.local("clipboard.history", {"search":"Generated HTML"}))["rows"]
             assert (await lab.local("clipboard.allow", {"enabled": False}))["ok"]
             assert not await lab.packet("clipboard.put", {"text": "fixture", "session": session})
             assert not (await lab.local("clipboard.push"))["ok"]

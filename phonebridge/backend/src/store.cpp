@@ -1,4 +1,5 @@
 #include "store.hpp"
+#include "clip_content.hpp"
 #include <memory>
 #include <openssl/core_names.h>
 #include <openssl/crypto.h>
@@ -55,6 +56,7 @@ Store::Store(const QString &path) : home(privateDir(path)) {
   query("BEGIN IMMEDIATE");
   for (auto sql :
        {"CREATE TABLE IF NOT EXISTS config(k TEXT PRIMARY KEY,v TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS clipboard_entry(id TEXT PRIMARY KEY,digest TEXT UNIQUE NOT NULL,title TEXT NOT NULL,format TEXT NOT NULL,content TEXT NOT NULL,bytes INTEGER NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,pinned INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS phone(pub TEXT PRIMARY KEY,label TEXT,bt "
         "TEXT DEFAULT '')",
         "CREATE TABLE IF NOT EXISTS share_discovery(pub TEXT PRIMARY KEY,secret TEXT NOT NULL)",
@@ -597,4 +599,92 @@ void Store::recoverMail() {
     // Keep an unreadable nonempty recording for subsequent manual recovery.
     clearDraft(d[0], id);
   }
+}
+
+void Store::pruneClipboard() {
+  query("DELETE FROM clipboard_entry WHERE expires>0 AND expires<=?",
+        {QString::number(now())});
+}
+QString Store::rememberClip(const Obj &content, int minutes) {
+  const auto json = bytes(content);
+  const auto hash = b64(digest(json));
+  const auto t = now();
+  const auto stamp = QString::number(t);
+  query("BEGIN IMMEDIATE");
+  try {
+    pruneClipboard();
+    auto existing =
+        query("SELECT id FROM clipboard_entry WHERE digest=?", {hash});
+    auto id = existing.isEmpty() ? uid() : existing.first().first();
+    if (existing.isEmpty()) {
+      query("INSERT INTO "
+            "clipboard_entry(id,digest,title,format,content,bytes,created,"
+            "expires,pinned) VALUES(?,?,?,?,?,?,?,?,0)",
+            {id, hash, Clip::title(content), Clip::format(content),
+             QString::fromUtf8(json), QString::number(json.size()), stamp,
+             QString::number(minutes ? t + qint64(minutes) * 60000 : 0)});
+      auto budget =
+          query("SELECT count(*),sum(bytes) FROM clipboard_entry").first();
+      int count = budget[0].toInt();
+      qint64 size = budget[1].toLongLong();
+      for (const auto &r : query("SELECT id,bytes FROM clipboard_entry WHERE "
+                                 "pinned=0 AND id<>? ORDER BY created,rowid",
+                                 {id})) {
+        if (count <= 80 && size <= 32 * 1024 * 1024)
+          break;
+        query("DELETE FROM clipboard_entry WHERE id=?", {r[0]});
+        --count;
+        size -= r[1].toLongLong();
+      }
+      if (count > 80 || size > 32 * 1024 * 1024) {
+        query("ROLLBACK");
+        return {};
+      }
+    } else
+      query("UPDATE clipboard_entry SET created=? WHERE id=?", {stamp, id});
+    query("COMMIT");
+    return id;
+  } catch (...) {
+    query("ROLLBACK");
+    throw;
+  }
+}
+Arr Store::clipRows(const QString &search) {
+  pruneClipboard();
+  Arr rows;
+  for (const auto &r : query(
+           "SELECT id,substr(title,1,160),format,pinned,expires FROM "
+           "clipboard_entry WHERE instr(lower(title||' '||format),lower(?))>0 "
+           "ORDER BY pinned DESC,created DESC,rowid DESC",
+           {search.left(256)}))
+    rows.append(Obj{{"id", r[0]},
+                    {"title", r[1]},
+                    {"format", r[2]},
+                    {"pinned", r[3] == "1"},
+                    {"expires", r[4].toLongLong()}});
+  return rows;
+}
+Obj Store::clipEntry(const QString &id) {
+  pruneClipboard();
+  const auto r = query("SELECT content FROM clipboard_entry WHERE id=?", {id});
+  return r.isEmpty() ? Obj{}
+                     : QJsonDocument::fromJson(r.first()[0].toUtf8()).object();
+}
+bool Store::editClip(const QString &id, const Obj &p) {
+  pruneClipboard();
+  if (query("SELECT 1 FROM clipboard_entry WHERE id=?", {id}).isEmpty())
+    return false;
+  if (p["pinned"].isBool())
+    query("UPDATE clipboard_entry SET pinned=? WHERE id=?",
+          {p["pinned"].toBool() ? "1" : "0", id});
+  else if (p["minutes"].isDouble() && p["minutes"].toInt(-1) >= 0 &&
+           p["minutes"].toInt() <= 525600) {
+    int n = p["minutes"].toInt();
+    query("UPDATE clipboard_entry SET expires=? WHERE id=?",
+          {QString::number(n ? now() + qint64(n) * 60000 : 0), id});
+  } else if (p["remove"].toBool())
+    query("DELETE FROM clipboard_entry WHERE id=?", {id});
+  else
+    return false;
+  return true;
 }

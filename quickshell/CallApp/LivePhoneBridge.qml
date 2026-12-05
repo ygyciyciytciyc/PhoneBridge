@@ -23,6 +23,7 @@ Item {
     property var voice: ({})
     property var shareDiscovery: ({})
     property var clipboardState: ({})
+    signal clipboardHistoryReceived(string search, var rows, var devices)
     property string sharingNotice: ""
     property string message: ""
     property string qr: ""
@@ -92,6 +93,7 @@ Item {
             else if(m.event==="pairing"){live.qr=""; live.expires=d.expires;live.qr="file://"+d.path+"?t="+Date.now()}
             else if(m.event==="result"){
                 const op=d.operation || ""
+                if (op === "clipboard.history" && d.ok) { live.clipboardHistoryReceived(d.search || "", d.rows || [], d.devices || []); return }
                 if (op === "sms.compose") live.smsDraftFinished(!!d.ok, d.reason || "")
                 if (op === "contacts.edit") live.contactEditFinished(!!d.ok, d.reason || "")
                 if (op.startsWith("files.") || op.startsWith("clipboard.") || op==="p2p.choose") {

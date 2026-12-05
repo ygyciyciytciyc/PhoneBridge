@@ -438,6 +438,7 @@ void Daemon::refresh(bool force) {
               {"canRecordVoicemail", false},
               {"audioInput", route.mic},
               {"audioOutput", route.out}};
+  next.insert("clipboardRich",true);
   next.insert("clipboardAllowed",clipboard.state()["allowed"]);
   bool different = next != desktop;
   desktop = next;
@@ -820,8 +821,9 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
       store.set("selectedPhone", store.get("lastPhone"));
   }
   if(op.startsWith("files.mount.")) { folders.local(op,p,std::move(reply)); return; }
+  if(op=="clipboard.history" || op=="clipboard.edit" || op=="clipboard.copy" || op=="clipboard.capture" || op=="clipboard.retention"){clipboard.manage(op,p,reply);return;}
   if(op=="clipboard.status") {reply(clipboard.state());return;}
-  if(op=="clipboard.allow") {reply(p["enabled"].isBool()?clipboard.allow(p["enabled"].toBool()):outcome(false,"Choose a setting"));return;}
+  if(op=="clipboard.allow") {reply(p["enabled"].isBool() && (!p.contains("device") || (p["device"].isString() && !p["device"].toString().isEmpty()))?clipboard.allow(p["enabled"].toBool(),p["device"].toString()):outcome(false,"Choose a setting"));return;}
   if(op=="clipboard.push") {clipboard.push([reply](bool ok,QString why){reply(outcome(ok,why));});return;}
   if (op == "files.discovery") { reply(shareDiscovery); return; }
   if (op == "files.discovery.set") {

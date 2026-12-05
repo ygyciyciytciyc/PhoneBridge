@@ -21,6 +21,7 @@ QtObject {
     property var shareDiscovery: ({}); property var clipboardState: ({})
     property var calls: []; property var desktop: ({}); property var status: ({})
     property bool connected:false; property string sharingNotice:"";property var lastRequest
+    signal clipboardHistoryReceived(string search, var rows, var devices)
     function send(req) {lastRequest=req}
 }''')
     (tmp/'tst_file_limit.qml').write_text('''import QtQuick
@@ -29,6 +30,23 @@ TestCase {
     name:"FilesPerTransfer";visible:true;width:430;height:720;when:windowShown
     LivePhoneBridge{id:service}
     PhoneSharing{id:panel;anchors.fill:parent;live:service}
+    function test_clipboardHistory() {
+        panel.selectSection("Clipboard")
+        tryVerify(()=>service.lastRequest?.op==="clipboard.history")
+        const search=findChild(panel,"sharing-clipboard-search")
+        search.text="fixture";tryVerify(()=>service.lastRequest?.payload.search==="fixture")
+        service.clipboardHistoryReceived("other",[{id:"old",title:"old"}],[])
+        compare(panel.clipRows.length,0)
+        service.clipboardHistoryReceived("fixture",[{id:"row",title:"<b>literal</b>",format:"Formatted text",pinned:false,expires:0}],[])
+        compare(panel.clipRows.length,1)
+        findChild(panel,"clipboard-pin-row").clicked()
+        compare(service.lastRequest.op,"clipboard.edit");compare(service.lastRequest.payload.pinned,true)
+        findChild(panel,"clipboard-copy-row").clicked()
+        compare(service.lastRequest.op,"clipboard.copy");compare(service.lastRequest.payload.id,"row")
+        findChild(panel,"clipboard-delete-row").clicked()
+        compare(service.lastRequest.op,"clipboard.edit");verify(service.lastRequest.payload.remove)
+        panel.selectSection("Files");compare(panel.clipRows.length,0)
+    }
     function test_enginesAndDrop() {
         const classic=findChild(panel,"file-engine-classic"), enhanced=findChild(panel,"file-engine-enhanced")
         verify(classic.active);verify(!enhanced.active)

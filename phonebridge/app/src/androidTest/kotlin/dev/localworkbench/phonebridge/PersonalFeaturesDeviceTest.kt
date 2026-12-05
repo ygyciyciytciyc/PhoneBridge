@@ -15,30 +15,31 @@ import org.junit.runner.RunWith
         runBlocking { withContext(Dispatchers.Main.immediate) {
             val original=app.loadedPrefs().personal
             val known=app.prefs.value.shareContacts.firstOrNull()?.key
-            val mock=object:TextClipboard{
+            val mock=object:ClipboardPort{
                 var text="PB fixture one";var listener:(()->Unit)?=null;var reads=0
-                override fun read(manual:Boolean):String? {reads++;return text}
-                override fun write(text:String):Boolean {this.text=text;listener?.invoke();return true}
+                override fun read(manual:Boolean):ClipboardContent {reads++;return ClipboardContent(text)}
+                override fun write(content:ClipboardContent,id:String):Boolean {this.text=content.text;listener?.invoke();return true}
                 override fun watch(change:(()->Unit)?) {listener=change}
             }
-            val clipboard=PersonalClipboard(app,mock)
+            val fixturePath=java.io.File(app.noBackupFilesDir,"clip-fixture-"+java.util.UUID.randomUUID()+".sqlite")
+            val fixtureHistory=ClipboardHistory(app,fixturePath.name)
+            val clipboard=PersonalClipboard(app,mock,fixtureHistory,observe=false)
             try {
-                app.settings.edit {it.copy(personal=it.personal.copy(clipboard=true,clipboardPC=""))}
+                app.settings.edit {it.copy(personal=it.personal.copy(clipboard=true,clipboardPC="",clipboardBackground=false))}
                 app.prefs.first {it.personal.clipboard && it.personal.clipboardPC==""}
-                assertNull(clipboard.read(true));assertEquals(0,mock.reads)
+                assertNull(clipboard.readContent(true)?.text);assertEquals(0,mock.reads)
                 clipboard.focus(true)
-                assertEquals("PB fixture one",clipboard.read(true));assertTrue(runCatching {clipboard.phone("unknown fixture",true)}.isFailure)
+                assertEquals("PB fixture one",clipboard.readContent(true)?.text);assertTrue(runCatching {clipboard.phone("unknown fixture",true)}.isFailure)
                 if(known!=null) {
                     clipboard.phone(known,true);assertEquals("PB fixture one",clipboard.phoneTick(known,null).s("text"))
-                    mock.text="PB fixture two";mock.listener?.invoke()
-                    assertEquals("PB fixture two",clipboard.phoneTick(known,null).s("text"))
+                    mock.text="PB fixture two";mock.listener?.invoke();withTimeout(3000){while(clipboard.phoneTick(known,null).s("text")!="PB fixture two")delay(10)}
                     clipboard.phoneTick(known,obj("text" to "PB reply Ω"));assertEquals("PB reply Ω",mock.text)
                     assertEquals("",clipboard.phoneTick(known,null).s("text"))
                 }
                 clipboard.focus(false);assertNull(mock.listener)
-                val before=mock.reads;assertNull(clipboard.read(true));assertEquals(before,mock.reads)
-                assertFalse(clipboard.write("PB blocked"));assertEquals("",clipboard.target.value)
-            } finally {clipboard.end();app.settings.edit {it.copy(personal=original)}}
+                val before=mock.reads;assertNull(clipboard.readContent(true)?.text);assertEquals(before,mock.reads)
+                assertFalse(clipboard.applyContent(ClipboardContent("PB blocked")));assertEquals("",clipboard.target.value)
+            } finally {clipboard.end();fixtureHistory.close();android.database.sqlite.SQLiteDatabase.deleteDatabase(fixturePath);app.settings.edit {it.copy(personal=original)}}
         } }
     }
     @Test fun cancellingEachFeatureLockWithGlobalVerificationOffBlocksSharing() {

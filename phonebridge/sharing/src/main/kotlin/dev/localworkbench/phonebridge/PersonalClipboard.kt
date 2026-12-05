@@ -1,140 +1,228 @@
 package dev.localworkbench.phonebridge
 
-import android.content.*
+import android.content.ComponentName
+import android.provider.Settings as AndroidSettings
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import java.util.UUID
 
-interface TextClipboard {
-    fun read(manual:Boolean):String?
-    fun write(text:String):Boolean
+interface ClipboardPort {
+    fun read(manual:Boolean):ClipboardContent?
+    fun write(content:ClipboardContent,id:String):Boolean
     fun watch(change:(()->Unit)?)
-}
-private class AndroidTextClipboard(app:SharingApplication):TextClipboard {
-    private val manager=app.getSystemService(ClipboardManager::class.java)
-    private var listener:ClipboardManager.OnPrimaryClipChangedListener?=null
-    override fun read(manual:Boolean):String? {
-        val clip=runCatching { manager.primaryClip }.getOrNull() ?: return null
-        if(clip.itemCount!=1 || (!manual && clip.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE)==true))return null
-        return clip.getItemAt(0).text?.toString()?.takeIf(PersonalLimits::clip)
-    }
-    override fun write(text:String)=runCatching { manager.setPrimaryClip(ClipData.newPlainText("PhoneBridge Share",text));true }.getOrDefault(false)
-    override fun watch(change:(()->Unit)?) {
-        listener?.let(manager::removePrimaryClipChangedListener)
-        listener=change?.let { ClipboardManager.OnPrimaryClipChangedListener(it) }
-        listener?.let(manager::addPrimaryClipChangedListener)
-    }
+    fun ownedId():String?=null
+    fun clearOwned(id:String) {}
 }
 
-/** Observes Android's clipboard only for an explicitly selected, authenticated peer while Share has focus. */
-class PersonalClipboard(private val app:SharingApplication,private val port:TextClipboard=AndroidTextClipboard(app)) {
+class PersonalClipboard(private val app:SharingApplication,private val port:ClipboardPort=AndroidClipboard(app),
+                        private val history:ClipboardHistory=app.clipboardHistory, observe:Boolean=true) {
     var focused=false;private set
     val target=MutableStateFlow("")
-    private var pcSession=""
+    private var session=""
     private var phoneKey=""
     private var starting=""
-    private var pending:String?=null
-    private var lastHash=""
+    private var pending:ClipboardContent?=null
+    private var last=""
     private var rememberedPC=""
     private var rememberedHash=""
-    private suspend fun awaitFocus()=withTimeoutOrNull(2500) { while(!focused)delay(40);true }==true
     private var registered=false
-    fun focus(on:Boolean) {
-        focused=on
-        if(!on) {
-            if(phoneKey.isNotEmpty())app.personal.cancelExchange()
-            end()
-        } else app.scope.launch { yield();resumePC() }
-    }
-    fun read(manual:Boolean):String? {
-        if(!focused || !app.prefs.value.personal.clipboard)return null
-        return port.read(manual)?.takeIf(PersonalLimits::clip)
-    }
-    fun write(text:String):Boolean {
-        if(!focused || !app.prefs.value.personal.clipboard || !PersonalLimits.clip(text))return false
-        val hash=digest(text.toByteArray())
-        return runCatching {
-            val previous=lastHash;lastHash=hash
-            try {check(port.write(text))}
-            catch(e:Exception){lastHash=previous;throw e}
-            if(pcSession.isNotEmpty()){rememberedPC=target.value;rememberedHash=hash}
-            true
-        }.getOrDefault(false)
-    }
-    private fun listen() {
-        lastHash=read(false)?.toByteArray()?.let(::digest).orEmpty()
-        if(!registered) { port.watch(::changed);registered=true }
-    }
-    private fun changed() {
-        if(!focused || !app.prefs.value.personal.clipboard || target.value.isEmpty())return
-        val text=read(false) ?: return
-        val hash=digest(text.toByteArray());if(hash==lastHash)return
-        lastHash=hash
-        if(phoneKey.isNotEmpty()) pending=text
-        else if(pcSession.isNotEmpty() && savedPC(target.value)) {
-            val session=pcSession;val peer=target.value
-            app.scope.launch { if(app.link.confirmed(Frame("clipboard.put",obj("session" to session,"text" to text)),5000) && pcSession==session && lastHash==hash){rememberedPC=peer;rememberedHash=hash} }
+    private var capture:Job?=null
+    private var lastOwned=""
+    private var epoch=0L
+    private val incoming=Mutex()
+    private val prefs get()=app.prefs.value.personal
+
+    init { if(observe) observeSettings() }
+    private fun observeSettings() {
+        app.scope.launch {
+            app.prefs.map{listOf(it.personal,it.verifySending,it.verifyReceiving,it.peers.map{p->p.id},it.shareContacts.map{p->p.key})}.distinctUntilChanged().collect {settingsChanged()}
+        }
+        app.contentResolver.registerContentObserver(AndroidSettings.Secure.getUriFor(AndroidSettings.Secure.DEFAULT_INPUT_METHOD), false,
+            object:android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                override fun onChange(selfChange:Boolean){keyboardChanged()}
+            })
+        app.scope.launch {
+            history.revision.collectLatest {
+                val rows=withContext(Dispatchers.IO){history.list()}
+                checkExpiry()
+                val due=rows.map{it.expires}.filter{it>0}.minOrNull()
+                if(due!=null){delay((due-System.currentTimeMillis()).coerceAtLeast(1));withContext(Dispatchers.IO){history.prune()};checkExpiry()}
+            }
         }
     }
-    fun savedPC(key:String)=key.isNotBlank() && app.link.authenticated && app.link.peerId==key && app.prefs.value.peers.any { it.id==key }
-    fun phone(key:String,initiator:Boolean) {
-        check(focused && app.prefs.value.shareContacts.any { it.key==key })
-        end();phoneKey=key;target.value=key;listen();if(initiator)pending=read(false)
+    private fun keyboardSelected()=ComponentName.unflattenFromString(
+        AndroidSettings.Secure.getString(app.contentResolver,AndroidSettings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
+    )==ComponentName(app,ClipboardKeyboard::class.java)
+    fun permitted(key:String)=key.isNotBlank() && key !in prefs.clipboardBlocked
+    private fun background(key:String):Boolean {
+        val p=app.prefs.value
+        return p.personal.clipboard && p.personal.clipboardBackground && permitted(key) && !p.personal.clipboardLock &&
+            !p.verifySending && !p.verifyReceiving && (key==p.personal.clipboardPC || key==phoneKey)
     }
-    fun phoneTick(key:String,received:JsonObject?):JsonObject {
-        check(focused && phoneKey==key && app.prefs.value.personal.clipboard && app.prefs.value.shareContacts.any { it.key==key })
+    private fun canRead()=focused || background(target.value) && keyboardSelected()
+    private fun live(key:String)=prefs.clipboard && permitted(key) && (focused || background(key))
+    fun savedPC(key:String)=permitted(key) && app.link.authenticated && app.link.peerId==key && app.prefs.value.peers.any{it.id==key}
+    private fun knownPhone(key:String)=permitted(key) && app.prefs.value.shareContacts.any{it.key==key}
+
+    fun focus(on:Boolean) {
+        focused=on
+        if(!on && !background(target.value)){
+            if(phoneKey.isNotEmpty())app.personal.cancelExchange()
+            end()
+        }else {
+            listener()
+            if(on){app.scope.launch { checkExpiry();if(target.value.isNotEmpty())changed() else resumePC() }}
+        }
+    }
+    fun settingsChanged() {
+        val key=target.value
+        if(key.isNotEmpty() && (!live(key) || (key==phoneKey && !knownPhone(key)) || (session.isNotEmpty() && !savedPC(key)))) {
+            if(phoneKey.isNotEmpty())app.personal.cancelExchange()
+            end()
+        }
+        listener();resumePC()
+    }
+    fun keyboardChanged() {listener();resumePC();if(registered)changed()}
+    private suspend fun checkExpiry(){
+        if(!prefs.clipboard || !canRead())return
+        val owned=runCatching{port.ownedId()}.getOrNull() ?:return
+        if(owned!=lastOwned && !PersonalLimits.id(owned))return
+        if(withContext(Dispatchers.IO){!history.contains(owned)} && canRead())runCatching{port.clearOwned(owned)}
+    }
+    suspend fun readContent(manual:Boolean):ClipboardContent? {
+        if(!canRead() || !prefs.clipboard)return null
+        val generation=epoch
+        val value=withContext(Dispatchers.IO){runCatching{port.read(manual)}.getOrNull()?.takeIf{it.valid()}}
+        return value.takeIf{generation==epoch && canRead() && prefs.clipboard}
+    }
+    suspend fun saveCurrent():Boolean {
+        val value=readContent(true) ?:return false
+        return remember(value)!=null
+    }
+    private suspend fun remember(value:ClipboardContent)=withContext(Dispatchers.IO){history.remember(value,prefs.clipboardMinutes)}
+    private fun hash(value:ClipboardContent)=digest(wire.encodeToString(value).toByteArray())
+    suspend fun applyContent(value:ClipboardContent,key:String?=null):Boolean=incoming.withLock {
+        fun allowed()=prefs.clipboard && (if(key==null)focused else live(key) && (savedPC(key) || knownPhone(key)))
+        if(!allowed() || !value.valid())return@withLock false
+        val id=remember(value) ?:return@withLock false
+        if(!allowed())return@withLock false
+        val previous=last;last=hash(value)
+        if(!runCatching{port.write(value,id)}.getOrDefault(false)){last=previous;return@withLock false}
+        lastOwned=id
+        if(session.isNotEmpty()){rememberedPC=target.value;rememberedHash=last}
+        true
+    }
+    suspend fun pasteEntry(id:String):Boolean {
+        if(!focused || !prefs.clipboard)return false
+        val value=withContext(Dispatchers.IO){history.get(id)} ?:return false
+        if(!applyContent(value))return false
+        if(registered){last="";shareChange(value,target.value)}
+        return true
+    }
+    private fun listener() {
+        val active=target.value.isNotEmpty() && live(target.value) && canRead()
+        if(active==registered)return
+        if(!active){capture?.cancel();port.watch(null)}else port.watch(::changed)
+        registered=active
+    }
+    private fun changed(){
+        if(!registered)return
+        capture?.cancel()
+        capture=app.scope.launch {
+            val peer=target.value
+            if(lastOwned.isNotEmpty() && port.ownedId()==lastOwned)return@launch
+            val value=readContent(false) ?:return@launch
+            shareChange(value,peer)
+        }
+    }
+    private fun pcPacket(value:ClipboardContent):JsonObject? =
+        if(app.link.desktop?.clipboardRich==true)value.packet() else value.text.takeIf{it.isNotEmpty()}?.let{obj("text" to it)}
+    private suspend fun shareChange(value:ClipboardContent,peer:String) {
+        if(!registered || peer!=target.value || !live(peer))return
+        val h=hash(value)
+        if(h==last || remember(value)==null || peer!=target.value || !live(peer))return
+        if(phoneKey==peer){last=h;pending=value;return}
+        val packet=pcPacket(value) ?:return
+        val id=session
+        if(id.isNotEmpty() && savedPC(peer)){
+            last=h
+            if(app.link.confirmed(Frame("clipboard.put",JsonObject(packet+("session" to JsonPrimitive(id)))),7000)){
+                if(id==session && last==h){rememberedPC=peer;rememberedHash=h}
+            }else if(id==session && last==h)last=""
+        }
+    }
+    suspend fun phone(key:String,initiator:Boolean) {
+        check(focused && prefs.clipboard && knownPhone(key))
+        end();phoneKey=key;target.value=key
+        val initial=readContent(false)
+        if(phoneKey!=key || !live(key))error("Clipboard session ended")
+        initial?.let {last=hash(it);if(initiator){remember(it);pending=it}}
+        listener()
+    }
+    suspend fun phoneTick(key:String,received:JsonObject?):JsonObject {
+        check(knownPhone(key) && phoneKey==key && live(key))
         val next=pending;pending=null
-        if(received!=null && received.s("text").isNotEmpty())check(write(received.s("text")))
-        return obj("text" to next)
+        if(received!=null && (received.containsKey("clip") || received.s("text").isNotEmpty()))
+            check(applyContent(requireNotNull(ClipboardContent.fromPacket(received)),key))
+        return next?.packet() ?: obj()
     }
     suspend fun manual(key:String):Boolean {
         if(!savedPC(key) || !app.personal.authorize(PersonalMode.CLIP,"Send clipboard to the selected PC",key,true))return false
         if(!awaitFocus())return false
-        val text=read(true) ?:return false
-        return savedPC(key) && app.link.confirmed(Frame("clipboard.put",obj("text" to text)),5000)
+        val value=readContent(true) ?:return false
+        if(remember(value)==null || !savedPC(key))return false
+        return app.link.confirmed(Frame("clipboard.put",pcPacket(value) ?:return false),7000)
     }
+    private suspend fun awaitFocus()=withTimeoutOrNull(2500){while(!focused)delay(40);true}==true
     suspend fun startPC(key:String,explicit:Boolean):Boolean {
-        if(!focused || !savedPC(key) || !app.prefs.value.personal.clipboard || starting.isNotEmpty())return false
-        if(pcSession.isNotEmpty() && target.value==key)return true
-        if(!explicit && (app.prefs.value.personal.clipboardLock || app.prefs.value.verifySending || app.prefs.value.verifyReceiving))return false
-        if(explicit && !app.personal.authorize(PersonalMode.SYNC,"Sync clipboard with the selected PC",key))return false
-        if(!awaitFocus() || !savedPC(key))return false
-        end()
-        val id=UUID.randomUUID().toString();starting=id
-        val ok=app.link.confirmed(Frame("clipboard.sync",obj("session" to id)),5000)
-        if(starting!=id || !ok || !focused || !savedPC(key)) {
+        if(!live(key) || !savedPC(key) || starting.isNotEmpty())return false
+        if(session.isNotEmpty() && target.value==key)return true
+        val p=app.prefs.value
+        if(!explicit && (prefs.clipboardLock || p.verifySending || p.verifyReceiving))return false
+        if(explicit && (!app.personal.authorize(PersonalMode.SYNC,"Sync clipboard with the selected PC",key) || !awaitFocus()))return false
+        if(!live(key) || !savedPC(key))return false
+        end();val id=UUID.randomUUID().toString();starting=id
+        val ok=app.link.confirmed(Frame("clipboard.sync",obj("session" to id,"rich" to true)),5000)
+        if(starting!=id || !ok || !live(key) || !savedPC(key)){
             if(starting==id)starting=""
             if(ok && savedPC(key))app.link.send(Frame("clipboard.end",obj("session" to id)))
             return false
         }
-        starting="";pcSession=id;target.value=key;listen()
-        val snapshot=read(false)
-        val hash=snapshot?.toByteArray()?.let(::digest)
-        val initial=snapshot?.takeIf { rememberedPC!=key || hash!=rememberedHash }
-        val ready=app.link.confirmed(Frame("clipboard.ready",obj("session" to id,"initial" to initial)),6000)
-        if(!ready || pcSession!=id || !focused || !savedPC(key)){if(pcSession==id)end();return false}
-        if(initial!=null && lastHash==hash){rememberedPC=key;rememberedHash=hash.orEmpty()}
-        if(explicit)app.settings.edit { it.copy(personal=it.personal.copy(clipboardPC=key)) }
-        return true
+        starting="";session=id;target.value=key
+        val sample=readContent(false)
+        val h=sample?.let(::hash)
+        val initial=sample?.takeIf{(rememberedPC!=key || rememberedHash!=h) && pcPacket(it)!=null}
+        if(session!=id || !live(key) || !savedPC(key))return false
+        if(sample!=null)last=h.orEmpty()
+        if(initial!=null)remember(initial)
+        if(session!=id || !live(key) || !savedPC(key))return false
+        val fields=if(initial==null)obj("session" to id) else obj("session" to id,"initial" to initial.text.takeIf{it.isNotEmpty()},"initialClip" to pcPacket(initial)?.get("clip"))
+        if(!app.link.confirmed(Frame("clipboard.ready",fields),7000) || session!=id || !live(key) || !savedPC(key)){
+            if(session==id)end();return false
+        }
+        if(initial!=null && last==h){rememberedPC=key;rememberedHash=h.orEmpty()}
+        if(explicit)app.settings.edit{it.copy(personal=it.personal.copy(clipboardPC=key))}
+        listener();return true
     }
-    fun resumePC() {
-        val p=app.prefs.value.personal
-        if(focused && p.clipboard && !p.clipboardLock && p.clipboardPC.isNotEmpty() && target.value.isEmpty() && savedPC(p.clipboardPC))
-            app.scope.launch { startPC(p.clipboardPC,false) }
+    fun resumePC(){
+        val key=prefs.clipboardPC
+        if(app.link.desktop?.clipboardAllowed==true && key.isNotEmpty() && target.value.isEmpty() && starting.isEmpty() && live(key) && savedPC(key))app.scope.launch{startPC(key,false)}
     }
-    fun disableAuto() { rememberedPC="";rememberedHash="";end(); app.scope.launch { app.settings.edit { it.copy(personal=it.personal.copy(clipboardPC="")) } } }
-    fun receive(type:String,body:JsonObject,key:String):Boolean {
-        val id=body.s("session")
-        if(!savedPC(key) || target.value!=key || pcSession.isEmpty() || id!=pcSession)return false
-        if(type=="clipboard.ended") { end(false);return true }
-        return type=="clipboard.receive" && write(body.s("text"))
+    fun disableAuto(){rememberedPC="";rememberedHash="";end();app.set{it.copy(personal=it.personal.copy(clipboardPC=""))}}
+    suspend fun receive(type:String,body:JsonObject,key:String):Boolean {
+        if(!savedPC(key) || target.value!=key || session.isEmpty() || body.s("session")!=session)return false
+        if(type=="clipboard.ended"){end(false);return true}
+        if(type!="clipboard.receive" || !live(key))return false
+        return ClipboardContent.fromPacket(body)?.let {applyContent(it,key)} ?:false
     }
-    fun desktopLost() { if(pcSession.isNotEmpty() || starting.isNotEmpty())end(false) }
     fun end(notify:Boolean=true) {
-        val pc=target.value;val id=pcSession
-        pcSession="";starting="";phoneKey="";pending=null;lastHash="";target.value=""
-        if(registered) { port.watch(null);registered=false }
+        val pc=target.value;val id=session
+        epoch++;capture?.cancel();session="";starting="";phoneKey="";pending=null;last="";target.value=""
+        if(registered){port.watch(null);registered=false}
         if(notify && id.isNotEmpty() && savedPC(pc))app.link.send(Frame("clipboard.end",obj("session" to id)))
     }
+    fun desktopLost(){if(session.isNotEmpty() || starting.isNotEmpty())end(false)}
 }
