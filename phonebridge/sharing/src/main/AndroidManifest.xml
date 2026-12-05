@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="dev.localworkbench.phone.permission.LOCAL_CALLS"/>
+    <queries><provider android:authorities="dev.localworkbench.phone.backuprecords"/></queries>
     <uses-feature android:name="android.hardware.nfc.hce" android:required="false"/>
     <uses-feature android:name="android.hardware.wifi.direct" android:required="false"/>
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>

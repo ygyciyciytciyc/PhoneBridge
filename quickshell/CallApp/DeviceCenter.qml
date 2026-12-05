@@ -6,11 +6,13 @@ ColumnLayout {
     id: center
     required property LivePhoneBridge live
     signal pairRequested()
+    signal backupsRequested()
     signal remoteRequested()
     spacing: 8
     RowLayout {
         Layout.fillWidth: true
         PhoneText { Layout.fillWidth: true; text: "Devices"; font.pixelSize: 22; font.weight: Font.DemiBold }
+        CallButton { text: "Backups"; symbol: "folder"; onClicked: center.backupsRequested() }
         CallButton { text: "Remote control"; symbol: "device"; onClicked: center.remoteRequested() }
         CallButton { text: "Pair phone"; symbol: "plus"; onClicked: center.pairRequested() }
     }

@@ -153,3 +153,5 @@ python3 "$HOME/.local/lib/phonebridge/current/bin/voice_routes.py" \
 | An unrelated tile is empty | The bar includes the custom clock, weather and other widgets. Optional integrations include ML4W desktop actions, SwayNotificationCenter, GNOME calendar data and Pear media. The phone panel and call cards use the bundled widget and daemon. |
 
 The weather widget defaults to Berlin. Its location, latitude, longitude and time zone can be set for the bar process using `PHONEBRIDGE_WEATHER_LOCATION`, `PHONEBRIDGE_WEATHER_LATITUDE`, `PHONEBRIDGE_WEATHER_LONGITUDE`, and `PHONEBRIDGE_WEATHER_TIMEZONE`. Quickshell also documents how to address an IPC handler from a terminal. [Quickshell IPC reference](https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/IpcHandler/)
+
+**Devices → Backups** opens the versioned backup window in both desktop interfaces. Install the distribution's restic package to create and open encrypted format 2 repositories. The window also launches with `phonebridge-backups`.

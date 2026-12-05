@@ -60,6 +60,7 @@ class ConnectionManager(private val app: SharingApplication) {
         invitation=null; revoking=""; clear(); ui.value=Link()
     }
     fun revoke(id: String, fromDesktop:Boolean=false) {
+        app.set { it.copy(recordBackupPeers=it.recordBackupPeers-id,recordRestorePeers=it.recordRestorePeers-id) }
         if (app.desktopFolder.grant.value?.peer == id) app.desktopFolder.stop()
         val active=id==peerId && authenticated
         if(active) { revoking=id;app.resetDesktopSync() }
@@ -78,6 +79,7 @@ class ConnectionManager(private val app: SharingApplication) {
     private fun schedule(ms: Long) { retry?.cancel(); retry=app.scope.launch { delay(ms); if (running) open() } }
     private fun clear() {
         generation++; authenticated=false; desktop=null; beatAt=0; statusAt=0; peerId=""; ping=null
+        app.recordBackups.disconnect()
         ui.update { it.copy(authenticated=false,latency=null) }
         watchdog?.cancel(); socket?.cancel(); socket=null
         client?.connectionPool?.evictAll(); client?.dispatcher?.executorService?.shutdown(); client=null
@@ -141,6 +143,7 @@ class ConnectionManager(private val app: SharingApplication) {
                             if (match!=null) { beatAt=now;ping=null;ui.update { it.copy(latency=now-match.second) };app.refresh() }
                             if (f.ack) send(ProtocolManager.reply(f,true))
                         }
+                        "backup.record.request" -> app.recordBackups.request(f.payload,p.id,gen)
                         "fs.release" -> app.desktopFolder.disconnected()
                         "fs.request" -> app.desktopFolder.request(f.payload, p.id, gen)
                         "desktop.status" -> {

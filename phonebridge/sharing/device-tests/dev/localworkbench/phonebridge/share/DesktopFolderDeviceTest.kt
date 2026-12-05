@@ -72,6 +72,59 @@ class DesktopFolderDeviceTest {
         }
     }
 
+    /** Exposes only generated documents and a generated contact card for the desktop backup test. */
+    @Test fun pairedDesktopBackup() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("physicalBackup")=="yes")
+        val inst=InstrumentationRegistry.getInstrumentation()
+        val app=inst.targetContext.applicationContext as SharingApplication
+        val prefs=runBlocking {app.loadedPrefs()}
+        val pc=requireNotNull(prefs.peer)
+        check(app.desktopFolder.grant.value==null)
+        val id=UUID.randomUUID().toString()
+        val pkg=app.packageName+".test"
+        val cr=app.contentResolver
+        val control=Uri.parse("content://"+pkg+".syncfixture")
+        val tree=DocumentsContract.buildTreeDocumentUri(pkg+".folders","root/"+id)
+        val modes=Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val files=TreeFiles(cr,tree,0)
+        fun exec(op:String,vararg fields:Pair<String,Any?>)=files.execute(obj("op" to op,*fields),true)
+        fun read(path:String,length:Int):ByteArray {
+            val h=exec("open","path" to path,"read" to true).l("handle")
+            return try { Base64.decode(exec("read","handle" to h,"length" to length,"offset" to 0).s("data"),Base64.NO_WRAP) }
+            finally {exec("close","handle" to h)}
+        }
+        val card=ContactCard(name="Generated backup "+id.take(8))
+        cr.call(control,"grant-folder",id,null)
+        try {
+            cr.takePersistableUriPermission(tree,modes)
+            runBlocking { app.settings.edit { p->p.copy(personal=p.personal.copy(card=card),
+                recordBackupPeers=p.recordBackupPeers+(pc.id to pc.pin),recordRestorePeers=p.recordRestorePeers+(pc.id to pc.pin)) } }
+            exec("mkdir","path" to "/Documents")
+            for((path,bytes) in listOf("/Documents/generated.txt" to "Generated before backup","/Documents/untouched.txt" to "Generated sibling")) {
+                val h=exec("create","path" to path,"write" to true).l("handle")
+                exec("write","handle" to h,"offset" to 0,"data" to Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP))
+                exec("close","handle" to h)
+            }
+            app.startActivity(Intent(app,ShareExperienceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            inst.runOnMainSync { app.recover();app.desktopFolder.select(pc,tree,modes,true) }
+            inst.sendStatus(1,Bundle().apply {putString("backupFixture",id)})
+            val until=SystemClock.elapsedRealtime()+420_000
+            while(SystemClock.elapsedRealtime()<until && runCatching{exec("stat","path" to "/complete")}.isFailure)Thread.sleep(250)
+            check(SystemClock.elapsedRealtime()<until){"Timed out waiting for desktop backup round trip"}
+            assertEquals("Generated before backup",read("/Documents/generated.txt",64).toString(Charsets.UTF_8))
+            assertEquals("Keep this edit",read("/Documents/untouched.txt",64).toString(Charsets.UTF_8))
+            assertEquals(card,app.prefs.value.personal.card)
+        } finally {
+            inst.runOnMainSync {if(app.desktopFolder.grant.value?.tree==tree)app.desktopFolder.stop()}
+            runBlocking {app.settings.edit {p->
+                fun restored(current:Map<String,String>,was:Map<String,String>)=(current-pc.id)+was.filterKeys{it==pc.id}
+                p.copy(personal=if(p.personal.card in listOf(card,ContactCard(name="Generated backup edited")))p.personal.copy(card=prefs.personal.card) else p.personal,
+                    recordBackupPeers=restored(p.recordBackupPeers,prefs.recordBackupPeers),recordRestorePeers=restored(p.recordRestorePeers,prefs.recordRestorePeers))
+            }}
+            files.close();cr.call(control,"revoke-folder",id,null)
+        }
+    }
+
     /** Paired hardware probe, driven by the real desktop mount. Never exposes an existing handset folder. */
     @Test fun pairedDesktopMount() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("physicalMount") == "true")

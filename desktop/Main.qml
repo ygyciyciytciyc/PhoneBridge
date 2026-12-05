@@ -147,6 +147,7 @@ Item {
             onOpenRequested: if (due) desktopApp.host.updateReminder(due.id, due.name || due.number)
             onDueChanged: if (!due || due.id !== shownReminder) desktopApp.host.updateReminder("", "")
             onCloseRequested: main.hide()
+            onBackupsRequested: desktopApp.host.openBackups()
             onRemoteRequested: desktopApp.host.openRemote()
             onPreviewsRequested: main.previews = true
             onDialRequested: (mode, party) => bridgeModel.dial(mode,party,directory.key(party.number))

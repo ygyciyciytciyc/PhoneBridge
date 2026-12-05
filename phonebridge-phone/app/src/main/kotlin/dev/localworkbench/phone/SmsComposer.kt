@@ -40,6 +40,24 @@ internal class SmsNotebook(context: Context, name: String = "sms-drafts") {
     fun last() = get(prefs.getString("last","").orEmpty())
     fun list() = prefs.all.keys.filter { it.startsWith("draft/") }.mapNotNull { get(it.removePrefix("draft/")) }
     fun save(draft: SmsDraft) { prefs.edit().putString("draft/" + draft.id,draft.json()).putString("last",draft.id).apply() }
+    fun backup() = JSONObject().put("drafts",org.json.JSONArray(list().map { JSONObject(it.json()).put("id",it.id) }))
+        .put("last",prefs.getString("last","").orEmpty())
+    fun restore(data:JSONObject) {
+        val rows=data.getJSONArray("drafts")
+        val edit=prefs.edit().clear()
+        val ids=mutableSetOf<String>()
+        for(i in 0 until rows.length()) {
+            val row=rows.getJSONObject(i)
+            val id=row.getString("id")
+            require(UUID.fromString(id).toString()==id && ids.add(id))
+            val draft=SmsDraft(id,row.getString("recipients"),row.getString("body"),row.getInt("sim"))
+            require(draft.recipients.length<=4096 && draft.body.length<=MAX_SMS_BODY)
+            edit.putString("draft/"+id,draft.json())
+        }
+        val last=data.getString("last")
+        if(last in ids)edit.putString("last",last)
+        check(edit.commit())
+    }
     fun remove(id: String) { prefs.edit().remove("draft/$id").apply() }
 }
 

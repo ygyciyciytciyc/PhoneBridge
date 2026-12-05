@@ -48,6 +48,8 @@ private:
   void manageDevice(const QString &op, const Obj &p, Reply reply);
   void handleNotice(const QString &pub, const QString &type, const Obj &p, Done done);
   void noticeAction(const QString &type, Obj p, Done done);
+  struct BackupReply { QString phone; Reply reply; };
+  QHash<QString,BackupReply> backupReplies;
   QMap<QString, Done> presentations;
   Obj status, caps, desktop, settings, voice;
   qint64 nextVoiceConnect = 0;
@@ -59,7 +61,9 @@ private:
   qint64 nextShareRadio = 0;
   QString automaticWifiProfile;
   QSet<QString> readyWifiProfiles, joiningWifiProfiles;
-  QString requestedWifiProfile;
+  QString requestedWifiProfile, returnProfile;
+  qint64 returnUntil = 0;
+  bool returnReady = false;
   qint64 nextReadyWifiAttempt=0;
   void updateShareRadio();
   void shareRadioState(const Obj &state);

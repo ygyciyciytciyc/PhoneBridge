@@ -123,9 +123,16 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
   enhanced.changed = files.changed = [this]{transferQueue.transferChanged();sendState();};
   link.peerConnection = [this](const QString &pub, bool connected) {
     if (connected) {
+      if (!returnProfile.isEmpty() && returnProfile == store.get("shareProfile/" + pub)) {
+        returnProfile.clear();
+        returnReady = false;
+        presence.setInterval(4000);
+      }
       handsets[pub];
       if (pub != link.phone) sendDesktopStatus(pub);
     } else {
+      for(const auto &ref:backupReplies.keys())
+        if(backupReplies.value(ref).phone==pub) backupReplies.take(ref).reply(outcome(false,"Backup phone disconnected"));
       handsets.remove(pub);
       pendingDials.remove(pub);
       publish("notices", noticeRows());
@@ -145,6 +152,8 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
   audio.meter = [this](Obj p) { publish("audio.levels", p); };
   media.event = [this](QString e, Obj p) { publish(e, p); };
   connect(&presence, &QTimer::timeout, this, [this] {
+    if (presence.interval() != 4000 && elapsed() >= returnUntil)
+      presence.setInterval(4000);
     updateShareRadio();
     if (!link.phone.isEmpty()) {
       refresh(true);
@@ -160,6 +169,15 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
         QFile saved(stateRoot()+"/p2p-profile");
         if (saved.open(QIODevice::ReadOnly)) automaticWifiProfile = QString::fromUtf8(saved.read(64)).trimmed();
       }
+      if(automaticWifiProfile==returnProfile && !returnProfile.isEmpty() && elapsed()<returnUntil) {
+        nextWifiAttempt=elapsed()+1000;
+        if(returnReady && store.get("devicePaused/"+store.get("selectedPhone"))!="true") {
+          returnReady=false;
+          qInfo("Starting reserved desktop return");
+          wifiReconnect.start("/usr/bin/python3",args<<"resume-return"<<returnProfile);
+        }
+        return;
+      }
       const bool requested=!automaticWifiProfile.isEmpty() && requestedWifiProfile==automaticWifiProfile;
       const bool authorized=readyWifiProfiles.contains(automaticWifiProfile) && elapsed()>=nextReadyWifiAttempt;
       requestedWifiProfile.clear();
@@ -169,6 +187,7 @@ Daemon::Daemon(Store &s, Link &l, const QString &runtime, bool test, bool defer)
       wifiReconnect.start("/usr/bin/python3", args);
     }
   });
+  wifiReconnect.setProcessChannelMode(QProcess::ForwardedErrorChannel);
   presence.start(4000);
   updateShareRadio();
   connect(&retentionTimer, &QTimer::timeout, this,
@@ -375,6 +394,12 @@ void Daemon::shareRadioState(const Obj &state) {
         const auto profile=store.get("shareProfile/"+store.resolveDevice(row["id"].toString()));
         if(!QUuid(profile).isNull()){
           readyWifiProfiles.insert(profile);
+          if (profile == returnProfile && state["returning"].toArray().contains(row["id"])) {
+            returnReady = true;
+            returnUntil = elapsed() + 90000;
+            nextWifiAttempt = 0;
+            if (presence.interval() != 1000) presence.setInterval(1000);
+          }
           if(state["joining"].toArray().contains(row["id"]))joiningWifiProfiles.insert(profile);
         }
       }
@@ -540,6 +565,23 @@ void Daemon::processCalls() {
 void Daemon::receive(const QString &pub, const QString &t, const Obj &p, Done done) {
   const bool focused = pub == link.phone;
   auto &peer = handsets[pub];
+  if(t=="backup.record.result") {
+    const auto ref=p["ref"].toString();
+    if(!backupReplies.contains(ref) || backupReplies.value(ref).phone!=pub){done(false,"stale-record-request");return;}
+    auto result=p;result.remove("ref");backupReplies.take(ref).reply(result);done(true,{});return;
+  }
+  if(t=="device.radio.depart") {
+    const auto profile=store.get("shareProfile/"+pub);
+    const bool supported=focused && link.online().size()==1 && link.inviteHost()=="10.77.42.1" &&
+      store.get("shareBluetooth")!="off" && !QUuid(profile).isNull() && QFileInfo::exists("/run/phonebridge-p2p-"+QString::number(getuid())+".sock");
+    if (supported) {
+      returnProfile = profile;
+      returnUntil = elapsed() + 300000;
+      returnReady = false;
+      presence.setInterval(1000);
+    }
+    done(supported,{});return;
+  }
   if (t == "device.connected") {
     store.label(pub, p["name"].toString("Android phone"));
     sendState();
@@ -799,6 +841,19 @@ void Daemon::local(const Obj &request, QLocalSocket *client, Reply reply) {
   auto op = request["op"].toString();
   auto p = request["payload"].toObject();
   QString pub = owner(store, link);
+  if(op=="backup.records") {
+    const auto target=store.resolveDevice(p.take("deviceId").toString());
+    if(!link.connected(target) || backupReplies.size()>=16){reply(outcome(false,"Backup phone is unavailable"));return;}
+    const auto ref = uid();
+    p["ref"] = ref;
+    backupReplies.insert(ref, {target, std::move(reply)});
+    link.sendTo(target, "backup.record.request", p);
+    QTimer::singleShot(20000, this, [this, ref] {
+      if (backupReplies.contains(ref))
+        backupReplies.take(ref).reply(outcome(false, "Phone backup request timed out"));
+    });
+    return;
+  }
   if(op == "files.mount.connect") {
     if (!calls.isEmpty() || !link.phone.isEmpty() || !files.canChangeEngine() ||
         wifiPicker.state() != QProcess::NotRunning || enhanced.state(files.state())["canCancel"].toBool()) {

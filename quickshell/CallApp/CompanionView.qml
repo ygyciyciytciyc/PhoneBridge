@@ -38,6 +38,7 @@ Item {
     signal openRequested()
     signal closeRequested()
     signal previewsRequested()
+    signal backupsRequested()
     signal remoteRequested()
     readonly property bool wideSettings: ["voicemail-settings","greeting-editor","spam"].includes(page)
     implicitWidth: page === "ringtone" || wideSettings ? 872 : 718
@@ -220,6 +221,7 @@ Item {
                 DeviceCenter {
                     anchors.fill:parent; visible:phone.page==="devices"; live:phone.live
                     onPairRequested:{phone.page="bridge";phone.live.pair()}
+                    onBackupsRequested:phone.backupsRequested()
                     onRemoteRequested:phone.remoteRequested()
                 }
                 PhoneDialPad {

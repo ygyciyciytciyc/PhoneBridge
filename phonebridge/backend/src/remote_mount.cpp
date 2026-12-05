@@ -49,7 +49,7 @@ QString RemoteMount::radioProfile() const {
 }
 Obj RemoteMount::state() const {
   return {{"available", !grant.isEmpty()}, {"usingRadio", usingRadio()},
-          {"canConnect", !isolated && link.phone.isEmpty() && !QUuid(radioProfile()).isNull()}, {"mounted", mounted}, {"busy", bool(starting) || stopping},
+          {"canConnect", !isolated && link.phone.isEmpty() && !QUuid(radioProfile()).isNull()}, {"mounted", mounted}, {"source",source}, {"grant",grant}, {"deviceId",link.phone.isEmpty()?QString{}:b64(digest(link.phone.toUtf8()))}, {"busy", bool(starting) || stopping},
           {"online", mounted && online()}, {"browsers", Arr::fromStringList(browsers)}, {"name", lease.isEmpty() ? name : mountedName},
           {"edit", editable}, {"path", mounted ? path : QString()}, {"cacheMiB", cacheMiB}, {"error", error}};
 }
@@ -57,7 +57,7 @@ void RemoteMount::failPending(int n) {
   for (const auto &p : std::exchange(waiting, {})) p.reply({{"errno", n}});
 }
 void RemoteMount::disconnected() {
-  grant.clear(); name.clear(); editable = false;
+  grant.clear(); source.clear(); name.clear(); editable = false;
   failPending(ENOTCONN);
 }
 void RemoteMount::receive(const QString &type, const Obj &p) {
@@ -73,6 +73,7 @@ void RemoteMount::receive(const QString &type, const Obj &p) {
   if (type != "fs.export" || link.phone.isEmpty()) return;
   const auto next = p["grant"].toString();
   grant = QUuid(next).isNull() ? QString() : next;
+  source=p["source"].toString();
   name = p["name"].toString().left(255);
   editable = !grant.isEmpty() && p["edit"].toBool();
   if (!lease.isEmpty() && peer == link.phone && mountedGrant != grant) stop();

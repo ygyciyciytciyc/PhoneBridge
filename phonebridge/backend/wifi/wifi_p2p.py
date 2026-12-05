@@ -165,15 +165,15 @@ def owner_credentials(secret,phone=False):
     return {"ssid":"DIRECT-"+slug[:2]+("-PBPH" if phone else "-PBPC")+slug[2:],
             "passphrase":base64.urlsafe_b64encode(derive("psk")).rstrip(b"=").decode()}
 
-def owner_announcement(secret,frequency,slot,live=False,phone=False):
+def owner_announcement(secret,frequency,slot,live=False,phone=False,returning=False):
     if frequency and not 2412<=frequency<=7125:raise ValueError("Invalid owner frequency")
-    phase="phone-host" if phone else "desktop-on-air" if live else "desktop-owner"
+    phase="desktop-return-arm" if returning else "phone-host" if phone else "desktop-on-air" if live else "desktop-owner"
     tag=hmac.digest(secret,f"PhoneBridge files v1\nble/{phase}/{slot}/{frequency}".encode(),hashlib.sha256)[:8]
-    return ((0xc000 if phone else 0xa000 if live else 0x8000) | frequency).to_bytes(2,"big")+tag
+    return ((0xe000 if returning else 0xc000 if phone else 0xa000 if live else 0x8000) | frequency).to_bytes(2,"big")+tag
 
-def announce_owner(secret,frequency,slot,live=False,phone=False):
+def announce_owner(secret,frequency,slot,live=False,phone=False,returning=False):
     marker=Path(os.environ['XDG_RUNTIME_DIR'])/'phonebridge/owner-announcement'
-    data=owner_announcement(secret,frequency,slot,live,phone)
+    data=owner_announcement(secret,frequency,slot,live,phone,returning)
     temp=marker.with_suffix(".tmp");temp.write_text(str(time.monotonic()+(5 if live else 19))+" "+data.hex());temp.replace(marker)
     return data
 
@@ -366,7 +366,7 @@ def owner_session(ident, managed_peer=None, frequency=0, announce=False):
         return True
     except (OSError,ValueError,sqlite3.Error):return False
 
-def managed_owner(iface,address,ident):
+def managed_owner(iface,address,ident,returning=False):
     # Arm the profile first so NetworkManager accepts the group-start event.
     # No private DHCP service, Wi-Fi reset, or desktop/phone pairing dialog.
     if not (Path("/run/phonebridge-p2p-"+str(os.getuid())+".sock")).is_socket():return False
@@ -375,7 +375,16 @@ def managed_owner(iface,address,ident):
     if secret is None:return False
     scan(iface,0,20)  # cache the exact P2P peer before its credentialed join stops discovery
     frequency=group_frequency(iface.removeprefix("p2p-dev-"))
-    if not wait_owner_ack(secret,frequency):return False
+    if returning:
+        # Arm Android before NetworkManager opens its association window.
+        # Discover and cache the enrolled P2P device while the handset is still advertising it.
+        print("Preparing saved phone return",file=sys.stderr,flush=True)
+        slot=int((time.time()+19)//10)
+        # The daemon already authenticated the handset's fresh return-ready beacon.
+        # Keep the same appointment even when BlueZ coalesces its acknowledgment.
+        announce_owner(secret,frequency,slot,returning=True)
+        time.sleep(max(0,slot*10-time.time()))
+    elif not wait_owner_ack(secret,frequency):return False
     nm=subprocess.Popen(["nmcli","--wait","52","connection","up","uuid",ident,"ifname",iface],
                         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
@@ -454,7 +463,7 @@ def activate(iface,address,ident):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=("scan","choose","connect","mount-station","resume","resume-selected","resume-requested","resume-provisioned","prefer-phone-owner","prefer-desktop-owner"))
+    parser.add_argument("action",choices=("scan","choose","connect","mount-station","resume","resume-selected","resume-requested","resume-provisioned","resume-return","prefer-phone-owner","prefer-desktop-owner"))
     parser.add_argument("address",nargs="?")
     args = parser.parse_args()
     iface = p2p_device()
@@ -486,6 +495,12 @@ def main():
                 raise ValueError("Install the dedicated phone station and pair the device first")
             marker.write_text(ident+"\n")
         elif phone_owner_enabled(ident):marker.unlink()
+        return
+    if args.action=="resume-return":
+        ident,peer=saved_peer(iface,args.address)
+        with adapter_lock(iface):
+            if not prepare(iface,ident) and not managed_owner(iface,peer,ident,returning=True):
+                raise ValueError("The saved phone did not complete the return handshake")
         return
     if args.action in ("resume-selected","resume-requested","resume-provisioned"):
         _, peer = saved_peer(iface,args.address)

@@ -143,10 +143,7 @@ class ShareDirectory(private val app: SharingApplication, private val share:File
                 receiving=app.scope.launch {
                     try {
                         if(mode != null) {
-                            if(action { wifi.addLocalService(c,ack,it) }) {
-                                delay(13_000)
-                                app.personal.beginPhone(contact,grant,mode,false)
-                            }
+                            share.receivePersonalOffer(contact,grant,mode) { action { wifi.addLocalService(c,ack,it) } }
                         } else share.receiveSaved(contact,grant,viaBluetooth) {
                             action { wifi.addLocalService(c,ack,it) }.also { added ->
                                 if (added) Log.i("PhoneBridgeFiles","Accepted a saved-device offer")

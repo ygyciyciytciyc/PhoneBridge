@@ -30,6 +30,7 @@ AttachedPanel {
         onOpenRequested: panel.open()
         onCloseRequested: panel.close()
         onPreviewsRequested: PanelState.show("call-picker")
+        onBackupsRequested: Quickshell.execDetached([Quickshell.env("HOME") + "/.local/bin/phonebridge-backups"])
         onRemoteRequested: Quickshell.execDetached([Quickshell.env("HOME") + "/.local/bin/phonebridge-remote"])
         onDialRequested: (mode, party) => panel.dialRequested(mode, party)
         onRingRequested: party => panel.ringRequested(party)

@@ -20,6 +20,8 @@ On one physical return the S26 kept advertising after Android had forcibly stopp
 
 NetworkManager and Android's Wi-Fi Direct manager negotiate this group. Its pinned TLS listener binds to `10.77.42.1:41846` on the generated P2P interface.
 
+When a connected phone lends its radio to a nearby clipboard or file transfer, it reserves the paired desktop before leaving. Once the phone releases the other group, authenticated Bluetooth discovery coordinates when to rejoin the saved desktop group and on which channel. Clipboard contents and the restored desktop session use Wi-Fi Direct. To exercise this on both USB-connected Galaxies, run `python3 -B tools/verify_phone_clipboard.py --return-rounds 3` from the Companion project.
+
 In the phone’s **Direct Wi-Fi** page select **Find nearby desktops**, then choose the PC. Select the phone under **Wi-Fi Direct** in the desktop widget. First-time pairing also requires accepting the desktop identity in Companion. To verify the actual group and a fresh signed reply, run `python3 -B backend/tests/direct_status.py` from the Companion project.
 
 A firewall that filters the P2P interface needs DHCP requests from UDP port 68 to 67 and TLS from `10.77.42.0/29` to `10.77.42.1` on TCP port 41846. On this workstation the group interface changes suffix when a group reforms. The interface pattern `p2p-wlan0+` covers those suffixes. The setup helper accepts the same pattern for removing the two rules.

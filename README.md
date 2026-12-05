@@ -191,3 +191,13 @@ The [personal sharing report](docs/personal-sharing-verification.md) covers the 
 To check a download, compare its `sha256sum` with the value in that version’s release notes. Maintainers can follow the [publishing guide](RELEASING.md) to prepare the four downloads for a new release.
 
 Companion and Share include [WebRTC](phonebridge/third-party/webrtc/README.md) for internet transfers and [ZXing](phonebridge/third-party/zxing/README.md) for QR pairing. Their notices are included in the repository.
+
+### Versioned device backups
+
+Open **Devices → Backups** on the desktop. Choose a phone, a local repository directory and a passphrase. Keep the passphrase somewhere you can recover it. The desktop uses restic repository format 2 with authenticated encryption, content-addressed blocks and Zstandard compression. Install the `restic` package on the desktop. [Restic repository format](https://restic.readthedocs.io/en/stable/100_references.html)
+
+On the phone, open **Share → Desktop folder** and select the Android folder the paired desktop may read. The desktop can snapshot that entire tree or several subfolders. **Back up PhoneBridge records** grants that desktop access to the record collections. Use **Load record collections** to choose the contact card, transfer policy, pinned clipboard entries, and, when PhoneBridge Phone is installed, the call journal, personal screening rules, speed dial and SMS drafts.
+
+Each completed snapshot has a timestamp and a device identity. Files are re-read because some Android document providers report coarse modification times. Unchanged blocks reuse existing encrypted content. Set recent, daily, weekly and monthly counts in **Retention**. PhoneBridge applies the policy after a successful backup and retains at least one snapshot for that phone.
+
+On **Snapshots**, open the repository and select the version and items to restore. You can save them to the PC while the phone is offline. For restoration to the phone, share the original folder with editing enabled or turn on **Allow record restoration**. Restoring a record collection replaces that collection. Other files and collections keep their current contents.

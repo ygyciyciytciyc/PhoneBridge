@@ -38,7 +38,7 @@ class DesktopFolder(private val app: SharingApplication) {
         val pc = app.prefs.value.peers.find { it.id == app.link.peerId }
         if (pc?.id != g.peer || pc.pin != g.pin) return obj()
         val permission = rights(g) ?: return obj()
-        return if (!permission.isReadPermission) obj() else obj("grant" to g.id, "name" to g.name,
+        return if (!permission.isReadPermission) obj() else obj("grant" to g.id, "source" to digest(g.tree.toString().toByteArray()), "name" to g.name,
             "edit" to (g.edit && permission.isWritePermission))
     }
     fun announce() { if (app.link.authenticated) app.link.send(Frame("fs.export", advertised())) }

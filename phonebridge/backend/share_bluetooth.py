@@ -36,9 +36,12 @@ def desktop_ready(key,slot):
 def desktop_join(key,slot):
     return b"\x03\x00"+hmac.digest(key,f"PhoneBridge files v1\nble/desktop-join/{slot}".encode(),hashlib.sha256)[:8]
 
+def desktop_return(key,slot):
+    return b"\x06\x00"+hmac.digest(key,f"PhoneBridge files v1\nble/desktop-return/{slot}".encode(),hashlib.sha256)[:8]
+
 def ready_peer(data,keys,slot):
-    if len(data)!=10 or data[:2] not in (b"\x02\x00",b"\x03\x00"):return None
-    expected=desktop_join if data[0]==3 else desktop_ready
+    if len(data)!=10 or data[:2] not in (b"\x02\x00",b"\x03\x00",b"\x06\x00"):return None
+    expected=desktop_return if data[0]==6 else desktop_join if data[0]==3 else desktop_ready
     return next((peer for peer,key in keys.items() if any(hmac.compare_digest(data,expected(key,s)) for s in (slot-1,slot,slot+1))),None)
 
 
@@ -52,7 +55,7 @@ def owner_packet(now):
     try:
         until,encoded=(Path(os.environ['XDG_RUNTIME_DIR'])/'phonebridge/owner-announcement').read_text().split()
         data=bytes.fromhex(encoded)
-        if 0<float(until)-now<=20 and len(data)==10 and data[0]&0xe0 in (0x80,0xa0,0xc0):return data
+        if 0<float(until)-now<=20 and len(data)==10 and data[0]&0xe0 in (0x80,0xa0,0xc0,0xe0):return data
     except (OSError,ValueError,KeyError):pass
     return None
 
@@ -94,6 +97,7 @@ class Radio:
         self.seen = {}
         self.ready = {}
         self.joining = {}
+        self.returning = {}
         self.last = None
         self.cache = {}
         self.slot = None
@@ -104,10 +108,10 @@ class Radio:
                                 dbus_interface="org.freedesktop.DBus", arg0=BLUEZ)
 
     def report(self):
-        state = (self.active, self.scanning, tuple(sorted(self.seen)), tuple(sorted(self.ready)), tuple(sorted(self.joining)))
+        state = (self.active, self.scanning, tuple(sorted(self.seen)), tuple(sorted(self.ready)), tuple(sorted(self.joining)), tuple(sorted(self.returning)))
         if self.last != state:
             self.last = state
-            print(json.dumps({"advertising": self.active, "scanning": self.scanning, "nearby": state[2], "ready":state[3],"joining":state[4]}), flush=True)
+            print(json.dumps({"advertising": self.active, "scanning": self.scanning, "nearby": state[2], "ready":state[3],"joining":state[4],"returning":state[5]}), flush=True)
 
     def bluez_changed(self, name, old, new):
         if old:
@@ -129,9 +133,10 @@ class Radio:
                 path=Path(os.environ['XDG_RUNTIME_DIR'])/'phonebridge/owner-ack';tmp=path.with_suffix('.tmp')
                 tmp.write_text(data.hex());tmp.replace(path)
             return
-        if data[:2] in (b"\x02\x00",b"\x03\x00"):
+        if data[:2] in (b"\x02\x00",b"\x03\x00",b"\x06\x00"):
             peer=ready_peer(data,self.keys,int(time.time())//10)
             if peer:
+                if data[0]==6:self.returning[peer]=time.monotonic()+10
                 if data[0]==3:self.joining[peer]=time.monotonic()+7
                 else:self.joining.pop(peer,None)
                 self.ready[peer]=time.monotonic()+7
@@ -201,6 +206,7 @@ class Radio:
             if not self.active or data != self.beacon.data:
                 self.advertise(data)
         self.seen = {key: expiry for key, expiry in self.seen.items() if expiry > now}
+        self.returning = {key: expiry for key, expiry in self.returning.items() if expiry > now}
         self.joining = {key: expiry for key, expiry in self.joining.items() if expiry > now}
         self.ready = {key: expiry for key, expiry in self.ready.items() if expiry > now}
         self.report()

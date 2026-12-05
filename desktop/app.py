@@ -78,6 +78,10 @@ class Desktop(QObject):
         self.reminder = ""
 
     @Slot()
+    def openBackups(self):
+        QProcess.startDetached(sys.executable, ["-B", str(HERE / "device_backups.py")])
+
+    @Slot()
     def openRemote(self):
         QProcess.startDetached(sys.executable, ["-B", str(HERE / "remote_control.py")])
 

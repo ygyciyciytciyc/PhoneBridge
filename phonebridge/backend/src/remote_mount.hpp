@@ -17,7 +17,7 @@ private:
   Link &link;
   const QString runtime;
   const bool isolated;
-  QString grant, name, peer, mountedGrant, mountedName, path, lease, error;
+  QString grant, source, name, peer, mountedGrant, mountedName, path, lease, error;
   bool editable = false, mounted = false, stopping = false;
   int cacheMiB;
   QStringList browsers, terminal;

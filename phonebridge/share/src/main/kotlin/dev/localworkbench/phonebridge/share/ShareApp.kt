@@ -47,7 +47,7 @@ class ShareApp : SharingApplication() {
         refresh()
     }
     override fun refresh() {
-        if(link.authenticated)link.send(Frame("device.capabilities", obj("files" to true,"dial" to false,"maxFiles" to prefs.value.fileLimit)))
+        if(link.authenticated)link.send(Frame("device.capabilities", obj("files" to true,"dial" to false,"recordBackup" to recordBackups.capability(), "recordRestore" to recordBackups.capability(true), "maxFiles" to prefs.value.fileLimit)))
         if (link.authenticated) {
             val battery=registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             val level=battery?.getIntExtra(BatteryManager.EXTRA_LEVEL,-1) ?: -1

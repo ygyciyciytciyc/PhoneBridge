@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import kotlinx.serialization.json.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import java.util.UUID
@@ -72,6 +73,48 @@ class ClipboardHistory(context:Context, name:String="clipboard-history.sqlite",p
             output.write(part)
         }
         return wire.decodeFromString<ClipboardContent>(output.toString(Charsets.UTF_8.name()))
+    }
+    @Synchronized fun pinnedBackup():JsonArray {
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            val rows=list().filter { it.pinned }.map { row->
+                obj("content" to wire.encodeToJsonElement(requireNotNull(get(row.id))), "expires" to row.expires)
+            }
+            db.setTransactionSuccessful()
+            return JsonArray(rows)
+        } finally {db.endTransaction()}
+    }
+
+    @Synchronized fun restorePinned(rows:JsonArray) {
+        require(rows.size<=80)
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            purge(db,clock())
+            val preserved=db.rawQuery("SELECT id FROM clips WHERE pinned=0",null).use { c->
+                buildList {while(c.moveToNext())add(c.getString(0))}
+            }
+            db.delete("clips","pinned=1",null)
+            var bytes=0L
+            for(row in rows.asReversed()) {
+                val item=row.jsonObject
+                val expires=item.getValue("expires").jsonPrimitive.long
+                require(expires>=0)
+                if(expires!=0L && expires<=clock())continue
+                val content=wire.decodeFromJsonElement<ClipboardContent>(item.getValue("content"))
+                require(content.valid())
+                val id=requireNotNull(remember(content,0)){"Not enough clipboard history capacity"}
+                bytes+=wire.encodeToString(content).toByteArray().size
+                require(bytes<=32L*1024*1024)
+                db.execSQL("UPDATE clips SET pinned=1, expires=? WHERE id=?",arrayOf<Any>(expires,id))
+            }
+            require(preserved.all { id->db.rawQuery("SELECT 1 FROM clips WHERE id=?",arrayOf(id)).use{it.moveToFirst()} }) {
+                "Restoring these pins would exceed the clipboard history capacity"
+            }
+            db.setTransactionSuccessful()
+        } finally {db.endTransaction()}
+        revision.value++
     }
     @Synchronized fun edit(id:String,pin:Boolean?=null,minutes:Int?=null) {
         require(minutes==null || minutes in 0..525600);prune()

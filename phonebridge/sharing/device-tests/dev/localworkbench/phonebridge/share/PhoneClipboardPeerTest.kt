@@ -52,6 +52,7 @@ class PhoneClipboardPeerTest {
         val manager=app.getSystemService(ClipboardManager::class.java)
         val history=app.clipboardHistory
         val owner=role=="s26"
+        val verifyReturn=owner && args.getString("verifyReturn")=="yes"
         val p=runBlocking {app.loadedPrefs()}
         val peer=p.shareContacts.single {digest(it.key.toByteArray())==args.getString("clipPeer")}
         val clip=app.personal.clip
@@ -91,7 +92,8 @@ class PhoneClipboardPeerTest {
         }
         val initial=ClipboardContent("$tag owner ready")
         val receipt=ClipboardContent("$tag all received")
-        ActivityScenario.launch(ShareExperienceActivity::class.java).use {
+        ActivityScenario.launch(ShareExperienceActivity::class.java).use { scenario ->
+            scenario.onActivity { it.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             runBlocking {withContext(Dispatchers.Main.immediate) {
                 try {
                     await("Share window focus"){clip.focused}
@@ -103,6 +105,10 @@ class PhoneClipboardPeerTest {
                     copy(if(owner)initial else ClipboardContent("$tag receiver ready"))
                     app.personal.navigate.value=PersonalMode.CLIP
                     await("Clipboard page"){app.personal.navigate.value==null && clip.focused}
+                    if(verifyReturn) {
+                        await("Initial authenticated desktop",80_000){app.link.authenticated && app.link.wifi.route?.owner==false}
+                        announce("desktop-before")
+                    }
                     announce("ready")
                     if(owner) {
                         app.personal.arm(PersonalMode.SYNC)
@@ -136,6 +142,11 @@ class PhoneClipboardPeerTest {
                     if(manager.primaryClipDescription?.label==tag || entries.any{it.id==owned})manager.clearPrimaryClip()
                     entries.forEach{history.edit(it.id)}
                     app.settings.edit{it.copy(personal=it.personal.copy(clipboard=p.personal.clipboard,clipboardPC=p.personal.clipboardPC))}
+                }
+                if(verifyReturn) {
+                    await("Automatic return to the enrolled desktop",110_000){app.link.authenticated && app.link.wifi.route?.owner==false && app.link.statusAt>0 && app.link.beatAt>0}
+                    announce("desktop-after")
+                    delay(7000) // The USB observer verifies the production desktop acknowledgment while the fixture is still running.
                 }
             }}
         }

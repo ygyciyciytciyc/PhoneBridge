@@ -50,3 +50,5 @@ add_test(NAME native-screen-playback COMMAND "/usr/bin/python3" -B "${CMAKE_CURR
 set_tests_properties(native-screen-playback PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME multi-phone-control-center COMMAND "${COMPANION_TEST_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/multi_phone.py" $<TARGET_FILE:cachyos-companiond>)
 set_tests_properties(multi-phone-control-center PROPERTIES TIMEOUT 45)
+add_test(NAME versioned-device-backups COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/versioned_backups.py")
+set_tests_properties(versioned-device-backups PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)

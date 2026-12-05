@@ -64,6 +64,21 @@ class FileSharing(private val app: SharingApplication) {
     val fileRadioInUse get() = personalRadio || (!ui.value.connectingDesktop && (waitingForPhone || readingFileOffers>0 || reserving || savedOfferPending || ui.value.busy || ui.value.preparing || sources.isNotEmpty()))
     fun lookForPersonal(value:Boolean) { if(personalLooking!=value) { personalLooking=value; refresh() } }
     fun personalAvailable() = !fileRadioInUse && nearby() && !app.personalCallInProgress
+    suspend fun receivePersonalOffer(peer:ShareContact, grant:ShareGrant, mode:PersonalMode, acknowledge:suspend ()->Boolean) {
+        if(!app.personal.canReceive(mode,peer))return
+        // Keep the DNS-SD acknowledgement registered even if the sender stops its discovery beacon.
+        // The next discovery cycle must see it before either phone takes the radio for the group.
+        savedOfferPending=true
+        try {
+            if(!acknowledge())return
+            delay(13_000)
+            savedOfferPending=false
+            app.personal.beginPhone(peer,grant,mode,false)
+        } finally {
+            savedOfferPending=false
+            refresh()
+        }
+    }
     suspend fun offerPersonal(peer:ShareContact,g:ShareGrant,mode:PersonalMode):Boolean {
         if(!personalAvailable() || contacts().none { it.key==peer.key }) return false
         val key=pairKeys[peer.key] ?:return false
@@ -209,7 +224,7 @@ class FileSharing(private val app: SharingApplication) {
         if(personalRadio) return
         val ready = nearby() && p.shareName.isNotBlank() && !ui.value.busy
         val enabled = ready && p.bluetoothDiscovery != BluetoothDiscovery.OFF && app.ownsShareDiscovery &&
-            (foreground || hasQueuedSelection || (background && backgroundRunning))
+            (foreground || hasQueuedSelection || app.link.wifi.returningToDesktop || (background && backgroundRunning))
         val looking = (foreground || hasQueuedSelection) && (sources.isNotEmpty() || personalLooking) && !ui.value.preparing && !ui.value.connectingDesktop
         val desktop = if(enabled && !fileRadioInUse && !app.personalCallInProgress)app.link.wifi.authorizedDesktop else null
         bluetooth.configure(if (enabled) discoveryKeys else emptyMap(),
@@ -219,7 +234,7 @@ class FileSharing(private val app: SharingApplication) {
         val wifiOffer = enabled && (offeringOverWifi ||
             (bluetoothReceiveWindow() && bluetooth.looking.value.any { it in pairKeys }))
         // The Bluetooth scanner only reports presence. The existing Wi-Fi directory exchanges the signed offer.
-        directory.configure(if (ready && !ui.value.connectingDesktop && (legacy || (wifiOffer && (!protectWifi || personalLooking) && (foreground || hasQueuedSelection || offeringOverWifi)))) pairKeys else emptyMap(), legacy)
+        directory.configure(if (ready && !app.link.wifi.returningToDesktop && !ui.value.connectingDesktop && (legacy || (wifiOffer && (!protectWifi || personalLooking) && (foreground || hasQueuedSelection || offeringOverWifi)))) pairKeys else emptyMap(), legacy)
     }
     fun name(value:String) { val n=value.trim();if(n.isNotBlank() && n.toByteArray().size<=48)app.set { it.copy(shareName=n) } }
     fun saveChoice(choice: ContactSaveChoice) {

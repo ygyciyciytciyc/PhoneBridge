@@ -59,6 +59,7 @@
         <receiver android:name=".PhoneAlerts" android:exported="true" android:permission="android.permission.MODIFY_PHONE_STATE">
             <intent-filter><action android:name="android.telecom.action.SHOW_MISSED_CALLS_NOTIFICATION"/><action android:name="android.telephony.action.SHOW_VOICEMAIL_NOTIFICATION"/></intent-filter>
         </receiver>
+        <provider android:name=".PhoneRecordProvider" android:authorities="dev.localworkbench.phone.backuprecords" android:exported="true" android:permission="dev.localworkbench.phone.permission.LOCAL_CALLS"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="dev.localworkbench.phone.files" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/recordings"/></provider>
     </application>
 </manifest>

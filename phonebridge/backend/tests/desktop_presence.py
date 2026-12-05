@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from share_bluetooth import desktop_ready, desktop_join, owner_ack, packet, ready_peer
+from share_bluetooth import desktop_ready, desktop_join, desktop_return, owner_ack, packet, ready_peer
 
 key=bytes(range(32));keys={"saved":key};slot=123456;beacon=desktop_ready(key,slot)
 assert beacon.hex()=="0200d3100cf0e3b442a7"
@@ -20,3 +20,9 @@ assert ready_peer(b"\x02"+join[1:],keys,slot) is None
 announcement=bytes.fromhex("899e1d8f66bc82f37ae1")
 assert owner_ack(key,announcement).hex()=="05002ca80c74cd654446"
 assert owner_ack(key[::-1],announcement)!=owner_ack(key,announcement)
+
+returning=desktop_return(key,slot)
+assert ready_peer(returning, keys, slot)=="saved"
+assert ready_peer(returning, {"other":key[::-1]}, slot) is None
+assert ready_peer(returning, keys, slot+2) is None
+assert owner_ack(key,returning)!=owner_ack(key,join)

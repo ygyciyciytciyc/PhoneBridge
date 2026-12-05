@@ -1,0 +1,9 @@
+--- a/PhoneCompanion.qml
++++ b/PhoneCompanion.qml
+@@ -218,5 +218,6 @@
+                     anchors.fill:parent; visible:phone.page==="devices"; live:phone.live
+                     onPairRequested:{phone.page="bridge";phone.live.pair()}
++                    onBackupsRequested:Quickshell.execDetached(["/usr/bin/python3", "-B", (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/quickshell/CallApp/device_backups.py"])
+                     onRemoteRequested:Quickshell.execDetached(["/usr/bin/python3", "-B", (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/quickshell/CallApp/remote_control.py"])
+                 }
+                 PhoneDialPad {

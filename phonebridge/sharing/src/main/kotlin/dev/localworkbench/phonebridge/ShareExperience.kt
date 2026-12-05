@@ -331,6 +331,20 @@ private fun topIcon(page: Page) = when(page) {
             if (prefs.peers.size > 1) prefs.peers.forEach { peer ->
                 TextButton(onClick={selected=peer.id}) { Text((if (peer == pc) "✓ " else "") + peer.name) }
             }
+            val recordAccess=prefs.recordBackupPeers[pc.id]==pc.pin
+            Text("Versioned backups",fontWeight=FontWeight.Bold)
+            Text("Allow this desktop to back up selected PhoneBridge records, including pinned clips, call notes and SMS drafts.",color=ShareMuted)
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("Back up PhoneBridge records",Modifier.weight(1f)); Switch(recordAccess,{enabled->
+                    a.app.set { p->p.copy(recordBackupPeers=if(enabled)p.recordBackupPeers+(pc.id to pc.pin) else p.recordBackupPeers-pc.id,
+                        recordRestorePeers=if(enabled)p.recordRestorePeers else p.recordRestorePeers-pc.id) }
+                })
+            }
+            if(recordAccess) Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("Allow record restoration",Modifier.weight(1f)); Switch(prefs.recordRestorePeers[pc.id]==pc.pin,{enabled->
+                    a.app.set { p->p.copy(recordRestorePeers=if(enabled)p.recordRestorePeers+(pc.id to pc.pin) else p.recordRestorePeers-pc.id) }
+                })
+            }
             Text("Choose the Android folder " + pc.name + " can open over Wi-Fi Direct.", color=ShareMuted)
             ShareButton("Choose read-only folder", R.drawable.share_folder) { a.chooseDesktopFolder(pc, false) }
             ShareButton("Choose folder for editing", R.drawable.share_document, primary=false) { a.chooseDesktopFolder(pc, true) }

@@ -29,6 +29,7 @@ abstract class SharingApplication : Application() {
     val sharing by lazy { FileSharing(this) }
     val clipboardHistory by lazy { ClipboardHistory(this) }
     val personal by lazy { PersonalSharing(this) }
+    val recordBackups by lazy { RecordBackups(this) }
     val desktopFolder by lazy { DesktopFolder(this) }
     val enhanced by lazy { EnhancedFiles(this) }
     val fileNetworks by lazy { FileNetworkPolicy(this) }
