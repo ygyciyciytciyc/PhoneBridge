@@ -39,7 +39,7 @@ class CallActivity:ComponentActivity(){
     }
     private fun choose(i:Intent) {
         val id = i.data?.lastPathSegment
-        if (id != null && app.calls.entries.any { it.id == id }) app.calls.selected = id
+        if (id != null && app.calls.entries.any { it.id == id }) app.calls.select(id)
         else if (i.component?.className == dev.localworkbench.telecomipc.CallWire.CALL_SCREEN) finish()
     }
     override fun onNewIntent(intent:Intent){super.onNewIntent(intent);choose(intent);initialKeys=intent.getBooleanExtra("keypad",false)}
@@ -150,14 +150,17 @@ class CallActivity:ComponentActivity(){
         "Audio"->Options("Call audio",s.endpoints.map{endpoint->
             (endpoint.endpointName.toString()+if(s.endpoint?.identifier==endpoint.identifier)" · Current" else "") to {s.route(endpoint)}
         }+listOf("Adjust volume" to {a.getSystemService(AudioManager::class.java).adjustStreamVolume(AudioManager.STREAM_VOICE_CALL,AudioManager.ADJUST_SAME,AudioManager.FLAG_SHOW_UI)})){tray=""}
-        "Calls"->Options("Calls",s.entries.map{call->call.name+" · "+phaseLabel(call.state) to {s.selected=call.id;if(call.state==Call.STATE_HOLDING && call.details.can(Call.Details.CAPABILITY_HOLD))call.call.unhold()}}){tray=""}
+        "Calls"->Options("Calls",s.entries.map{call->call.name+" · "+phaseLabel(call.state) to {s.select(call.id);if(call.state==Call.STATE_HOLDING && call.details.can(Call.Details.CAPABILITY_HOLD))call.call.unhold()}}){tray=""}
         "Quick replies"->Options("Decline with a message",prefs.getString("replies","I can’t talk right now.\nI’ll call you back.").orEmpty().lines().filter{it.isNotBlank()}.map{txt->txt to {if(e.incoming)e.call.reject(true,txt)}}){tray=""}
-        "Keypad" -> CallKeypad(style, tone = { digit ->
-            val canSend = s.current()?.id == e.id && s.service != null && !e.incoming &&
-                e.state !in setOf(Call.STATE_DISCONNECTED, Call.STATE_DISCONNECTING, Call.STATE_HOLDING)
-            if (canSend) s.dtmf(e, digit)
-            canSend
-        }, close = { tray = "" })
+        "Keypad" -> {
+            val generation = e.keypadGeneration
+            key(generation, unlocked) {
+                CallKeypad(style, tone = { digit ->
+                    s.current() === e && e.keypadGeneration == generation && s.dtmf(e, digit)
+                }, close = { tray = "" }, profiles = if (unlocked) app.dtmfProfiles else null,
+                    active = e.state == Call.STATE_ACTIVE && s.service != null)
+            }
+        }
         "More"->Options("Call controls",buildList{
             if (video) add("Call keypad" to { tray = "Keypad" })
             if(s.canAdd)add("Add call" to {a.startActivity(Intent(a,MainActivity::class.java).setAction(Intent.ACTION_DIAL))})

@@ -18,7 +18,8 @@ class PhoneService:InCallService(){
     private val last=mutableMapOf<String,Int>()
     private val timer=Handler(Looper.getMainLooper())
     private var auto:Runnable?=null
-    private var toneStop:Runnable?=null
+    private var soundingCall: Call? = null
+    private val endTone = Runnable { stopTone() }
     private var prox:PowerManager.WakeLock?=null
     private var desktopCall: String? = null
     private var desktopVisible = false
@@ -100,13 +101,17 @@ class PhoneService:InCallService(){
     }
     private fun refresh(e:Entry){
         val old=last.put(e.id,e.state)
+        if (old == Call.STATE_ACTIVE && e.state != Call.STATE_ACTIVE) {
+            e.keypadGeneration++
+            stopTone(e.call)
+        }
         if(old != e.state) android.util.Log.i("PhoneBridgeTelecom","Call state " + e.state)
         if(e.state==Call.STATE_ACTIVE && answeredRoute?.first==e.id){
             val target=answeredRoute?.second;answeredRoute=null
             cs.endpoints.firstOrNull{it.identifier==target}?.let{cs.route(it)}
         }
         if (e.state == Call.STATE_ACTIVE && old in listOf(Call.STATE_RINGING, Call.STATE_SIMULATED_RINGING) && !(desktopCall == e.id && desktopVisible)) {
-            cs.selected = e.id
+            cs.select(e.id)
             onBringToForeground(false)
         }
         if (!e.incoming && desktopCall == e.id) clearPresentation()
@@ -124,6 +129,7 @@ class PhoneService:InCallService(){
         scheduleHeadset();proximity();updateAccessories();cs.notifyChange()
     }
     override fun onCallRemoved(call:Call){
+        stopTone(call)
         screeningJobs.remove(call)?.cancel()
         callbacks.remove(call)?.let(call::unregisterCallback)
         val e=cs.entries.find{it.call===call}?:return
@@ -197,7 +203,19 @@ class PhoneService:InCallService(){
             prox=pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK,"PhoneBridgePhone:earpiece").apply{setReferenceCounted(false);acquire()}
         }else if(!want){prox?.let{if(it.isHeld)it.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)};prox=null}
     }
-    fun tone(e:Entry,digit:Char){toneStop?.let{timer.removeCallbacks(it);it.run()};e.call.playDtmfTone(digit);toneStop=Runnable{e.call.stopDtmfTone()}.also{timer.postDelayed(it,150)}}
+    fun tone(e: Entry, digit: Char) {
+        stopTone()
+        e.call.playDtmfTone(digit)
+        soundingCall = e.call
+        timer.postDelayed(endTone, DTMF_TONE_MS)
+    }
+    private fun stopTone(call: Call? = null) {
+        val playing = soundingCall ?: return
+        if (call != null && call !== playing) return
+        timer.removeCallbacks(endTone)
+        soundingCall = null
+        playing.stopDtmfTone()
+    }
     private fun clearPresentation() {
         presentationTimer?.let(timer::removeCallbacks)
         presentationTimer = null
@@ -261,6 +279,7 @@ class PhoneService:InCallService(){
         nm.notify(id,n.build())
     }
     override fun onDestroy(){
+        stopTone()
         screeningJobs.values.toList().forEach { it.cancel() }
         clearPresentation();timer.removeCallbacksAndMessages(null);stopRing();prox?.let{if(it.isHeld)it.release()};prox=null
         callbacks.keys.toList().forEach(::onCallRemoved);timer.removeCallbacksAndMessages(null);stopRing();hinge.watch(false);app.quiet.update(false);cs.service=null;cs.endpoints=emptyList();cs.endpoint=null;cs.muted=false;super.onDestroy()

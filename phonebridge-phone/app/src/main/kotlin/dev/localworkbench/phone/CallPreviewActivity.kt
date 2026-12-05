@@ -53,7 +53,8 @@ class CallPreviewActivity : ComponentActivity() {
                         }
                     }
                     when (tray) {
-                        "Keypad" -> CallKeypad(style, tone = { true }, close = { tray = "" })
+                        "Keypad" -> CallKeypad(style, tone = { phase == Call.STATE_ACTIVE }, close = { tray = "" },
+                            profiles = (application as PhoneApp).dtmfProfiles, active = phase == Call.STATE_ACTIVE)
                         "Audio" -> Options("Call audio", listOf("Handset", "Speaker").map { label ->
                             (label + if (route == label) " · Current" else "") to { route = label }
                         }) { tray = "" }

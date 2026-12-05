@@ -31,6 +31,8 @@ All three apps require Android 15 (API 35) or newer. A file-sharing-only phone c
 
    Select **PhoneBridge Phone** under **Settings → Apps → Choose default apps → Phone app**. In Phone, open **Keypad → ⋮ → Dialer appearance** to change the keypad, number field or background. Open **Settings → Call appearance → Call screen style** to preview and customize incoming and active calls.
 
+   Open **Settings → DTMF profiles** in Phone to save menu choices, voicemail steps or conference codes. Run a profile from the keypad during a connected call. [DTMF profile instructions](phonebridge-phone/README.md#programmable-dtmf-profiles)
+
 2. **Choose a desktop interface.** The standalone app needs the common runtime packages plus `pyside6 libnotify`. For a PC with a working PhoneBridge backend, add `--ui-only` to the installer command to reuse the running daemon and pairing. Run these commands from the download directory in your graphical session. [Desktop dependencies and installation](packaging/desktop/README.md#install-on-cachyos-or-arch-linux)
 
    ```sh

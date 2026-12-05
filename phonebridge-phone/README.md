@@ -6,6 +6,21 @@ The keypad opens in AMOLED black with round keys and a green call button. Open *
 
 Incoming and active calls follow the dialer’s appearance. Open **Settings → Call appearance → Call screen style** to preview either screen. Turn off **Match dialer appearance** to give calls their own controls, colors, keypad and background. A previously selected call photo or video carries over as a separate call style. Carrier video uses its live video surface. During a call, tap a keypad digit to send it immediately, or use the optional text field and tap **Send tones**. Closing the keypad cancels the unsent digits. The previews use a fictional caller and can be tried without a SIM call.
 
+## Programmable DTMF profiles
+
+Open **Settings → DTMF profiles** to create a sequence or customize the **Phone menu**, **Voicemail** or **Conference code** template. Enter the choices your provider expects. Each profile has a name and a configurable gap between tones. Tap a step to edit it or open its options to reorder or remove it.
+
+| Step | What happens during the call |
+|---|---|
+| Send digits | Sends a saved sequence of `0–9`, `*` and `#`. Use this for menu choices or a reusable public meeting code. |
+| Timed delay | Waits for the configured duration before the next step. |
+| Interactive pause | Shows your prompt and waits until you tap **Continue**. |
+| Private input | Shows your prompt, masks the digits you enter and waits for **Confirm and send**. Only the prompt is saved in the profile. |
+
+For a recurring conference with a public meeting ID, replace the template's **Private input** step with **Send digits** containing the ID. Keep the final `#` if your conference bridge requires it.
+
+During a connected call, open **Keypad → DTMF profiles**, select a saved profile, review its steps and tap **Start profile**. For carrier video, the keypad is under **More → Call keypad**. Profiles are available on the unlocked handset. **Stop**, leaving playback, putting the call on hold or switching calls discards the remaining sequence. To rehearse with a fictional caller, use **Settings → Call appearance → Call screen style → Preview active call**.
+
 ## Optional CachyOS integration
 
 Install the matching signed PhoneBridge Companion APK on the same handset. In **Companion → Settings → Connection**, select a trusted desktop. Enable **Desktop Mode** and **Settings → Calls → Cellular calls** in Companion. That page shows **PhoneBridge Phone · Connected** once Companion has authenticated the PC and bound the local dialer. Existing Companion users keep their pairing. Desktop pairing, direct Wi-Fi, file sharing, sync and carrier-video sharing preferences all live in Companion.
@@ -66,6 +81,10 @@ android screen capture --device="$galaxy" -o verification/keypad.png
 ```
 
 With the matching Companion and desktop installed, `companionctl device.dialer.probe` checks the entire PC → Companion → dialer → PC path using a read-only request. The Companion instrumentation argument `-e pairedDialer true` also exercises a stale call ID. The [Companion project](../phonebridge/README.md) contains the direct Wi-Fi, native backend and rollback workflows.
+
+### DTMF profile verification
+
+The local debug build passed all 11 JVM tests and lint reported zero errors. The signed APK passed all 35 instrumentation tests on the USB Galaxy S26 Ultra running API 37. The DTMF cases exercised profile creation, editing, reordering, deletion, storage reload, timing, cancellation and fresh confirmation of private digits on each run. The suite checked the emitted sequence with synthetic digits. The profile library was also inspected through the handset's UI hierarchy and screenshot.
 
 ### Journal, SMS and call automation verification
 

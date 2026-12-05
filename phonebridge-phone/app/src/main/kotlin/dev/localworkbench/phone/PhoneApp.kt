@@ -12,6 +12,7 @@ import java.util.UUID
 
 class PhoneApp:Application(){
     val book by lazy { PhoneData(this) }
+    internal val dtmfProfiles by lazy { DtmfProfileStore(getSharedPreferences("dtmf_profiles", MODE_PRIVATE)) }
     internal val smsLedger by lazy { SmsLedger(this) }
     internal val spam by lazy { SpamProtection(this, book) }
     val calls by lazy { CallsState(this) }
@@ -70,6 +71,7 @@ fun PhoneApp.place(raw:String,video:Boolean,line:Line?,videoState:Int=VideoProfi
     return true
 }
 data class Entry(val id:String,val call:Call){
+    internal var keypadGeneration by mutableIntStateOf(0)
     internal var screening: SpamDecision? = null
     val details get()=call.details
     val state get()=details.state
@@ -83,7 +85,12 @@ fun phaseLabel(s:Int)=when(s){Call.STATE_ACTIVE->"In call"; Call.STATE_RINGING,C
 class CallsState(val app:PhoneApp){
     val entries=mutableStateListOf<Entry>()
     var revision by mutableIntStateOf(0)
-    var selected by mutableStateOf("")
+    private var selected by mutableStateOf("")
+    fun select(id: String) {
+        if (selected == id) return
+        current()?.let { it.keypadGeneration++ }
+        selected = id
+    }
     var service:PhoneService?=null
     var muted by mutableStateOf(false)
     var endpoints by mutableStateOf(emptyList<CallEndpoint>())
@@ -103,7 +110,7 @@ class CallsState(val app:PhoneApp){
     val rttRequests=mutableStateMapOf<String,Int>()
     val waits=mutableStateMapOf<String,String>()
     var message by mutableStateOf("")
-    fun add(c:Call):Entry {val e=Entry(UUID.randomUUID().toString(),c);entries.add(e);if(e.incoming || entries.size==1)selected=e.id;return e}
+    fun add(c:Call):Entry {val e=Entry(UUID.randomUUID().toString(),c);if(e.incoming || entries.isEmpty())select(e.id);entries.add(e);return e}
     fun current():Entry? {revision;return entries.find{it.id==selected}?:entries.firstOrNull{it.incoming}?:entries.firstOrNull()}
     fun route(e:CallEndpoint,after:()->Unit={}) {
         if(endpoints.none{it.identifier==e.identifier}) {message="Audio device disconnected";return}
@@ -112,9 +119,11 @@ class CallsState(val app:PhoneApp){
             override fun onError(error:CallEndpointException){message="Android could not switch the audio device"}
         })
     }
-    fun dtmf(e:Entry,char:Char) {
-        if(char !in "0123456789*#")return
-        service?.tone(e,char)
+    fun dtmf(e: Entry, char: Char): Boolean {
+        val phone = service ?: return false
+        if (char !in DTMF_KEYS || e !in entries || e.state != Call.STATE_ACTIVE) return false
+        phone.tone(e, char)
+        return true
     }
     fun notifyChange(){revision++;app.localCalls?.snapshot()}
 }

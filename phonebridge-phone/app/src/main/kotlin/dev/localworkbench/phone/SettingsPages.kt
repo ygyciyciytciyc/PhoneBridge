@@ -23,7 +23,7 @@ import kotlinx.coroutines.*
 import java.text.DateFormat
 import java.util.Date
 
-val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","Sounds and alerts","Call controls","Caller ID and blocking","SIM and carrier services","Recordings","Voicemail","Backup and restore")
+val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","Sounds and alerts","Call controls","DTMF profiles","Caller ID and blocking","SIM and carrier services","Recordings","Voicemail","Backup and restore")
 @Composable fun PreferencesPage(a:MainActivity,page:String, openDialerAppearance: () -> Unit){
     val app=a.app;val p=app.book.prefs;val rev=a.rev
     var prompt by remember(page){mutableStateOf<Triple<String,String,(String)->Unit>?>(null)}
@@ -92,6 +92,7 @@ val settingsSections=listOf("Speed dial","Dialer appearance","Call appearance","
                 RowAction("Do Not Disturb exceptions","Choose allowed callers, repeat callers and notification interruptions"){a.system(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS),Intent("android.settings.ZEN_MODE_SETTINGS"))}
                 PrefSwitch(a,"Quiet other notifications during calls","callDnd",false,"Applies your call-specific rule while a call is active"){enabled->if(enabled && !a.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted)a.system(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))}
             }
+            "DTMF profiles" -> DtmfProfileList(app.dtmfProfiles)
             "Call controls"->{
                 RowAction("Answer gesture",p.getString("answerGesture","Tap").orEmpty()){opt=choices("Answer gesture","answerGesture",listOf("Tap","Swipe"),"Tap")}
                 PrefSwitch(a,"Answer with volume up","volumeAnswer",false,"While the incoming call screen is visible")

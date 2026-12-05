@@ -287,8 +287,8 @@ class LocalCallService : Service() {
             "call.resume" -> if (e.state == Call.STATE_HOLDING && e.details.can(Call.Details.CAPABILITY_HOLD)) call.unhold() else return "Resume unavailable"
             "call.dtmf" -> {
                 val digit = p.optString("tone").singleOrNull() ?: return "Invalid tone"
-                if (digit !in "0123456789*#" || e.state != Call.STATE_ACTIVE) return "Tone unavailable"
-                app.calls.dtmf(e, digit)
+                if (!app.calls.dtmf(e, digit)) return "Tone unavailable"
+                e.keypadGeneration++ // A desktop keypad takes over from any local sequence.
             }
             "call.mute" -> app.calls.service?.setMuted(p.optBoolean("muted")) ?: return "Audio unavailable"
             "call.transfer.phone","call.transfer.speaker","call.transfer.desktop" -> {

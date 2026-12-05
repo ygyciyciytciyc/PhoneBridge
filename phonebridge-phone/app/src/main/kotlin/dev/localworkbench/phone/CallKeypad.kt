@@ -17,14 +17,19 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun CallKeypad(style: DialerStyle, tone: (Char) -> Boolean, close: () -> Unit) {
+internal fun CallKeypad(style: DialerStyle, tone: (Char) -> Boolean, close: () -> Unit,
+                        profiles: DtmfProfileStore? = null, active: Boolean = true) {
     // A draft may contain a PIN. Keep it only while this call's keypad is open.
     var digits by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     val currentTone by rememberUpdatedState(tone)
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) sending = false }
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) {
+            sending = false
+            picking = false
+        } }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
@@ -33,20 +38,23 @@ internal fun CallKeypad(style: DialerStyle, tone: (Char) -> Boolean, close: () -
             while (digits.isNotEmpty() && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 if (!currentTone(digits.first())) break
                 digits = digits.drop(1)
-                // PhoneService ends each tone after 150 ms. Leave a gap between successive tones.
-                delay(240)
+                delay(DTMF_TONE_MS + DEFAULT_TONE_GAP_MS)
             }
             sending = false
         }
+    }
+    if (picking && profiles != null && active) {
+        DtmfPicker(profiles, currentTone, close = { picking = false })
+        return
     }
     AlertDialog(onDismissRequest = close, title = { Text("Call keypad") }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (style.layout != NumberLayout.KEYPAD) {
-                OutlinedTextField(digits, { value -> digits = dialString(value).filter { it in "0123456789*#" } },
+                OutlinedTextField(digits, { value -> digits = dialString(value).filter { it in DTMF_KEYS } },
                     Modifier.fillMaxWidth(), readOnly = sending, label = { Text("Touch tones") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done))
-                TextButton(enabled = sending || digits.isNotEmpty(), onClick = { sending = !sending }) {
+                TextButton(enabled = active && (sending || digits.isNotEmpty()), onClick = { sending = !sending }) {
                     Text(if (sending) "Stop sending" else "Send tones")
                 }
             }
@@ -54,10 +62,14 @@ internal fun CallKeypad(style: DialerStyle, tone: (Char) -> Boolean, close: () -
                 listOf("123", "456", "789", "*0#").forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         row.forEach { digit -> DialKey(digit, (55.dp * style.size.scale).coerceAtLeast(48.dp), style,
-                            enabled = !sending, onClick = { currentTone(digit) }) }
+                            enabled = active && !sending, onClick = { currentTone(digit) }) }
                     }
                 }
             }
+            if (profiles != null) OutlinedButton(enabled = active && !sending, onClick = { picking = true }) {
+                Text("DTMF profiles")
+            }
+            if (!active) Text("Tones are available when the call is active.", style = MaterialTheme.typography.bodySmall)
         }
     }, confirmButton = { TextButton(onClick = close) { Text("Done") } })
 }
